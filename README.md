@@ -26,7 +26,7 @@ geometry for rendering, collision and visibility consumers.
 
 > **0.3.0 · Source distribution**
 >
-> Current assets use `.cyprisme` format 1.1. Read the [version notes and documented
+> Current assets use `.cyprisme` format 1.2. Read the [version notes and documented
 > limitations](VERSION.md) and use the [issue tracker](https://github.com/MrMybal/Cyprism/issues)
 > for reproducible problems. The manual reader uses **CyDoc 0.2.0**.
 
@@ -154,7 +154,7 @@ Retain the full license texts when redistributing components.
 
 - [English offline manual](Documentation/Documentation.html#/en/overview) · [Manuel français](Documentation/Documentation.html#/fr/overview)
 - [Architecture](docs/Architecture.md) · [Consumer integration](docs/ConsumerHandoff.md)
-- [Binary format 1.1](docs/BinaryFormat.md) · [Coordinates and conventions](docs/Conventions.md)
+- [Binary format 1.2](docs/BinaryFormat.md) · [Coordinates and conventions](docs/Conventions.md)
 - [Licensing manifest](docs/Licensing.md) · [Documentation component versions](Documentation/DocData/licenses/README.md)
 - [Version history](VERSION.md) · [Roadmap](docs/Roadmap.md)
 - [Source repository](https://github.com/MrMybal/Cyprism) · [Issue tracker](https://github.com/MrMybal/Cyprism/issues)

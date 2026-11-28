@@ -27,7 +27,7 @@ géométrie pour le rendu, les collisions et la visibilité.
 
 > **0.3.0 · Distribution des sources**
 >
-> Les fichiers actuels utilisent le format `.cyprisme` 1.1. Consulter les
+> Les fichiers actuels utilisent le format `.cyprisme` 1.2. Consulter les
 > [notes de version et limites documentées](VERSION.fr.md) et le
 > [suivi des problèmes](https://github.com/MrMybal/Cyprism/issues) pour les erreurs
 > reproductibles. Le lecteur du manuel utilise **CyDoc 0.2.0**.
@@ -160,7 +160,7 @@ Conserver les textes complets lors de la redistribution des composants.
 
 - [Manuel français hors ligne](Documentation/Documentation.html#/fr/overview) · [English manual](Documentation/Documentation.html#/en/overview)
 - [Architecture](docs/Architecture.md) · [Intégration des consommateurs](docs/ConsumerHandoff.md)
-- [Format binaire 1.1](docs/BinaryFormat.md) · [Coordonnées et conventions](docs/Conventions.md)
+- [Format binaire 1.2](docs/BinaryFormat.md) · [Coordonnées et conventions](docs/Conventions.md)
 - [Manifeste des licences](docs/Licensing.md) · [Versions des composants du manuel](Documentation/DocData/licenses/README.md)
 - [Historique des versions](VERSION.fr.md) · [Feuille de route](docs/Roadmap.md)
 - [Dépôt source](https://github.com/MrMybal/Cyprism) · [Suivi des problèmes](https://github.com/MrMybal/Cyprism/issues)

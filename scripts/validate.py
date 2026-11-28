@@ -95,6 +95,7 @@ def main() -> int:
 
     if args.run_measurements:
         run([str(bin_dir / f"cyprisme_measurements{exe_suffix}")])
+        run([str(bin_dir / f"cyprisme_perf_guard{exe_suffix}")])
 
     print("\n[OK] All Cyprisme validations passed.", flush=True)
     return 0

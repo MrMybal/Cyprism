@@ -1,6 +1,6 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.3.0** (`.cyprisme` v1.1, backward-compatible with v1.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.3.0** (`.cyprisme` v1.2, backward-compatible with v1.1 and v1.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
 
 ---
 
@@ -63,7 +63,7 @@ All symbols live in `namespace cyprisme` (and `namespace cyprisme::gpu` for GPU 
 - `<cyprisme/shared/GpuMeshlet.h>`:
   - `struct alignas(16) GpuMeshlet { uint32_t vertexOffset, triangleOffset, vertexCount, triangleCount; Float4 boundingSphere; Float4 normalCone; uint32_t materialIndex, groupIndex, flags, pageIndex; };` *(64 B)*
   - `struct alignas(16) GpuMeshletBounds { Float4 boundingSphere; Float4 normalCone; };` *(32 B)*
-  - `struct alignas(16) GpuClusterGroup { Float4 boundingSphere; float groupError, parentError; uint32_t lodLevel, clusterStart, clusterCount, parentGroupIndex, pageIndex, flags; Float4 aabbMinPad; };` *(64 B)*
+  - `struct alignas(16) GpuClusterGroup { Float4 boundingSphere; float groupError, parentError; uint32_t lodLevel, clusterStart, clusterCount, parentGroupIndex, pageIndex, flags; Float4 aabbMinPad; };` *(64 B)*. Since v1.2, `[clusterStart, clusterStart + clusterCount)` is the contiguous range of the group's child nodes in `dagNodes`; with `CyprismeAsset::dagTraversal` (per-node creating group, per-group subtree cull sphere) a GPU or CPU traversal can walk the DAG top-down (see `docs/BinaryFormat.md`, section 13).
   - `struct alignas(16) GpuDagNode { Float4 boundingSphere, parentBoundingSphere; float error, parentError; uint32_t childOffset, childCount, groupIndex, pageIndex, lodLevel, flags; };` *(64 B)*
 - `<cyprisme/shared/GpuSkinning.h>`:
   - `struct alignas(16) GpuSkinWeights { uint32_t boneIndices01, boneIndices23, weights01, weights23; };` *(16 B)*

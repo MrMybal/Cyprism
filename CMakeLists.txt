@@ -282,6 +282,12 @@ if(CYPRISME_BUILD_MEASUREMENTS)
     target_include_directories(cyprisme_measurements PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_measurements)
     cyprisme_apply_sanitizer(cyprisme_measurements)
+
+    # Performance regression guard: ratio/complexity checks, fails on algorithmic regressions.
+    add_executable(cyprisme_perf_guard tests/PerfGuard.cpp)
+    target_link_libraries(cyprisme_perf_guard PRIVATE Cyprisme::Cyprisme)
+    target_include_directories(cyprisme_perf_guard PRIVATE src tests)
+    cyprisme_apply_strict_warnings(cyprisme_perf_guard)
 endif()
 
 # ---------------------------------------------------------------------------

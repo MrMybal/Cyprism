@@ -1,5 +1,32 @@
 # Historique des versions de Cyprisme
 
+## Non publiée
+
+Version consacrée aux performances et à la correction (format `.cyprisme` 1.2 ; les fichiers 1.1
+et 1.0 restent lisibles) :
+
+- **Vitesse du runtime :** culling SIMD réécrit (AVX2/AVX-512 ~0,55 ns par meshlet), détection CPU
+  mise en cache, recherche de pages en O(1), planificateur de streaming linéaire, décodage de pages
+  sans copie, chargeur asynchrone multi-workers.
+- **Parcours hiérarchique du DAG :** section optionnelle `DagTraversal` (ID 13) ; `selectDagCut`
+  parcourt le DAG de haut en bas avec culling frustum des sous-arbres, pour la même sélection que le
+  parcours plat (4M triangles : ×3,7 de près, ×81 de loin). Les plages et `parentError` de
+  `GpuClusterGroup` sont maintenant renseignés.
+- **Vitesse du cook :** passes linéaires, multithreading déterministe (sortie identique au bit près
+  quel que soit le nombre de threads), meshlets LOD 0 en parallèle pour les gros sous-maillages,
+  remap des sommets en une seule passe.
+- **Morph targets :** deltas locaux aux pages (`MorphTargetPageRanges`, ID 14), appliqués avec
+  `applyPageMorphTargets` ; auparavant ils visaient les mauvais sommets.
+- **Opacity micromaps :** `buildOpacityMicromapsForBlas` produit les OMM dans l'ordre exact des
+  triangles et des coins de la BLAS.
+- **Import glTF :** `cgltf_validate`, contrôle des indices, accesseurs sparse, normales par
+  l'inverse-transposée, miroirs (ordre des sommets et signe des tangentes), deltas de morph
+  transformés, nœuds skinnés non transformés.
+- **Culling :** les matériaux double-face ne sont jamais éliminés par le cône ; le refit peut
+  recalculer des cônes de normales exacts.
+- **Validation :** les tests NEON tournent sur du matériel ARM64 et ARMv7 ;
+  `cyprisme_perf_guard` fait échouer la CI en cas de régression algorithmique de performance.
+
 ## 0.3.0 (2026-11-28)
 
 Version compatible avec les précédentes, consacrée au streaming, aux shaders GPU

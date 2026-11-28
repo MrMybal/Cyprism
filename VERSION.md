@@ -1,5 +1,26 @@
 # Cyprisme Version History
 
+## Unreleased
+
+Performance and correctness release (`.cyprisme` v1.2, v1.1/v1.0 files stay readable):
+
+- **Runtime speed**: SIMD culling rewritten (AVX2/AVX-512 ~0.55 ns/meshlet), cached CPU dispatch,
+  O(1) page lookups, linear streaming planner, zero-copy page decode, multi-worker async loader.
+- **Hierarchical DAG traversal**: optional `DagTraversal` section (ID 13); `selectDagCut` walks the
+  DAG top-down with subtree frustum culling, same selection as the flat pass (4M triangles: x3.7
+  near, x81 far). `GpuClusterGroup` ranges and `parentError` are now meaningful.
+- **Cook speed**: linear passes everywhere, deterministic multi-threading (bit-identical for any
+  thread count), parallel LOD 0 clusterization of large submeshes, single-pass vertex remap.
+- **Morph targets**: deltas are page-local (`MorphTargetPageRanges`, ID 14) and applied with
+  `applyPageMorphTargets`; previously they targeted the wrong vertices.
+- **Opacity micromaps**: `buildOpacityMicromapsForBlas` cooks OMMs in the exact BLAS triangle and
+  corner order.
+- **glTF import**: `cgltf_validate`, index bounds, sparse accessors, inverse-transpose normals,
+  mirrored winding and tangent sign, transformed morph deltas, skinned nodes left untransformed.
+- **Culling**: double-sided materials are never cone culled; refit can rebuild exact normal cones.
+- **Validation**: NEON tests run on ARM64 and ARMv7 hardware; `cyprisme_perf_guard` fails CI on
+  algorithmic performance regressions.
+
 ## 0.3.0 (2026-11-28)
 
 Backward-compatible streaming, GPU shader & batch cooking release (`.cyprisme` v1.1):

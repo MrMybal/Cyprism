@@ -1,4 +1,4 @@
-# `.cyprisme` Binary Format Specification (v1.1)
+# `.cyprisme` Binary Format Specification (v1.2)
 
 ## General Rules
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | 0 | 8 | `char[8]` | Magic: `"CYPRISME"` |
 | 8 | 2 | `u16` | `formatVersionMajor` (`1`) |
-| 10 | 2 | `u16` | `formatVersionMinor` (`1` for current files; `0` for v1.0) |
+| 10 | 2 | `u16` | `formatVersionMinor` (`2` for current files; `1` and `0` remain readable) |
 | 12 | 4 | `u32` | `meshFlags` (`MeshFlags` bitmask) |
 | 16 | 8 | `u64` | `contentHash64` (XXH64 over `[64 .. totalFileSize)`) |
 | 24 | 4 | `u32` | `sectionCount` |
@@ -32,12 +32,43 @@ Each entry contains `{ u32 sectionType, u32 flags, u64 offset, u64 size }`:
 | 4 | `StreamingPageTable` | Per-page offsets, compressed/uncompressed sizes, LOD bounds, XXH64 page hashes. |
 | 5 | `StreamingPagesBlob` | Independently compressed SoA streaming pages (`meshopt_encodeVertexBufferLevel` v1 + `meshopt_encodeIndexSequence`). |
 | 6 | `SkeletalData` | Skeleton bones, inverse bind matrices, per-meshlet bone lists & conservative envelopes. |
-| 7 | `MorphTargets` | Sparse morph target position/normal deltas sorted by vertex index. |
+| 7 | `MorphTargets` | Sparse morph target position/normal deltas. With section 14 present, deltas are grouped by page and `vertexIndex` is page-local; otherwise (v1.0/v1.1) it is a source-mesh index. |
 | 8 | `RtMetadata` | Fallback LOD, dynamic update flag, spatially coherent `RtClusterGroupRange[]`. |
 | 9 | `CollisionProxy` | Optional simplified seam-welded proxy filtered on `SurfaceFlags::BlocksCollision`. |
 | 10 | `VisibilityProxy` | Optional simplified proxy filtered on `SurfaceFlags::BlocksVisibility` (with selective `UV0` on `AlphaTested`). |
 | 11 | `UserChunks` | Opaque extension chunks identified by `u32 fourCC` + payload bytes. |
 | 12 | `OpacityMicromaps` | *(v1.1+, optional)* Compacted OMM state array, `OmmEntryDesc[]`, per-triangle OMM/special indices (`-4..-1`), and submesh ranges. |
+| 13 | `DagTraversal` | *(v1.2+, optional)* Top-down DAG traversal data, see below. |
+| 14 | `MorphTargetPageRanges` | *(v1.2+, optional)* Per-page delta ranges of page-local morph targets, see below. |
+
+Readers ignore section types they do not know, so v1.2 files stay loadable by v1.1 readers (which
+then use the flat DAG evaluation and cannot apply the page-local morph deltas).
+
+### `DagTraversal` (13)
+
+`u32 nodeCount, u32 groupCount, u32 rootNodeStart`, then `u32 nodeCreatedByGroup[nodeCount]`
+(`0xFFFFFFFF` for LOD 0 clusters), then `float4 groupCullSpheres[groupCount]` (xyz center, w radius).
+
+Layout contract, validated by the reader:
+- the children of group `g` (nodes whose `groupIndex == g`) are the contiguous node range
+  `[dagGroups[g].clusterStart, + clusterCount)`; a group that could not be simplified has no
+  children (its clusters stay roots);
+- root nodes (`groupIndex == 0xFFFFFFFF`) are `[rootNodeStart, nodeCount)`;
+- `groupCullSpheres[g]` encloses every meshlet bounding sphere reachable by opening `g`.
+
+`GpuClusterGroup.parentError` is the largest creation error among the group's children;
+`parentGroupIndex` stays `0xFFFFFFFF` (a group feeds several parent groups).
+
+Traversal: evaluate the root nodes; a node whose own projected error is too high opens the group
+that created it (`nodeCreatedByGroup`), whose children are evaluated in turn. Each group is opened at
+most once per view. The selected set equals the flat evaluation of every node.
+
+### `MorphTargetPageRanges` (14)
+
+`u32 targetCount` (equal to the `MorphTargets` count), then per target `u32 n` and `u32 offsets[n]`,
+with `n == pageCount + 1` (or 0 for a target without page ranges). The deltas of page `p` are
+`deltas[offsets[p], offsets[p + 1])`, sorted by page-local vertex index; a source vertex present in
+several pages has one delta per page. Apply them with `applyPageMorphTargets`.
 
 ## Partial & Streaming Reads
 

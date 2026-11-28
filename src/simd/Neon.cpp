@@ -9,8 +9,10 @@
 #define CYPRISME_NEON_MIN(a, b) vminnmq_f32(a, b)
 #define CYPRISME_NEON_MAX(a, b) vmaxnmq_f32(a, b)
 #else
-#define CYPRISME_NEON_MIN(a, b) vminq_f32(a, b)
-#define CYPRISME_NEON_MAX(a, b) vmaxq_f32(a, b)
+// AArch32 has no vminnm/vmaxnm: keep the accumulator `b` when the new value `a` is NaN, which is
+// the x86 `_mm_min_ps(a, b)` / `_mm_max_ps(a, b)` behaviour used by the other backends.
+#define CYPRISME_NEON_MIN(a, b) vbslq_f32(vcltq_f32(a, b), a, b)
+#define CYPRISME_NEON_MAX(a, b) vbslq_f32(vcgtq_f32(a, b), a, b)
 #endif
 
 namespace cyprisme::simd {
