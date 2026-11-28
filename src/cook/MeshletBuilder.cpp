@@ -130,7 +130,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
 Result<MeshletPageData> packClustersIntoPage(
     const RawMesh& sourceMesh, const std::vector<BuiltCluster>& clusters,
     const std::vector<u32>& clusterIndices, const QuantizationConfig& quantization,
-    MeshFlags meshFlags, u32 pageIndex, u32 pageFlags) {
+    MeshFlags meshFlags, u32 pageIndex, u32 pageFlags, std::vector<u32>* outLocalToGlobal) {
     MeshletPageData page{};
     page.pageIndex = pageIndex;
     page.flags = pageFlags;
@@ -192,6 +192,9 @@ Result<MeshletPageData> packClustersIntoPage(
                              c.boundingSphere.center.z, c.boundingSphere.radius};
         gm.normalCone = {c.normalCone.axis.x, c.normalCone.axis.y, c.normalCone.axis.z,
                          c.normalCone.cutoff};
+        if (hasFlag(c.surfaceFlags, SurfaceFlags::DoubleSided)) {
+            gm.normalCone = {0.0f, 0.0f, 1.0f, 1.0f}; // back faces are visible: never cone cull
+        }
         gm.materialIndex = c.materialIndex;
         gm.groupIndex = c.groupIndex;
         gm.flags = static_cast<u32>(c.surfaceFlags);
@@ -324,6 +327,9 @@ Result<MeshletPageData> packClustersIntoPage(
     }
 
     (void)meshFlags;
+    if (outLocalToGlobal != nullptr) {
+        *outLocalToGlobal = std::move(localToGlobal);
+    }
     return page;
 }
 

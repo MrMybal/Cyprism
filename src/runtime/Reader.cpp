@@ -17,6 +17,97 @@ namespace {
     return offset <= limit && size <= limit - offset;
 }
 
+/// Parses and validates the optional DagTraversal section against the already-loaded DAG, so the
+/// runtime traversal can trust its ranges (O(nodes + groups)).
+[[nodiscard]] Status readDagTraversal(ByteSpan section, CyprismeAsset& asset) {
+    detail::ByteReader r(section);
+    u32 nodeCount = 0;
+    u32 groupCount = 0;
+    u32 rootStart = 0;
+    if (!r.readU32(nodeCount) || !r.readU32(groupCount) || !r.readU32(rootStart)) {
+        return Status::error(StatusCode::CorruptData, "Truncated DagTraversal header");
+    }
+    if (nodeCount != asset.dagNodes.size() || groupCount != asset.dagGroups.size() ||
+        rootStart > nodeCount) {
+        return Status::error(StatusCode::CorruptData, "DagTraversal does not match DagHierarchy");
+    }
+    DagTraversalData t{};
+    t.rootNodeStart = rootStart;
+    t.nodeCreatedByGroup.resize(nodeCount);
+    for (u32 i = 0; i < nodeCount; ++i) {
+        if (!r.readU32(t.nodeCreatedByGroup[i])) {
+            return Status::error(StatusCode::CorruptData, "Truncated DagTraversal nodes");
+        }
+        const u32 g = t.nodeCreatedByGroup[i];
+        if (g != kInvalidId && g >= groupCount) {
+            return Status::error(StatusCode::CorruptData, "DagTraversal group out of range");
+        }
+    }
+    t.groupCullSpheres.resize(groupCount);
+    for (u32 g = 0; g < groupCount; ++g) {
+        if (!r.readBoundingSphere(t.groupCullSpheres[g])) {
+            return Status::error(StatusCode::CorruptData, "Truncated DagTraversal spheres");
+        }
+    }
+    // Layout contract: group children ranges and the root range partition the node array.
+    for (u32 g = 0; g < groupCount; ++g) {
+        const auto& grp = asset.dagGroups[g];
+        if (!rangeFits(grp.clusterStart, grp.clusterCount, rootStart)) {
+            return Status::error(StatusCode::CorruptData, "DagTraversal group range invalid");
+        }
+        for (u32 n = grp.clusterStart; n < grp.clusterStart + grp.clusterCount; ++n) {
+            if (asset.dagNodes[n].groupIndex != g) {
+                return Status::error(StatusCode::CorruptData, "DagTraversal child mismatch");
+            }
+        }
+    }
+    for (u32 n = rootStart; n < nodeCount; ++n) {
+        if (asset.dagNodes[n].groupIndex != kInvalidId) {
+            return Status::error(StatusCode::CorruptData, "DagTraversal root mismatch");
+        }
+    }
+    asset.dagTraversal = std::move(t);
+    return Status::ok();
+}
+
+/// Parses the optional MorphTargetPageRanges section and validates it against the page table, so
+/// page-local deltas can be applied without per-delta bounds surprises.
+[[nodiscard]] Status readMorphPageRanges(ByteSpan section, CyprismeAsset& asset) {
+    detail::ByteReader r(section);
+    u32 targetCount = 0;
+    if (!r.readU32(targetCount) || targetCount != asset.morphTargets.size()) {
+        return Status::error(StatusCode::CorruptData, "MorphTargetPageRanges count mismatch");
+    }
+    for (auto& mt : asset.morphTargets) {
+        u32 n = 0;
+        if (!r.readU32(n) || (n != 0u && n != asset.pageTable.size() + 1u)) {
+            return Status::error(StatusCode::CorruptData, "MorphTargetPageRanges size mismatch");
+        }
+        mt.pageDeltaOffsets.resize(n);
+        for (u32 i = 0; i < n; ++i) {
+            if (!r.readU32(mt.pageDeltaOffsets[i]) ||
+                (i > 0u && mt.pageDeltaOffsets[i] < mt.pageDeltaOffsets[i - 1u])) {
+                return Status::error(StatusCode::CorruptData, "Invalid morph page range");
+            }
+        }
+        if (n == 0u) {
+            continue;
+        }
+        if (mt.pageDeltaOffsets.front() != 0u || mt.pageDeltaOffsets.back() != mt.deltas.size()) {
+            return Status::error(StatusCode::CorruptData, "Morph page ranges do not cover deltas");
+        }
+        for (std::size_t p = 0; p + 1u < n; ++p) {
+            const u32 vc = asset.pageTable[p].vertexCount;
+            for (u32 d = mt.pageDeltaOffsets[p]; d < mt.pageDeltaOffsets[p + 1u]; ++d) {
+                if (mt.deltas[d].vertexIndex >= vc) {
+                    return Status::error(StatusCode::CorruptData, "Morph delta vertex out of page");
+                }
+            }
+        }
+    }
+    return Status::ok();
+}
+
 [[nodiscard]] const SectionDirectoryEntry* findSection(
     const std::vector<SectionDirectoryEntry>& sections, SectionType type) noexcept {
     for (const auto& s : sections) {
@@ -554,6 +645,15 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 }
             }
         }
+        if (const auto* travSec = findSection(hdr.sections, SectionType::DagTraversal)) {
+            const Status st = readDagTraversal(
+                bytes.subspan(static_cast<std::size_t>(travSec->offset),
+                              static_cast<std::size_t>(travSec->size)),
+                asset);
+            if (!st) {
+                return st;
+            }
+        }
     }
 
     // 5. StreamingPagesBlob (load all, root only, or none if loadProxiesOnly)
@@ -648,6 +748,15 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                         return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                             "Truncated MorphTargetDelta");
                     }
+                }
+            }
+            if (const auto* rangeSec = findSection(hdr.sections, SectionType::MorphTargetPageRanges)) {
+                const Status st = readMorphPageRanges(
+                    bytes.subspan(static_cast<std::size_t>(rangeSec->offset),
+                                  static_cast<std::size_t>(rangeSec->size)),
+                    asset);
+                if (!st) {
+                    return st;
                 }
             }
         }

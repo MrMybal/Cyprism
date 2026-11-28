@@ -6,6 +6,7 @@
 #include "cyprisme/runtime/PageStreamer.h"
 #include "cyprisme/runtime/Reader.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -264,8 +265,130 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
 
 } // namespace
 
+// Top-down traversal must select exactly the clusters of the flat (all-nodes) evaluation; with
+// frustum culling, page requests may only shrink (culled subtrees are not streamed).
+void testHierarchicalTraversalMatchesFlat() {
+    struct MeshCase {
+        cyprisme::RawMesh mesh;
+        cyprisme::u32 pageBytes;
+    };
+    MeshCase cases[] = {
+        {cyprisme::testutil::makeTorus(160, 80, 3.0f, 0.8f), 16u * 1024u},
+        {cyprisme::testutil::makeGrid(96, 96), 8u * 1024u},
+        {cyprisme::testutil::makeUvSphere(48, 72), 32u * 1024u},
+    };
+    for (auto& mc : cases) {
+        cyprisme::CookSettings settings{};
+        settings.buildClusterDag = true;
+        settings.targetPageSizeBytes = mc.pageBytes;
+        auto cooked = cyprisme::cookMesh(mc.mesh, settings);
+        CYPRISME_CHECK(cooked.hasValue());
+        if (!cooked) {
+            continue;
+        }
+        auto bin = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+        CYPRISME_CHECK(bin.hasValue());
+        if (!bin) {
+            continue;
+        }
+        auto loaded = cyprisme::readCyprismeFromMemory(bin.value());
+        CYPRISME_CHECK(loaded.hasValue());
+        if (!loaded) {
+            continue;
+        }
+        const auto& asset = loaded.value();
+        const auto& trav = asset.dagTraversal;
+        CYPRISME_CHECK(!trav.empty());
+        CYPRISME_CHECK(trav.nodeCreatedByGroup.size() == asset.dagNodes.size());
+        CYPRISME_CHECK(trav.groupCullSpheres.size() == asset.dagGroups.size());
+
+        // Layout contract + subtree cull spheres enclose every reachable meshlet sphere.
+        for (cyprisme::u32 g = 0; g < static_cast<cyprisme::u32>(asset.dagGroups.size()); ++g) {
+            const auto& grp = asset.dagGroups[g];
+            for (cyprisme::u32 n = grp.clusterStart; n < grp.clusterStart + grp.clusterCount; ++n) {
+                CYPRISME_CHECK(asset.dagNodes[n].groupIndex == g);
+                const auto& node = asset.dagNodes[n];
+                const auto* page = asset.findResidentPage(node.pageIndex);
+                CYPRISME_CHECK(page != nullptr);
+                if (page) {
+                    const auto& m = page->meshlets[node.childOffset];
+                    const cyprisme::BoundingSphere ms{
+                        {m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z},
+                        m.boundingSphere.w};
+                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(ms, 1e-3f));
+                }
+                const cyprisme::u32 cg = trav.nodeCreatedByGroup[n];
+                if (cg != cyprisme::kInvalidId) {
+                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(trav.groupCullSpheres[cg], 1e-3f));
+                }
+            }
+        }
+
+        std::vector<cyprisme::u8> mask(asset.pageTable.size(), 1u);
+        for (std::size_t i = 1; i < mask.size(); i += 3) {
+            mask[i] = 0u;
+        }
+
+        const cyprisme::Vec3 cams[] = {
+            {0.0f, 0.0f, 2.5f}, {3.0f, 0.4f, 1.2f}, {0.0f, 3.0f, 15.0f}, {0.0f, 8.0f, 60.0f},
+            {0.0f, 10.0f, 600.0f}, {-1.0f, 0.2f, 0.3f},
+        };
+        cyprisme::DagSelectionScratch hs;
+        cyprisme::DagSelectionScratch fs;
+        hs.reserveForAsset(asset);
+        fs.reserveForAsset(asset);
+        for (const auto& cam : cams) {
+            for (int variant = 0; variant < 4; ++variant) {
+                cyprisme::DagViewParams view{};
+                view.cameraLocalPos = cam;
+                view.projectionScale = 900.0f;
+                view.maxErrorPixels = (variant & 1) ? 4.0f : 1.0f;
+                if (variant & 2) {
+                    view.residentPageMask = mask.data();
+                    view.residentPageMaskSize = static_cast<cyprisme::u32>(mask.size());
+                }
+                // Without frustum: identical selection and requests (as sets).
+                for (int frustum = 0; frustum < 2; ++frustum) {
+                    view.enableFrustumCull = frustum != 0;
+                    view.frustum.planes[0] = {1.0f, 0.0f, 0.0f, 0.5f}; // x > -0.5
+                    view.frustum.planes[1] = {0.0f, 1.0f, 0.0f, 2.0f};
+                    view.frustum.planes[2] = {0.0f, -1.0f, 0.0f, 2.0f};
+                    view.frustum.planes[3] = {0.0f, 0.0f, 1.0f, 50.0f};
+                    view.frustum.planes[4] = {0.0f, 0.0f, -1.0f, 50.0f};
+                    view.frustum.planes[5] = {-1.0f, 0.0f, 0.0f, 50.0f};
+
+                    view.forceFlatTraversal = false;
+                    cyprisme::selectDagCut(asset, view, hs);
+                    view.forceFlatTraversal = true;
+                    cyprisme::selectDagCut(asset, view, fs);
+
+                    std::vector<cyprisme::u32> a;
+                    std::vector<cyprisme::u32> b;
+                    for (const auto& r : hs.selectedClusters) a.push_back(r.dagNodeIndex);
+                    for (const auto& r : fs.selectedClusters) b.push_back(r.dagNodeIndex);
+                    std::sort(a.begin(), a.end());
+                    std::sort(b.begin(), b.end());
+                    CYPRISME_CHECK(a == b);
+                    CYPRISME_CHECK(std::adjacent_find(a.begin(), a.end()) == a.end());
+
+                    std::vector<cyprisme::u32> ra(hs.requestedPages.begin(), hs.requestedPages.end());
+                    std::vector<cyprisme::u32> rb(fs.requestedPages.begin(), fs.requestedPages.end());
+                    std::sort(ra.begin(), ra.end());
+                    std::sort(rb.begin(), rb.end());
+                    if (frustum == 0) {
+                        CYPRISME_CHECK(ra == rb);
+                    } else {
+                        CYPRISME_CHECK(std::includes(rb.begin(), rb.end(), ra.begin(), ra.end()));
+                    }
+                }
+            }
+        }
+    }
+}
+
 int main() {
     testClusterDagInvariantsZeroCrackAndStreaming();
+    testHierarchicalTraversalMatchesFlat();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

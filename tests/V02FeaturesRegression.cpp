@@ -3,12 +3,15 @@
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/OmmBuilder.h"
 #include "cyprisme/cook/Writer.h"
+#include "cyprisme/rt/AccelerationDesc.h"
+#include "cyprisme/rt/OpacityMicromap.h"
 
 #if defined(CYPRISME_WITH_GLTF) && CYPRISME_WITH_GLTF
 #include "cyprisme/io/GltfDebugExporter.h"
 #include "cyprisme/io/GltfImporter.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -102,6 +105,65 @@ void testOpacityMicromapCookingAndRoundTrip() {
         CYPRISME_CHECK(d.specialTransparentTriangles > 0u);
         CYPRISME_CHECK(d.totalEntries > 0u);
         CYPRISME_CHECK(d.micromapArraySize > 0u);
+    }
+}
+
+// OMMs cooked for the BLAS must follow the BLAS triangle order (meshlet order, rotated corners):
+// left half of the texture opaque, right half transparent, checked per BLAS triangle from its UVs.
+void testOpacityMicromapsFollowBlasOrder() {
+    for (int dag = 0; dag < 2; ++dag) {
+        auto grid = cyprisme::testutil::makeGrid(32, 32, 4.0f, 4.0f);
+        grid.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested |
+                                  cyprisme::SurfaceFlags::DoubleSided;
+        constexpr cyprisme::u32 kW = 64, kH = 64;
+        std::vector<cyprisme::u8> alphaTex(kW * kH, 0u);
+        for (cyprisme::u32 y = 0; y < kH; ++y) {
+            for (cyprisme::u32 x = 0; x < kW; ++x) {
+                alphaTex[y * kW + x] = x < 36u ? 255u : 0u;
+            }
+        }
+        const cyprisme::AlphaTextureView texViews[1] = {{alphaTex.data(), kW, kH, 1u, kW}};
+
+        cyprisme::CookSettings cs{};
+        cs.buildClusterDag = dag != 0;
+        auto cookRes = cyprisme::cookMesh(grid, cs);
+        CYPRISME_CHECK(cookRes.hasValue());
+        if (!cookRes) return;
+        const auto& asset = cookRes.value().asset;
+
+        auto ommRes = cyprisme::buildOpacityMicromapsForBlas(asset, 0u, texViews);
+        CYPRISME_CHECK(ommRes.hasValue());
+        if (!ommRes) return;
+        const auto& omm = ommRes.value();
+
+        cyprisme::BlasBuildOptions opts{};
+        opts.includeUv0 = true;
+        auto blasRes = cyprisme::buildBlasBuildDesc(asset, 0u, opts);
+        CYPRISME_CHECK(blasRes.hasValue());
+        if (!blasRes) return;
+        const auto& blas = blasRes.value();
+        CYPRISME_CHECK(omm.triangleOmmIndices.size() == blas.indices.size() / 3u);
+        CYPRISME_CHECK(!omm.submeshes.empty());
+        if (omm.triangleOmmIndices.size() != blas.indices.size() / 3u) return;
+
+        std::size_t opaque = 0, transparent = 0;
+        for (std::size_t t = 0; t < omm.triangleOmmIndices.size(); ++t) {
+            float minU = 1e9f, maxU = -1e9f;
+            for (int k = 0; k < 3; ++k) {
+                const float u = blas.uv0[blas.indices[t * 3u + k]].x;
+                minU = std::min(minU, u);
+                maxU = std::max(maxU, u);
+            }
+            const cyprisme::i32 idx = omm.triangleOmmIndices[t];
+            if (maxU <= 0.5f) {
+                CYPRISME_CHECK(idx == static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Opaque));
+                ++opaque;
+            } else if (minU >= 0.625f) {
+                CYPRISME_CHECK(idx == static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Transparent));
+                ++transparent;
+            }
+        }
+        CYPRISME_CHECK(opaque > 0u && transparent > 0u);
     }
 }
 
@@ -231,6 +293,7 @@ void testDebugGlbExportAndReimport() {
 
 int main() {
     testOpacityMicromapCookingAndRoundTrip();
+    testOpacityMicromapsFollowBlasOrder();
     testAsyncPageLoaderMemoryAndDisk();
     testDebugGlbExportAndReimport();
 

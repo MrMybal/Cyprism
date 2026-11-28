@@ -95,11 +95,13 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     if (!cleaned.mesh.morphTargets.empty()) flags |= MeshFlags::HasMorphTargets;
     if (settings.dynamicPositions) flags |= MeshFlags::DynamicPositions;
 
+    std::vector<std::vector<u32>> pageVertexMaps; // per page local -> source vertex (morphs only)
     if (settings.buildClusterDag) {
         DagBuildSettings dagCfg{};
         dagCfg.meshlet = settings.meshlet;
         dagCfg.targetPageSizeBytes = settings.targetPageSizeBytes;
         dagCfg.workerThreadCount = workers;
+        dagCfg.keepPageVertexMaps = !cleaned.mesh.morphTargets.empty();
         auto dagRes =
             buildClusterDag(cleaned, std::move(built), asset.quantization, flags, dagCfg);
         if (!dagRes) {
@@ -109,6 +111,8 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
         asset.maxLodLevel = dag.maxLodLevel;
         asset.dagGroups = std::move(dag.groups);
         asset.dagNodes = std::move(dag.nodes);
+        asset.dagTraversal = std::move(dag.traversal);
+        pageVertexMaps = std::move(dag.pageVertexMaps);
         asset.pages = std::move(dag.pages);
         asset.pageTable = std::move(dag.pageTable);
         flags |= MeshFlags::HasClusterDag;
@@ -118,7 +122,8 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
 
         auto pageRes = packClustersIntoPage(
             cleaned.mesh, built.clusters, allClusterIndices, asset.quantization, flags, 0u,
-            static_cast<u32>(StreamingPageFlags::RootPage));
+            static_cast<u32>(StreamingPageFlags::RootPage),
+            cleaned.mesh.morphTargets.empty() ? nullptr : &pageVertexMaps.emplace_back());
         if (!pageRes) {
             return pageRes.status();
         }
@@ -141,7 +146,7 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
 
     if (!cleaned.mesh.skeleton.empty() || !cleaned.mesh.skinBoneIndices.empty() ||
         !cleaned.mesh.morphTargets.empty()) {
-        const Status skelSt = cookSkeletalAndMorphs(cleaned, asset);
+        const Status skelSt = cookSkeletalAndMorphs(cleaned, asset, {}, pageVertexMaps);
         if (!skelSt) {
             return skelSt;
         }

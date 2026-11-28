@@ -297,6 +297,23 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         sections.push_back({SectionType::DagHierarchy, 0u, std::move(w.buffer())});
     }
 
+    // 3b. DagTraversal (optional, format 1.2+)
+    if (!asset.dagTraversal.empty()) {
+        const auto& t = asset.dagTraversal;
+        detail::ByteWriter w;
+        w.reserve(12u + t.nodeCreatedByGroup.size() * 4u + t.groupCullSpheres.size() * 16u);
+        w.writeU32(static_cast<u32>(t.nodeCreatedByGroup.size()));
+        w.writeU32(static_cast<u32>(t.groupCullSpheres.size()));
+        w.writeU32(t.rootNodeStart);
+        for (u32 g : t.nodeCreatedByGroup) {
+            w.writeU32(g);
+        }
+        for (const auto& s : t.groupCullSpheres) {
+            w.writeBoundingSphere(s);
+        }
+        sections.push_back({SectionType::DagTraversal, 0u, std::move(w.buffer())});
+    }
+
     // 4 & 5. StreamingPagesBlob + StreamingPageTable (sorted deterministically by pageIndex)
     if (!asset.pages.empty()) {
         std::vector<const MeshletPageData*> sortedPages;
@@ -403,6 +420,23 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
             }
         }
         sections.push_back({SectionType::MorphTargets, 0u, std::move(w.buffer())});
+
+        // 7b. Per-page delta ranges (format 1.2+, deltas are then page-local)
+        bool anyRanges = false;
+        for (const auto& mt : asset.morphTargets) {
+            anyRanges = anyRanges || !mt.pageDeltaOffsets.empty();
+        }
+        if (anyRanges) {
+            detail::ByteWriter rw;
+            rw.writeU32(static_cast<u32>(asset.morphTargets.size()));
+            for (const auto& mt : asset.morphTargets) {
+                rw.writeU32(static_cast<u32>(mt.pageDeltaOffsets.size()));
+                for (u32 o : mt.pageDeltaOffsets) {
+                    rw.writeU32(o);
+                }
+            }
+            sections.push_back({SectionType::MorphTargetPageRanges, 0u, std::move(rw.buffer())});
+        }
     }
 
     // 8. RtMetadata

@@ -32,8 +32,19 @@ struct OmmBuildSettings {
 /// Cooks compacted Opacity Micromap (OMM) data for `SurfaceFlags::AlphaTested` submeshes
 /// using `meshoptimizer` OMM measure/rasterize/compact APIs.
 /// `materialAlphaTextures` is indexed by `materialIndex`; null entries are skipped.
+/// NOTE: triangles are indexed in the cleaned SOURCE order, which is not the order (nor the corner
+/// rotation) of cooked meshlets/BLAS geometry. For ray tracing use `buildOpacityMicromapsForBlas`.
 [[nodiscard]] Result<OmmData> buildOpacityMicromaps(
     const CleanedMesh& cleaned, std::span<const AlphaTextureView> materialAlphaTextures,
     const OmmBuildSettings& settings = {});
+
+/// Cooks OMMs in the exact triangle and corner order of `buildBlasBuildDesc(asset, lod)`.
+/// `triangleOmmIndices` covers every BLAS triangle (non alpha-tested slices are
+/// `OmmSpecialIndex::Opaque`); one `OmmSubmeshRange` per alpha-tested BLAS geometry slice, whose
+/// `firstTriangle` is both the offset into `triangleOmmIndices` and the BLAS triangle index
+/// (`slice.firstIndex / 3`). Requires resident pages with UV0.
+[[nodiscard]] Result<OmmData> buildOpacityMicromapsForBlas(
+    const CyprismeAsset& asset, u32 targetLodLevel,
+    std::span<const AlphaTextureView> materialAlphaTextures, const OmmBuildSettings& settings = {});
 
 } // namespace cyprisme

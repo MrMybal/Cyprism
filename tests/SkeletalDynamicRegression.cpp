@@ -140,7 +140,7 @@ void testSkeletalCookingAndSimdRefitParity() {
     cyprisme::evaluatePageSkinning(asset, page, boneMats, deformed);
 
     const float morphWeights[1] = {0.8f};
-    cyprisme::applyMorphTargets(asset.morphTargets, morphWeights, deformed);
+    cyprisme::applyPageMorphTargets(asset.morphTargets, morphWeights, page.pageIndex, deformed);
 
     const std::size_t mCount = page.meshlets.size();
     std::vector<cyprisme::gpu::GpuMeshletBounds> refBounds(mCount);
@@ -228,8 +228,146 @@ void testSkeletalCookingAndSimdRefitParity() {
 
 } // namespace
 
+// Morph deltas must land on the right page-local vertices, for flat and DAG layouts (where a
+// source vertex is duplicated across pages and LODs), and survive a write/read round trip.
+void testMorphTargetsArePageLocal() {
+    for (int dag = 0; dag < 2; ++dag) {
+        cyprisme::RawMesh mesh = cyprisme::testutil::makeTorus(96, 48, 3.0f, 0.8f);
+        // Delta depends only on the position: +0.25 * (x, 0, 0) on the y > 0 half.
+        cyprisme::MorphTargetData mt{};
+        mt.name = "push";
+        for (cyprisme::u32 v = 0; v < static_cast<cyprisme::u32>(mesh.positions.size()); ++v) {
+            const auto& pos = mesh.positions[v];
+            if (pos.y > 0.0f) {
+                cyprisme::MorphTargetDelta d{};
+                d.vertexIndex = v;
+                d.positionDelta = {pos.x * 0.25f, 0.0f, 0.0f};
+                mt.deltas.push_back(d);
+            }
+        }
+        mesh.morphTargets.push_back(std::move(mt));
+
+        cyprisme::CookSettings settings{};
+        settings.buildClusterDag = dag != 0;
+        settings.targetPageSizeBytes = 16u * 1024u;
+        settings.positionQuantization = cyprisme::PositionQuantizationMode::Float32;
+        auto cooked = cyprisme::cookMesh(mesh, settings);
+        CYPRISME_CHECK(cooked.hasValue());
+        if (!cooked) {
+            continue;
+        }
+        auto bin = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+        CYPRISME_CHECK(bin.hasValue());
+        if (!bin) {
+            continue;
+        }
+        auto loaded = cyprisme::readCyprismeFromMemory(bin.value());
+        CYPRISME_CHECK(loaded.hasValue());
+        if (!loaded) {
+            continue;
+        }
+        const auto& asset = loaded.value();
+        CYPRISME_CHECK(asset.morphTargets.size() == 1u);
+        CYPRISME_CHECK(asset.morphTargets[0].pageDeltaOffsets.size() == asset.pageTable.size() + 1u);
+        if (dag != 0) {
+            CYPRISME_CHECK(asset.pages.size() > 1u);
+        }
+        const float w[1] = {1.0f};
+        std::size_t moved = 0;
+        for (const auto& page : asset.pages) {
+            std::vector<cyprisme::Vec3> base(page.vertexCount);
+            asset.decodePositions(page, base);
+            std::vector<cyprisme::Vec3> morphed = base;
+            cyprisme::applyPageMorphTargets(asset.morphTargets, w, page.pageIndex, morphed);
+            for (std::size_t v = 0; v < base.size(); ++v) {
+                const float ex = base[v].y > 0.0f ? base[v].x * 0.25f : 0.0f;
+                CYPRISME_CHECK(std::fabs((morphed[v].x - base[v].x) - ex) < 1e-4f);
+                CYPRISME_CHECK(morphed[v].y == base[v].y && morphed[v].z == base[v].z);
+                moved += ex != 0.0f ? 1u : 0u;
+            }
+        }
+        CYPRISME_CHECK(moved > 0u);
+    }
+}
+
+// Recomputed refit cones must be conservative (a cone-culled meshlet only has back faces) and
+// still useful (some meshlets culled), after a non-rigid deformation.
+void testRefitNormalConesAreConservative() {
+    const auto torus = cyprisme::testutil::makeTorus(128, 64, 3.0f, 0.8f);
+    cyprisme::CookSettings settings{};
+    settings.positionQuantization = cyprisme::PositionQuantizationMode::Float32;
+    auto cooked = cyprisme::cookMesh(torus, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    const auto& asset = cooked.value().asset;
+    const auto& page = asset.pages[0];
+    std::vector<cyprisme::Vec3> deformed(page.vertexCount);
+    asset.decodePositions(page, deformed);
+    for (auto& v : deformed) { // twist + non-uniform scale
+        const float a = 0.15f * v.y;
+        const float c = std::cos(a), sn = std::sin(a);
+        v = {1.3f * (c * v.x - sn * v.z), 0.7f * v.y, c * v.z + sn * v.x};
+    }
+    const std::size_t mCount = page.meshlets.size();
+    std::vector<cyprisme::gpu::GpuMeshletBounds> bounds(mCount);
+    std::vector<cyprisme::Aabb3f> aabbs(mCount);
+    cyprisme::DynamicRefitScratch scratch;
+    scratch.reserveForMaxMeshletVertices(256);
+    cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch,
+                                 cyprisme::CpuBackend::automatic, true);
+
+    const cyprisme::Vec3 cams[] = {{0, 0, 9}, {7, 2, 0}, {-3, 6, 3}, {0, -8, 0.5f}, {1, 0.2f, 0}};
+    std::size_t culled = 0;
+    for (const auto& cam : cams) {
+        for (std::size_t mi = 0; mi < mCount; ++mi) {
+            const auto& b = bounds[mi];
+            const cyprisme::Vec3 center{b.boundingSphere.x, b.boundingSphere.y, b.boundingSphere.z};
+            const cyprisme::Vec3 delta = center - cam;
+            const cyprisme::Vec3 axis{b.normalCone.x, b.normalCone.y, b.normalCone.z};
+            if (!(cyprisme::dot(delta, axis) >=
+                  b.normalCone.w * cyprisme::length(delta) + b.boundingSphere.w)) {
+                continue;
+            }
+            ++culled;
+            const auto& m = page.meshlets[mi];
+            for (cyprisme::u32 t = 0; t < m.triangleCount; ++t) {
+                const cyprisme::u8* tri = &page.meshletTriangles[m.triangleOffset + t * 3u];
+                const auto& p0 = deformed[page.meshletVertices[m.vertexOffset + tri[0]]];
+                const auto& p1 = deformed[page.meshletVertices[m.vertexOffset + tri[1]]];
+                const auto& p2 = deformed[page.meshletVertices[m.vertexOffset + tri[2]]];
+                const cyprisme::Vec3 nrm = cyprisme::cross(p1 - p0, p2 - p0);
+                // Front facing would be dot(n, cam - p0) > 0.
+                CYPRISME_CHECK(cyprisme::dot(nrm, cam - p0) <= 1e-5f);
+            }
+        }
+    }
+    CYPRISME_CHECK(culled > 0u);
+
+    // Double-sided materials are never cone culled, cooked or refit.
+    auto twoSided = torus;
+    twoSided.materials[0].flags = twoSided.materials[0].flags | cyprisme::SurfaceFlags::DoubleSided;
+    auto cooked2 = cyprisme::cookMesh(twoSided, settings);
+    CYPRISME_CHECK(cooked2.hasValue());
+    if (cooked2) {
+        const auto& p2 = cooked2.value().asset.pages[0];
+        std::vector<cyprisme::Vec3> pos(p2.vertexCount);
+        cooked2.value().asset.decodePositions(p2, pos);
+        std::vector<cyprisme::gpu::GpuMeshletBounds> b2(p2.meshlets.size());
+        std::vector<cyprisme::Aabb3f> a2(p2.meshlets.size());
+        cyprisme::refitMeshletBounds(p2, pos, b2, a2, scratch, cyprisme::CpuBackend::automatic, true);
+        for (std::size_t mi = 0; mi < p2.meshlets.size(); ++mi) {
+            CYPRISME_CHECK(p2.meshlets[mi].normalCone.w == 1.0f);
+            CYPRISME_CHECK(b2[mi].normalCone.w == 1.0f);
+        }
+    }
+}
+
 int main() {
     testSkeletalCookingAndSimdRefitParity();
+    testMorphTargetsArePageLocal();
+    testRefitNormalConesAreConservative();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "SkeletalDynamicRegression FAILED (%d failures)\n", gFailures);

@@ -4,6 +4,9 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/runtime/Asset.h"
 
+#include <span>
+#include <vector>
+
 namespace cyprisme {
 
 struct SkeletalCookSettings {
@@ -17,7 +20,11 @@ struct SkeletalCookSettings {
 
 /// Populates `asset.skeletal` (bones, per-meshlet bone ranges & conservative envelopes) and
 /// compacts `asset.morphTargets` from the cleaned source mesh and cooked pages.
-[[nodiscard]] Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
-                                           const SkeletalCookSettings& settings = {});
+/// `pageVertexMaps[p]` (source vertex index of each vertex of page `p`, from
+/// `packClustersIntoPage`) remaps morph deltas to page-local vertices; without it the deltas keep
+/// source-mesh indices (legacy layout, not applicable to pages).
+[[nodiscard]] Status cookSkeletalAndMorphs(
+    const CleanedMesh& cleaned, CyprismeAsset& asset, const SkeletalCookSettings& settings = {},
+    std::span<const std::vector<u32>> pageVertexMaps = {});
 
 } // namespace cyprisme

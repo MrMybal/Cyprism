@@ -47,9 +47,11 @@ struct BuiltMeshletSet {
                                                     const MeshletBuildSettings& settings = {});
 
 /// Packs a list of `BuiltCluster`s into a GPU-ready `MeshletPageData` with quantized SoA streams.
+/// If `outLocalToGlobal` is set, it receives the source vertex index of every page vertex.
 [[nodiscard]] Result<MeshletPageData> packClustersIntoPage(
     const RawMesh& sourceMesh, const std::vector<BuiltCluster>& clusters,
     const std::vector<u32>& clusterIndices, const QuantizationConfig& quantization,
-    MeshFlags meshFlags, u32 pageIndex, u32 pageFlags);
+    MeshFlags meshFlags, u32 pageIndex, u32 pageFlags,
+    std::vector<u32>* outLocalToGlobal = nullptr);
 
 } // namespace cyprisme

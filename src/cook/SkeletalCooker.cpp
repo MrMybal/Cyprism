@@ -6,9 +6,88 @@
 #include <vector>
 
 namespace cyprisme {
+namespace {
+
+/// Rewrites every morph target in page-local vertex space, grouped by page (see
+/// `MorphTargetData::pageDeltaOffsets`). O(page vertices + emitted deltas) per asset/target.
+Status remapMorphTargetsToPages(CyprismeAsset& asset, std::size_t sourceVertexCount,
+                                std::span<const std::vector<u32>> pageVertexMaps) {
+    const std::size_t pageCount = asset.pageTable.size();
+    if (pageVertexMaps.size() < pageCount) {
+        return Status::error(StatusCode::InvalidArgument, "Missing page vertex maps for morphs");
+    }
+    // CSR: source vertex -> (page, local) occurrences, in ascending page order.
+    std::vector<u32> occStart(sourceVertexCount + 1u, 0u);
+    for (std::size_t p = 0; p < pageCount; ++p) {
+        for (u32 g : pageVertexMaps[p]) {
+            if (g >= sourceVertexCount) {
+                return Status::error(StatusCode::OutOfBounds, "Page vertex map out of range");
+            }
+            ++occStart[g + 1u];
+        }
+    }
+    for (std::size_t v = 0; v < sourceVertexCount; ++v) {
+        occStart[v + 1u] += occStart[v];
+    }
+    std::vector<u32> occPage(occStart[sourceVertexCount]);
+    std::vector<u32> occLocal(occStart[sourceVertexCount]);
+    {
+        std::vector<u32> cursor(occStart.begin(), occStart.end() - 1);
+        for (std::size_t p = 0; p < pageCount; ++p) {
+            const auto& map = pageVertexMaps[p];
+            for (u32 l = 0; l < static_cast<u32>(map.size()); ++l) {
+                const u32 slot = cursor[map[l]]++;
+                occPage[slot] = static_cast<u32>(p);
+                occLocal[slot] = l;
+            }
+        }
+    }
+
+    std::vector<u32> pageCounts;
+    std::vector<MorphTargetDelta> remapped;
+    for (auto& mt : asset.morphTargets) {
+        // Counting sort by page, then ascending local index within each page.
+        pageCounts.assign(pageCount + 1u, 0u);
+        for (const auto& d : mt.deltas) {
+            if (d.vertexIndex >= sourceVertexCount) {
+                continue;
+            }
+            for (u32 o = occStart[d.vertexIndex]; o < occStart[d.vertexIndex + 1u]; ++o) {
+                ++pageCounts[occPage[o] + 1u];
+            }
+        }
+        for (std::size_t p = 0; p < pageCount; ++p) {
+            pageCounts[p + 1u] += pageCounts[p];
+        }
+        remapped.resize(pageCounts[pageCount]);
+        mt.pageDeltaOffsets = pageCounts;
+        for (const auto& d : mt.deltas) {
+            if (d.vertexIndex >= sourceVertexCount) {
+                continue;
+            }
+            for (u32 o = occStart[d.vertexIndex]; o < occStart[d.vertexIndex + 1u]; ++o) {
+                MorphTargetDelta& out = remapped[pageCounts[occPage[o]]++];
+                out = d;
+                out.vertexIndex = occLocal[o];
+            }
+        }
+        for (std::size_t p = 0; p < pageCount; ++p) {
+            std::sort(remapped.begin() + mt.pageDeltaOffsets[p],
+                      remapped.begin() + mt.pageDeltaOffsets[p + 1u],
+                      [](const MorphTargetDelta& a, const MorphTargetDelta& b) {
+                          return a.vertexIndex < b.vertexIndex;
+                      });
+        }
+        mt.deltas.swap(remapped);
+    }
+    return Status::ok();
+}
+
+} // namespace
 
 Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
-                             const SkeletalCookSettings& settings) {
+                             const SkeletalCookSettings& settings,
+                             std::span<const std::vector<u32>> pageVertexMaps) {
     const auto& mesh = cleaned.mesh;
 
     // 1. Copy skeleton hierarchy
@@ -101,6 +180,13 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                                  return a.vertexIndex < b.vertexIndex;
                              });
             asset.morphTargets.push_back(std::move(dstMt));
+        }
+
+        if (!pageVertexMaps.empty()) {
+            const Status st = remapMorphTargetsToPages(asset, mesh.positions.size(), pageVertexMaps);
+            if (!st) {
+                return st;
+            }
         }
     }
 

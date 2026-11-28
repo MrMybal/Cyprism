@@ -17,11 +17,14 @@ struct DynamicRefitScratch {
     std::vector<float> tmpX;
     std::vector<float> tmpY;
     std::vector<float> tmpZ;
+    /// Face normals (xyz per triangle) used when recomputing normal cones.
+    std::vector<float> tmpN;
 
-    void reserveForMaxMeshletVertices(std::size_t maxVerts = 256) {
+    void reserveForMaxMeshletVertices(std::size_t maxVerts = 256, std::size_t maxTris = 512) {
         tmpX.reserve(maxVerts);
         tmpY.reserve(maxVerts);
         tmpZ.reserve(maxVerts);
+        tmpN.reserve(maxTris * 3u);
     }
 };
 
@@ -31,16 +34,29 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
                           std::span<const Mat4> boneSkinMatrices,
                           std::span<Vec3> outPositions) noexcept;
 
-/// Applies weighted morph targets in-place on `positions` (zero dynamic allocations).
+/// Applies weighted morph targets in-place on `positions`, indexing them with each delta's
+/// `vertexIndex` as stored (zero dynamic allocations). For cooked assets (page-local deltas) use
+/// `applyPageMorphTargets`.
 void applyMorphTargets(std::span<const MorphTargetData> morphTargets,
                        std::span<const float> weights, std::span<Vec3> positions) noexcept;
 
+/// Applies weighted morph targets to the decoded vertices of page `pageIndex` (`positions` in the
+/// page-local order of `decodePositions`). No-op for legacy assets without per-page ranges.
+/// Zero dynamic allocations; cost proportional to the page's deltas.
+void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
+                           std::span<const float> weights, u32 pageIndex,
+                           std::span<Vec3> positions) noexcept;
+
 /// SIMD-accelerated refit of per-meshlet bounding spheres & AABBs after skeletal/cloth/morph deformation.
+/// Normal cones: with `recomputeNormalCones` they are rebuilt from the deformed triangles (exact,
+/// conservative backface cones, same convention as the cooker; double-sided meshlets stay
+/// disabled), otherwise cone culling is disabled (`cutoff = 1`), which is cheaper.
 /// Performs ZERO dynamic allocations when `scratch` is preallocated (`reserveForMaxMeshletVertices`).
 void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<Aabb3f> outAabbs, DynamicRefitScratch& scratch,
-                        CpuBackend backend = CpuBackend::automatic) noexcept;
+                        CpuBackend backend = CpuBackend::automatic,
+                        bool recomputeNormalCones = false) noexcept;
 
 /// SIMD-accelerated batch frustum + normal-cone culling of meshlet bounds.
 /// Writes 1 (visible) or 0 (culled) into `outVisibleMask` (zero dynamic allocations).

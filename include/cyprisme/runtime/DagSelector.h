@@ -27,6 +27,9 @@ struct DagViewParams {
     /// If empty, all pages are assumed resident.
     const u8* residentPageMask = nullptr;
     u32 residentPageMaskSize = 0;
+    /// Debug/validation: evaluate every DAG node instead of the top-down traversal. The traversal
+    /// selects the same clusters (frustum-culled subtrees additionally skip their page requests).
+    bool forceFlatTraversal = false;
 };
 
 struct SelectedClusterRef {
@@ -43,12 +46,19 @@ struct DagSelectionScratch {
     std::vector<u8> requestedPageSeen;
     /// Dense `pageIndex -> resident page` table rebuilt per call (O(pages), replaces linear lookups).
     std::vector<const MeshletPageData*> pageLookup;
+    /// Top-down traversal state: pending groups and per-group visit stamps (never cleared, so
+    /// starting a traversal is O(1)).
+    std::vector<u32> groupStack;
+    std::vector<u32> groupVisitStamp;
+    u32 visitEpoch = 0;
 
     void reserveForAsset(const CyprismeAsset& asset) {
         selectedClusters.reserve(asset.dagNodes.size());
         requestedPages.reserve(asset.pageTable.size());
         requestedPageSeen.reserve(asset.pageTable.size());
         pageLookup.reserve(asset.pageTable.size());
+        groupStack.reserve(asset.dagGroups.size());
+        groupVisitStamp.reserve(asset.dagGroups.size());
     }
 
     void clear() noexcept {
@@ -56,6 +66,7 @@ struct DagSelectionScratch {
         requestedPages.clear();
         requestedPageSeen.clear();
         pageLookup.clear();
+        groupStack.clear();
     }
 };
 
@@ -64,7 +75,10 @@ struct DagSelectionScratch {
                                                 const DagViewParams& view) noexcept;
 
 /// Selects a mathematically crack-free cut of the Cluster DAG for the given view.
-/// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand.
+/// With `asset.dagTraversal` (format 1.2+) the cost is proportional to the visited part of the
+/// DAG (groups too coarse for the view and their children), not to the total node count.
+/// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand
+/// (and the same scratch is reused for the same asset).
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept;
 

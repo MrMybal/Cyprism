@@ -612,14 +612,18 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
     out.maxLodLevel = maxLodReached;
     out.pages.resize(pageCount);
     out.pageTable.resize(pageCount);
+    if (settings.keepPageVertexMaps) {
+        out.pageVertexMaps.resize(pageCount);
+    }
 
     // Pages are independent: pack in parallel into per-page slots.
     std::vector<Status> pageStatus(pageCount, Status::ok());
     cookdetail::parallelFor(pageCount, workers, [&](std::size_t p, u32) {
         const u32 pIdx = static_cast<u32>(p);
         const u32 pFlags = (pIdx == 0u) ? static_cast<u32>(StreamingPageFlags::RootPage) : 0u;
-        auto pageRes = packClustersIntoPage(mesh, clusterData, pageBuckets[p], quantization,
-                                            meshFlags, pIdx, pFlags);
+        auto pageRes = packClustersIntoPage(
+            mesh, clusterData, pageBuckets[p], quantization, meshFlags, pIdx, pFlags,
+            settings.keepPageVertexMaps ? &out.pageVertexMaps[p] : nullptr);
         if (!pageRes) {
             pageStatus[p] = pageRes.status();
             return;
@@ -651,17 +655,69 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
         }
     }
 
+    // Node order (traversal contract, see `DagTraversalData`): the children of each group are
+    // contiguous (ascending group index), root clusters come last; stable by cluster id within a
+    // group. Counting sort: O(nodes + groups).
+    const std::size_t nodeCount = records.size();
+    const std::size_t groupCount = allGroups.size();
+    std::vector<u32> groupFirst(groupCount + 1u, 0u);
+    for (const auto& rec : records) {
+        if (rec.parentGroup != kInvalidId) {
+            ++groupFirst[rec.parentGroup + 1u];
+        }
+    }
+    for (std::size_t g = 0; g < groupCount; ++g) {
+        groupFirst[g + 1u] += groupFirst[g];
+    }
+    const u32 rootStart = groupFirst[groupCount];
+    std::vector<u32> nodeOrder(nodeCount); // new node index -> cluster id
+    {
+        std::vector<u32> cursor(groupFirst.begin(), groupFirst.end() - 1);
+        u32 rootCursor = rootStart;
+        for (u32 cid = 0; cid < static_cast<u32>(nodeCount); ++cid) {
+            const u32 pg = records[cid].parentGroup;
+            nodeOrder[pg != kInvalidId ? cursor[pg]++ : rootCursor++] = cid;
+        }
+    }
+
+    // Subtree cull spheres, bottom-up (a child's creating group always precedes the group).
+    std::vector<BoundingSphere> cullSpheres(groupCount);
+    {
+        std::vector<BoundingSphere> spheres;
+        std::vector<float> centers;
+        std::vector<float> radii;
+        for (std::size_t g = 0; g < groupCount; ++g) {
+            spheres.clear();
+            for (u32 cid : allGroups[g].childClusters) {
+                spheres.push_back(clusterData[cid].boundingSphere);
+                const u32 cg = records[cid].createdByGroup;
+                if (cg != kInvalidId && cg < g) {
+                    spheres.push_back(cullSpheres[cg]);
+                }
+            }
+            cullSpheres[g] = computeStrictEnclosingSphere(spheres, centers, radii);
+        }
+    }
+
     // Emit GPU cluster groups & DAG nodes
-    out.groups.reserve(allGroups.size());
-    for (const auto& grp : allGroups) {
+    out.groups.reserve(groupCount);
+    for (std::size_t g = 0; g < groupCount; ++g) {
+        const auto& grp = allGroups[g];
         gpu::GpuClusterGroup gg{};
         gg.boundingSphere = {grp.boundingSphere.center.x, grp.boundingSphere.center.y,
                              grp.boundingSphere.center.z, grp.boundingSphere.radius};
         gg.groupError = grp.groupError;
-        gg.parentError = std::numeric_limits<float>::max();
+        float maxChildError = 0.0f;
+        for (u32 cid : grp.childClusters) {
+            maxChildError = std::max(maxChildError, records[cid].creationError);
+        }
+        gg.parentError = maxChildError;
         gg.lodLevel = grp.lodLevel;
-        gg.clusterStart = grp.childClusters.empty() ? 0u : grp.childClusters.front();
-        gg.clusterCount = static_cast<u32>(grp.childClusters.size());
+        // Children range in `dagNodes` (empty when the group could not be simplified: its
+        // clusters then stay roots).
+        gg.clusterStart = groupFirst[g];
+        gg.clusterCount = groupFirst[g + 1u] - groupFirst[g];
+        // A group feeds several parent groups in a DAG; use `DagTraversalData` to walk it.
         gg.parentGroupIndex = kInvalidId;
         gg.pageIndex = grp.childClusters.empty() ? 0u : records[grp.childClusters[0]].pageIndex;
         gg.flags = static_cast<u32>(grp.surfaceFlags);
@@ -669,9 +725,10 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
         out.groups.push_back(gg);
     }
 
-    out.nodes.reserve(records.size());
-    for (std::size_t i = 0; i < records.size(); ++i) {
-        const auto& rec = records[i];
+    out.nodes.reserve(nodeCount);
+    out.traversal.nodeCreatedByGroup.reserve(nodeCount);
+    for (u32 cid : nodeOrder) {
+        const auto& rec = records[cid];
         gpu::GpuDagNode node{};
         node.boundingSphere = {rec.creationSphere.center.x, rec.creationSphere.center.y,
                                rec.creationSphere.center.z, rec.creationSphere.radius};
@@ -683,10 +740,13 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
         node.childCount = 1u;
         node.groupIndex = rec.parentGroup;
         node.pageIndex = rec.pageIndex;
-        node.lodLevel = clusterData[i].lodLevel;
-        node.flags = static_cast<u32>(clusterData[i].surfaceFlags);
+        node.lodLevel = clusterData[cid].lodLevel;
+        node.flags = static_cast<u32>(clusterData[cid].surfaceFlags);
         out.nodes.push_back(node);
+        out.traversal.nodeCreatedByGroup.push_back(rec.createdByGroup);
     }
+    out.traversal.groupCullSpheres = std::move(cullSpheres);
+    out.traversal.rootNodeStart = rootStart;
 
     return out;
 }

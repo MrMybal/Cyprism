@@ -27,6 +27,10 @@ enum class SectionType : u32 {
     VisibilityProxy = 10,
     UserChunks = 11,
     OpacityMicromaps = 12,
+    /// Optional (format 1.2+): top-down DAG traversal data (`DagTraversalData`).
+    DagTraversal = 13,
+    /// Optional (format 1.2+): per-page ranges of page-local morph target deltas.
+    MorphTargetPageRanges = 14,
 };
 
 struct SectionDirectoryEntry {

@@ -21,7 +21,29 @@ namespace {
     proxy.localAabb = Aabb3f::empty();
 
     const bool hasUv0 = !mesh.uv0.empty();
+    const bool emitUv = keepAlphaUvs && hasUv0;
     bool anyAlphaTested = false;
+
+    // Every per-submesh step below works in a part-local vertex space so its cost (and the
+    // meshoptimizer temporaries) scales with the submesh, never with the whole mesh vertex count.
+    // `partLocal` maps a mesh vertex to its part-local slot; only the touched entries are restored
+    // to kInvalidId after each submesh, so the table is allocated and cleared once per build.
+    std::vector<u32> partLocal(mesh.positions.size(), kInvalidId);
+    std::vector<u32> partTouched;     // part-local slot -> mesh vertex, in first-occurrence order
+    std::vector<u32> partIdx;         // submesh indices in part-local space
+    std::vector<Vec3> partPos;        // gathered positions of the touched vertices
+    std::vector<Vec2> partUv;         // gathered uv0 of the touched vertices (multi-stream weld)
+    std::vector<unsigned int> weld;   // part-local slot -> welded vertex
+    std::vector<u32> uvWinner;        // welded vertex -> mesh vertex that supplies its uv0
+
+    std::vector<Vec3> localPos;
+    std::vector<Vec2> localUv;
+    std::vector<u32> localIdx;
+    std::vector<u32> simpIdx;
+    std::vector<unsigned int> fetchRemap;
+    std::vector<Vec3> compactPos;
+    std::vector<Vec2> compactUv;
+    std::vector<u32> compactIdx;
 
     // Process per submesh so material IDs, SurfaceFlags, and AlphaTested UVs are strictly preserved
     for (const auto& sm : mesh.submeshes) {
@@ -41,48 +63,91 @@ namespace {
         if (isAlphaTested) {
             anyAlphaTested = true;
         }
+        const bool weldWithUv = keepAlphaUvs && isAlphaTested && hasUv0;
 
-        // Gather submesh triangles & weld positions (or pos+uv if AlphaTested visibility proxy)
-        std::vector<u32> subIdx(mesh.indices.begin() + sm.firstIndex,
-                                mesh.indices.begin() + sm.firstIndex + sm.indexCount);
+        // Compact the submesh vertices into part-local space (first-occurrence order).
+        const u32* const subIdx = mesh.indices.data() + sm.firstIndex;
+        const std::size_t subCount = sm.indexCount;
+        partTouched.clear();
+        partIdx.resize(subCount);
+        for (std::size_t i = 0; i < subCount; ++i) {
+            const u32 v = subIdx[i];
+            u32 local = partLocal[v];
+            if (local == kInvalidId) {
+                local = static_cast<u32>(partTouched.size());
+                partLocal[v] = local;
+                partTouched.push_back(v);
+            }
+            partIdx[i] = local;
+        }
+        for (u32 v : partTouched) {
+            partLocal[v] = kInvalidId;
+        }
+        const std::size_t partV = partTouched.size();
+        partPos.resize(partV);
+        for (std::size_t c = 0; c < partV; ++c) {
+            partPos[c] = mesh.positions[partTouched[c]];
+        }
 
-        std::vector<Vec3> localPos;
-        std::vector<Vec2> localUv;
-        std::vector<u32> localIdx;
-
-        if (keepAlphaUvs && isAlphaTested && hasUv0) {
-            std::vector<meshopt_Stream> streams = {
-                {mesh.positions.data(), sizeof(Vec3), sizeof(Vec3)},
-                {mesh.uv0.data(), sizeof(Vec2), sizeof(Vec2)},
+        // Weld positions (or pos+uv if AlphaTested visibility proxy). Part-local slots first appear
+        // in ascending order within partIdx, so the unindexed remap visits them in the same order an
+        // indexed remap over partIdx would and yields the identical welded numbering.
+        weld.resize(partV);
+        std::size_t uniqueV = 0;
+        if (weldWithUv) {
+            partUv.resize(partV);
+            for (std::size_t c = 0; c < partV; ++c) {
+                partUv[c] = mesh.uv0[partTouched[c]];
+            }
+            const meshopt_Stream streams[2] = {
+                {partPos.data(), sizeof(Vec3), sizeof(Vec3)},
+                {partUv.data(), sizeof(Vec2), sizeof(Vec2)},
             };
-            std::vector<unsigned int> remap(mesh.positions.size());
-            const std::size_t uniqueV = meshopt_generateVertexRemapMulti(
-                remap.data(), subIdx.data(), subIdx.size(), mesh.positions.size(), streams.data(),
-                streams.size());
-            localPos.resize(uniqueV);
-            localUv.resize(uniqueV);
-            meshopt_remapVertexBuffer(localPos.data(), mesh.positions.data(), mesh.positions.size(),
-                                      sizeof(Vec3), remap.data());
-            meshopt_remapVertexBuffer(localUv.data(), mesh.uv0.data(), mesh.uv0.size(), sizeof(Vec2),
-                                      remap.data());
-            localIdx.resize(subIdx.size());
-            meshopt_remapIndexBuffer(localIdx.data(), subIdx.data(), subIdx.size(), remap.data());
+            uniqueV = meshopt_generateVertexRemapMulti(weld.data(), nullptr, partV, partV, streams,
+                                                       2u);
         } else {
             // Position-only welding for clean, watertight collision/opaque proxy simplification
-            std::vector<unsigned int> remap(mesh.positions.size());
-            const std::size_t uniqueV = meshopt_generateVertexRemap(
-                remap.data(), subIdx.data(), subIdx.size(), mesh.positions.data(),
-                mesh.positions.size(), sizeof(Vec3));
-            localPos.resize(uniqueV);
-            meshopt_remapVertexBuffer(localPos.data(), mesh.positions.data(), mesh.positions.size(),
-                                      sizeof(Vec3), remap.data());
-            if (keepAlphaUvs && hasUv0) {
-                localUv.resize(uniqueV, {0.0f, 0.0f});
-                meshopt_remapVertexBuffer(localUv.data(), mesh.uv0.data(), mesh.uv0.size(),
-                                          sizeof(Vec2), remap.data());
+            uniqueV = meshopt_generateVertexRemap(weld.data(), nullptr, partV, partPos.data(), partV,
+                                                  sizeof(Vec3));
+        }
+
+        // Welded vertices share bit-identical positions (and uvs on the multi-stream path), so any
+        // member of a weld class can supply them.
+        localPos.resize(uniqueV);
+        for (std::size_t c = 0; c < partV; ++c) {
+            localPos[weld[c]] = partPos[c];
+        }
+        localUv.clear();
+        if (weldWithUv) {
+            localUv.resize(uniqueV);
+            for (std::size_t c = 0; c < partV; ++c) {
+                localUv[weld[c]] = partUv[c];
             }
-            localIdx.resize(subIdx.size());
-            meshopt_remapIndexBuffer(localIdx.data(), subIdx.data(), subIdx.size(), remap.data());
+        } else if (emitUv) {
+            // Position-only weld keeps the uv0 of the highest mesh vertex index in each weld class
+            // (the last write of a whole-mesh remapVertexBuffer pass).
+            uvWinner.assign(uniqueV, kInvalidId);
+            const std::size_t uvCount = mesh.uv0.size();
+            for (std::size_t c = 0; c < partV; ++c) {
+                const u32 v = partTouched[c];
+                if (v >= uvCount) {
+                    continue;
+                }
+                u32& w = uvWinner[weld[c]];
+                if (w == kInvalidId || v > w) {
+                    w = v;
+                }
+            }
+            localUv.resize(uniqueV, {0.0f, 0.0f});
+            for (std::size_t u = 0; u < uniqueV; ++u) {
+                if (uvWinner[u] != kInvalidId) {
+                    localUv[u] = mesh.uv0[uvWinner[u]];
+                }
+            }
+        }
+        localIdx.resize(subCount);
+        for (std::size_t i = 0; i < subCount; ++i) {
+            localIdx[i] = weld[partIdx[i]];
         }
 
         // Simplify toward targetTriangleRatio & targetError
@@ -90,10 +155,10 @@ namespace {
         const float ratio = std::clamp(settings.targetTriangleRatio, 0.05f, 1.0f);
         const std::size_t targetTris = std::max<std::size_t>(
             1u, static_cast<std::size_t>(std::floor(static_cast<float>(inTris) * ratio)));
-        std::vector<u32> simpIdx(localIdx.size());
         std::size_t simpCount = localIdx.size();
 
         if (targetTris < inTris) {
+            simpIdx.resize(localIdx.size());
             if (keepAlphaUvs && isAlphaTested && !localUv.empty()) {
                 const float uvWeights[2] = {0.5f, 0.5f};
                 simpCount = meshopt_simplifyWithAttributes(
@@ -107,52 +172,53 @@ namespace {
                     localPos.size(), sizeof(Vec3), targetTris * 3u, settings.targetError,
                     meshopt_SimplifyLockBorder, nullptr);
             }
+            simpIdx.resize(simpCount);
+            if (simpIdx.size() < 3u) {
+                simpIdx = localIdx;
+            }
         } else {
-            simpIdx = localIdx;
-        }
-        simpIdx.resize(simpCount);
-        if (simpIdx.size() < 3u) {
             simpIdx = localIdx;
         }
 
         // Compact unused vertices after simplification
-        std::vector<unsigned int> fetchRemap(localPos.size());
+        fetchRemap.resize(localPos.size());
         const std::size_t compactV = meshopt_optimizeVertexFetchRemap(
             fetchRemap.data(), simpIdx.data(), simpIdx.size(), localPos.size());
-        std::vector<Vec3> compactPos(compactV);
+        compactPos.resize(compactV);
         meshopt_remapVertexBuffer(compactPos.data(), localPos.data(), localPos.size(), sizeof(Vec3),
                                   fetchRemap.data());
-        std::vector<Vec2> compactUv;
+        compactUv.clear();
         if (!localUv.empty()) {
             compactUv.resize(compactV);
             meshopt_remapVertexBuffer(compactUv.data(), localUv.data(), localUv.size(), sizeof(Vec2),
                                       fetchRemap.data());
         }
-        std::vector<u32> compactIdx(simpIdx.size());
+        compactIdx.resize(simpIdx.size());
         meshopt_remapIndexBuffer(compactIdx.data(), simpIdx.data(), simpIdx.size(),
                                  fetchRemap.data());
 
         // Append to proxy
         const u32 baseVert = static_cast<u32>(proxy.positions.size());
+        proxy.positions.insert(proxy.positions.end(), compactPos.begin(), compactPos.end());
         for (const auto& p : compactPos) {
-            proxy.positions.push_back(p);
             proxy.localAabb.expand(p);
         }
-        if (keepAlphaUvs && hasUv0) {
+        if (emitUv) {
             if (!compactUv.empty()) {
                 proxy.uv0.insert(proxy.uv0.end(), compactUv.begin(), compactUv.end());
             } else {
                 proxy.uv0.resize(proxy.positions.size(), {0.0f, 0.0f});
             }
         }
-        for (u32 idx : compactIdx) {
-            proxy.indices.push_back(baseVert + idx);
+        const std::size_t idxBase = proxy.indices.size();
+        proxy.indices.resize(idxBase + compactIdx.size());
+        for (std::size_t i = 0; i < compactIdx.size(); ++i) {
+            proxy.indices[idxBase + i] = baseVert + compactIdx[i];
         }
         const std::size_t outTris = compactIdx.size() / 3u;
-        for (std::size_t t = 0; t < outTris; ++t) {
-            proxy.triangleMaterialIds.push_back(static_cast<u16>(matIdx));
-            proxy.triangleFlags.push_back(sf);
-        }
+        proxy.triangleMaterialIds.insert(proxy.triangleMaterialIds.end(), outTris,
+                                         static_cast<u16>(matIdx));
+        proxy.triangleFlags.insert(proxy.triangleFlags.end(), outTris, sf);
     }
 
     if (!anyAlphaTested) {

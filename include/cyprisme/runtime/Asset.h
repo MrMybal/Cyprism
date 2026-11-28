@@ -107,7 +107,26 @@ struct MorphTargetDelta {
 struct MorphTargetData {
     std::string name;
     float defaultWeight = 0.0f;
+    /// When `pageDeltaOffsets` is set (format 1.2+): grouped by page, `vertexIndex` is the
+    /// PAGE-LOCAL vertex index (the space of `decodePositions`), ascending within a page; vertices
+    /// shared by several pages carry one delta per page. Otherwise (legacy files) `vertexIndex` is
+    /// an index into the cooked source mesh, which pages do not expose.
     std::vector<MorphTargetDelta> deltas;
+    /// Deltas of page `p` are `deltas[pageDeltaOffsets[p], pageDeltaOffsets[p + 1])`
+    /// (size `pageTable.size() + 1`, or empty for legacy files).
+    std::vector<u32> pageDeltaOffsets;
+
+    [[nodiscard]] std::span<const MorphTargetDelta> pageDeltas(u32 pageIndex) const noexcept {
+        if (static_cast<std::size_t>(pageIndex) + 1u >= pageDeltaOffsets.size()) {
+            return {};
+        }
+        const u32 b = pageDeltaOffsets[pageIndex];
+        const u32 e = pageDeltaOffsets[pageIndex + 1u];
+        if (b > e || e > deltas.size()) {
+            return {};
+        }
+        return {deltas.data() + b, e - b};
+    }
 };
 
 struct ProxyMeshData {
@@ -168,6 +187,27 @@ struct UserChunk {
     std::vector<u8> payload;
 };
 
+/// Top-down traversal data for the Cluster DAG (optional `DagTraversal` section).
+///
+/// With it, `selectDagCut` only visits the groups whose projected error exceeds the threshold
+/// (plus their children) instead of every DAG node. Layout contract (enforced by the reader):
+/// - the children of group `g` (nodes whose `groupIndex == g`) are the contiguous range
+///   `dagNodes[dagGroups[g].clusterStart, + clusterCount)`;
+/// - root nodes (`groupIndex == kInvalidId`) are `dagNodes[rootNodeStart, dagNodes.size())`.
+struct DagTraversalData {
+    /// Per DAG node: group whose simplification produced it (kInvalidId for LOD 0 clusters).
+    std::vector<u32> nodeCreatedByGroup;
+    /// Per DAG group: sphere enclosing every meshlet bounding sphere reachable by opening the
+    /// group (its children and, recursively, the groups that created them). Used to frustum cull
+    /// whole subtrees.
+    std::vector<BoundingSphere> groupCullSpheres;
+    u32 rootNodeStart = 0;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return nodeCreatedByGroup.empty();
+    }
+};
+
 /// Main in-memory container for a cooked or loaded `.cyprisme` asset.
 struct CyprismeAsset {
     u16 formatMajor = 1;
@@ -185,6 +225,7 @@ struct CyprismeAsset {
     std::vector<SubmeshRange> submeshes;
     std::vector<gpu::GpuClusterGroup> dagGroups;
     std::vector<gpu::GpuDagNode> dagNodes;
+    DagTraversalData dagTraversal;
     std::vector<StreamingPageDesc> pageTable;
     std::vector<MeshletPageData> pages;
 

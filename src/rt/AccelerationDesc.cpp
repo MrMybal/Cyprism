@@ -7,6 +7,11 @@
 namespace cyprisme {
 
 Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetLodLevel) {
+    return buildBlasBuildDesc(asset, targetLodLevel, BlasBuildOptions{});
+}
+
+Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetLodLevel,
+                                         const BlasBuildOptions& options) {
     if (asset.pages.empty()) {
         return Result<BlasBuildDesc>::error(StatusCode::EmptyInput,
                                             "Asset has no resident pages for BLAS build");
@@ -86,6 +91,9 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
                 const u32 pv = page.meshletVertices[m.vertexOffset + v];
                 const Vec3 pos = asset.decodePosition(page, pv);
                 desc.positions.push_back(pos);
+                if (options.includeUv0) {
+                    desc.uv0.push_back(asset.decodeUv0(page, pv));
+                }
                 slice.localAabb.expand(pos);
                 desc.localAabb.expand(pos);
             }

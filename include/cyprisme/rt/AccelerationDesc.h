@@ -39,8 +39,15 @@ struct BlasBuildDesc {
     bool preferFastTrace = true;
     Aabb3f localAabb = Aabb3f::empty();
     std::vector<Vec3> positions;
+    /// UV0 aligned with `positions` (only with `BlasBuildOptions::includeUv0`).
+    std::vector<Vec2> uv0;
     std::vector<u32> indices;
     std::vector<BlasGeometrySlice> geometries;
+};
+
+struct BlasBuildOptions {
+    /// Also decode UV0 per BLAS vertex (needed to cook opacity micromaps in BLAS order).
+    bool includeUv0 = false;
 };
 
 /// Spatially coherent cluster-group BLAS descriptor (portable NVIDIA/AMD/Intel/Mobile RT streaming).
@@ -86,6 +93,11 @@ struct DynamicBlasRefitDesc {
 /// Builds a position-only API-agnostic BLAS build descriptor for the chosen LOD level.
 [[nodiscard]] Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset,
                                                        u32 targetLodLevel = 0);
+
+/// Same as above with options (e.g. a UV0 stream aligned with the BLAS vertices).
+[[nodiscard]] Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset,
+                                                       u32 targetLodLevel,
+                                                       const BlasBuildOptions& options);
 
 /// Builds spatially coherent cluster-group BLAS descriptors from `asset.rtMetadata` (or pages).
 [[nodiscard]] std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(

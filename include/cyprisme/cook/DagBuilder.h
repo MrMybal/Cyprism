@@ -18,12 +18,17 @@ struct DagBuildSettings {
     /// Worker threads for per-group simplification and page packing (0 = hardware concurrency).
     /// Output is bit-identical for any value.
     u32 workerThreadCount = 0;
+    /// Also return each page's local -> source vertex table (needed to remap morph targets).
+    bool keepPageVertexMaps = false;
 };
 
 struct BuiltDagResult {
     u32 maxLodLevel = 0;
     std::vector<gpu::GpuClusterGroup> groups;
     std::vector<gpu::GpuDagNode> nodes;
+    DagTraversalData traversal;
+    /// Per page: source vertex index of each page vertex (only if `keepPageVertexMaps`).
+    std::vector<std::vector<u32>> pageVertexMaps;
     std::vector<MeshletPageData> pages;
     std::vector<StreamingPageDesc> pageTable;
 };
