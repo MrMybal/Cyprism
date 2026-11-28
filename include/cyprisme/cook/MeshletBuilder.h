@@ -17,9 +17,13 @@ struct MeshletBuildSettings {
     bool spatialSplitForRt = false;
     float spatialFillWeight = 0.5f;
     int meshletOptimizeLevel = 3;
-    /// Worker threads for per-meshlet post-processing (0 = hardware concurrency). Output is
-    /// bit-identical for any value.
+    /// Worker threads (0 = hardware concurrency). Output is bit-identical for any value.
     u32 workerThreadCount = 0;
+    /// Submeshes with more triangles than this are spatially sorted and split into chunks of about
+    /// this size, clusterized in parallel (meshlets never cross a chunk border, a negligible
+    /// quality cost at this size). Depends only on the mesh, never on the thread count.
+    /// 0 = never split (one serial clusterization per submesh).
+    u32 parallelChunkTriangles = 131072;
 };
 
 struct BuiltCluster {

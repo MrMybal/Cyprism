@@ -21,6 +21,24 @@ namespace {
 
 } // namespace
 
+namespace {
+
+/// One independent clusterization job: a contiguous triangle range of one submesh.
+struct Lod0Task {
+    u32 submeshSlot = 0;
+    const u32* indices = nullptr; // global vertex indices
+    std::size_t indexCount = 0;
+    // Results (local vertex space, sorted unique global ids).
+    std::vector<u32> localToGlobal;
+    std::vector<float> localPositions;
+    std::vector<meshopt_Meshlet> meshlets;
+    std::vector<unsigned int> vertices;
+    std::vector<unsigned char> triangles;
+    std::size_t firstCluster = 0;
+};
+
+} // namespace
+
 Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
                                       const MeshletBuildSettings& settings) {
     const auto& mesh = cleaned.mesh;
@@ -31,96 +49,179 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
     const u32 maxVerts = std::clamp(settings.maxVertices, 3u, 256u);
     const u32 maxTris = std::clamp(settings.maxTriangles, 1u, 512u);
     const u32 minTris = std::max(1u, maxTris / 2u);
-
     const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+    const std::size_t vertexCount = mesh.positions.size();
 
-    BuiltMeshletSet out{};
-    out.submeshes.reserve(mesh.submeshes.size());
-
-    u32 runningTriangle = 0;
-
+    // 1. Task list: one per submesh, or spatially sorted chunks for very large submeshes.
+    struct SubmeshInfo {
+        u32 materialIndex = 0;
+        SurfaceFlags flags = SurfaceFlags::DefaultOpaque;
+    };
+    std::vector<SubmeshInfo> subInfo;
+    std::vector<std::vector<u32>> sortedIndices; // owned by chunked submeshes
+    std::vector<Lod0Task> tasks;
     for (const auto& sm : mesh.submeshes) {
         if (sm.indexCount == 0u) {
             continue;
         }
+        if (sm.firstIndex > mesh.indices.size() ||
+            sm.indexCount > mesh.indices.size() - sm.firstIndex) {
+            return Result<BuiltMeshletSet>::error(StatusCode::OutOfBounds,
+                                                  "Submesh index range out of bounds");
+        }
         const u32 matIdx = sm.materialIndex < mesh.materials.size() ? sm.materialIndex : 0u;
-        const SurfaceFlags sf = mesh.materials[matIdx].flags;
-        const u32 firstMeshlet = static_cast<u32>(out.clusters.size());
-        const u32 firstTri = runningTriangle;
-        Aabb3f smAabb = Aabb3f::empty();
+        const u32 slot = static_cast<u32>(subInfo.size());
+        subInfo.push_back({matIdx, mesh.materials[matIdx].flags});
 
         const u32* subIndices = mesh.indices.data() + sm.firstIndex;
+        const std::size_t triCount = sm.indexCount / 3u;
+        const std::size_t chunkTris = settings.parallelChunkTriangles;
+        if (chunkTris == 0u || triCount <= chunkTris) {
+            Lod0Task t{};
+            t.submeshSlot = slot;
+            t.indices = subIndices;
+            t.indexCount = triCount * 3u;
+            tasks.push_back(std::move(t));
+            continue;
+        }
+        auto& sorted = sortedIndices.emplace_back(triCount * 3u);
+        meshopt_spatialSortTriangles(sorted.data(), subIndices, triCount * 3u,
+                                     &mesh.positions[0].x, vertexCount, sizeof(Vec3));
+        const std::size_t chunks = (triCount + chunkTris - 1u) / chunkTris;
+        for (std::size_t c = 0; c < chunks; ++c) {
+            const std::size_t a = triCount * c / chunks;
+            const std::size_t b = triCount * (c + 1u) / chunks;
+            Lod0Task t{};
+            t.submeshSlot = slot;
+            t.indices = sorted.data() + a * 3u;
+            t.indexCount = (b - a) * 3u;
+            tasks.push_back(std::move(t));
+        }
+    }
+
+    // 2. Clusterize every task in parallel, in a compact local vertex space (meshopt temporaries
+    //    then scale with the task, not with the mesh). 
+    // Local ids are the sorted unique global ids, so the mapping is monotonic (meshopt sees the
+    //    same relative vertex order as with global ids) and no O(V) table is needed per worker.
+    const u32 slots = cookdetail::parallelSlotCount(tasks.size(), workers);
+    std::vector<std::vector<u32>> localIndexScratch(slots);
+    cookdetail::parallelFor(tasks.size(), workers, [&](std::size_t ti, u32 worker) {
+        Lod0Task& t = tasks[ti];
+        auto& localIdx = localIndexScratch[worker];
+        localIdx.resize(t.indexCount);
+        t.localToGlobal.assign(t.indices, t.indices + t.indexCount);
+        std::sort(t.localToGlobal.begin(), t.localToGlobal.end());
+        t.localToGlobal.erase(std::unique(t.localToGlobal.begin(), t.localToGlobal.end()),
+                              t.localToGlobal.end());
+        for (std::size_t i = 0; i < t.indexCount; ++i) {
+            localIdx[i] = static_cast<u32>(
+                std::lower_bound(t.localToGlobal.begin(), t.localToGlobal.end(), t.indices[i]) -
+                t.localToGlobal.begin());
+        }
+        const std::size_t localCount = t.localToGlobal.size();
+        t.localPositions.resize(localCount * 3u);
+        for (std::size_t l = 0; l < localCount; ++l) {
+            const Vec3& pos = mesh.positions[t.localToGlobal[l]];
+            t.localPositions[l * 3u + 0u] = pos.x;
+            t.localPositions[l * 3u + 1u] = pos.y;
+            t.localPositions[l * 3u + 2u] = pos.z;
+        }
+
         const std::size_t bound =
             settings.spatialSplitForRt
-                ? meshopt_buildMeshletsBound(sm.indexCount, maxVerts, minTris)
-                : meshopt_buildMeshletsBound(sm.indexCount, maxVerts, maxTris);
-
-        std::vector<meshopt_Meshlet> rawMeshlets(bound);
-        std::vector<unsigned int> rawVerts(sm.indexCount);
-        std::vector<unsigned char> rawTris(sm.indexCount);
-
+                ? meshopt_buildMeshletsBound(t.indexCount, maxVerts, minTris)
+                : meshopt_buildMeshletsBound(t.indexCount, maxVerts, maxTris);
+        t.meshlets.resize(bound);
+        t.vertices.resize(t.indexCount);
+        t.triangles.resize(t.indexCount);
         std::size_t count = 0;
         if (settings.spatialSplitForRt) {
             count = meshopt_buildMeshletsSpatial(
-                rawMeshlets.data(), rawVerts.data(), rawTris.data(), subIndices, sm.indexCount,
-                &mesh.positions[0].x, mesh.positions.size(), sizeof(Vec3), maxVerts, minTris,
-                maxTris, settings.spatialFillWeight);
+                t.meshlets.data(), t.vertices.data(), t.triangles.data(), localIdx.data(),
+                t.indexCount, t.localPositions.data(), localCount, sizeof(float) * 3u, maxVerts,
+                minTris, maxTris, settings.spatialFillWeight);
         } else {
-            count = meshopt_buildMeshlets(
-                rawMeshlets.data(), rawVerts.data(), rawTris.data(), subIndices, sm.indexCount,
-                &mesh.positions[0].x, mesh.positions.size(), sizeof(Vec3), maxVerts, maxTris,
-                settings.coneWeight);
+            count = meshopt_buildMeshlets(t.meshlets.data(), t.vertices.data(), t.triangles.data(),
+                                          localIdx.data(), t.indexCount, t.localPositions.data(),
+                                          localCount, sizeof(float) * 3u, maxVerts, maxTris,
+                                          settings.coneWeight);
         }
+        t.meshlets.resize(count);
+    });
 
-        // Per-meshlet post-processing is independent: run it in parallel into pre-sized slots,
-        // then accumulate submesh bounds/triangle counts serially in meshlet order.
-        out.clusters.resize(static_cast<std::size_t>(firstMeshlet) + count);
-        const int optimizeLevel = std::clamp(settings.meshletOptimizeLevel, 0, 9);
-        cookdetail::parallelFor(count, workers, [&](std::size_t m, u32) {
-            const auto& rm = rawMeshlets[m];
-            unsigned int* vPtr = rawVerts.data() + rm.vertex_offset;
-            unsigned char* tPtr = rawTris.data() + rm.triangle_offset;
+    // 3. Flatten (task order = submesh order, then chunk order) and post-process every meshlet in
+    //    parallel into its final slot.
+    std::size_t totalClusters = 0;
+    for (auto& t : tasks) {
+        t.firstCluster = totalClusters;
+        totalClusters += t.meshlets.size();
+    }
+    BuiltMeshletSet out{};
+    out.clusters.resize(totalClusters);
+    std::vector<u32> clusterTask(totalClusters);
+    for (u32 ti = 0; ti < static_cast<u32>(tasks.size()); ++ti) {
+        std::fill_n(clusterTask.begin() + static_cast<std::ptrdiff_t>(tasks[ti].firstCluster),
+                    tasks[ti].meshlets.size(), ti);
+    }
+    const int optimizeLevel = std::clamp(settings.meshletOptimizeLevel, 0, 9);
+    cookdetail::parallelFor(totalClusters, workers, [&](std::size_t ci, u32) {
+        Lod0Task& t = tasks[clusterTask[ci]];
+        const auto& rm = t.meshlets[ci - t.firstCluster];
+        unsigned int* vPtr = t.vertices.data() + rm.vertex_offset;
+        unsigned char* tPtr = t.triangles.data() + rm.triangle_offset;
 
-            meshopt_optimizeMeshletLevel(vPtr, rm.vertex_count, tPtr, rm.triangle_count,
-                                         optimizeLevel);
+        meshopt_optimizeMeshletLevel(vPtr, rm.vertex_count, tPtr, rm.triangle_count,
+                                     optimizeLevel);
 
-            const meshopt_Bounds bounds = meshopt_computeMeshletBounds(
-                vPtr, tPtr, rm.triangle_count, &mesh.positions[0].x, mesh.positions.size(),
-                sizeof(Vec3));
+        const meshopt_Bounds bounds =
+            meshopt_computeMeshletBounds(vPtr, tPtr, rm.triangle_count, t.localPositions.data(),
+                                         t.localToGlobal.size(), sizeof(float) * 3u);
 
-            BuiltCluster& cluster = out.clusters[firstMeshlet + m];
-            cluster.materialIndex = matIdx;
-            cluster.lodLevel = 0u;
-            cluster.groupIndex = 0u;
-            cluster.surfaceFlags = sf;
-            cluster.meshletVertices.assign(vPtr, vPtr + rm.vertex_count);
-            cluster.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
-            cluster.boundingSphere = {{bounds.center[0], bounds.center[1], bounds.center[2]},
-                                      bounds.radius};
-            cluster.normalCone.apex = {bounds.cone_apex[0], bounds.cone_apex[1],
-                                       bounds.cone_apex[2]};
-            cluster.normalCone.axis = {bounds.cone_axis[0], bounds.cone_axis[1],
-                                       bounds.cone_axis[2]};
-            cluster.normalCone.cutoff = bounds.cone_cutoff;
-            cluster.geometricError = 0.0f;
-
-            for (u32 vi : cluster.meshletVertices) {
-                cluster.localAabb.expand(mesh.positions[vi]);
-            }
-        }, /*minItemsPerWorker=*/64u);
-        for (std::size_t m = 0; m < count; ++m) {
-            smAabb.expandBox(out.clusters[firstMeshlet + m].localAabb);
-            runningTriangle += rawMeshlets[m].triangle_count;
+        const SubmeshInfo& info = subInfo[t.submeshSlot];
+        BuiltCluster& cluster = out.clusters[ci];
+        cluster.materialIndex = info.materialIndex;
+        cluster.lodLevel = 0u;
+        cluster.groupIndex = 0u;
+        cluster.surfaceFlags = info.flags;
+        cluster.meshletVertices.resize(rm.vertex_count);
+        for (u32 v = 0; v < rm.vertex_count; ++v) {
+            cluster.meshletVertices[v] = t.localToGlobal[vPtr[v]];
         }
+        cluster.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
+        cluster.boundingSphere = {{bounds.center[0], bounds.center[1], bounds.center[2]},
+                                  bounds.radius};
+        cluster.normalCone.apex = {bounds.cone_apex[0], bounds.cone_apex[1], bounds.cone_apex[2]};
+        cluster.normalCone.axis = {bounds.cone_axis[0], bounds.cone_axis[1], bounds.cone_axis[2]};
+        cluster.normalCone.cutoff = bounds.cone_cutoff;
+        cluster.geometricError = 0.0f;
+        for (u32 vi : cluster.meshletVertices) {
+            cluster.localAabb.expand(mesh.positions[vi]);
+        }
+    }, /*minItemsPerWorker=*/64u);
 
+    // 4. Submesh ranges (serial, cluster order).
+    out.submeshes.reserve(subInfo.size());
+    u32 runningTriangle = 0;
+    std::size_t ti = 0;
+    for (u32 slot = 0; slot < static_cast<u32>(subInfo.size()); ++slot) {
         SubmeshRange range{};
-        range.materialIndex = matIdx;
-        range.firstMeshlet = firstMeshlet;
-        range.meshletCount = static_cast<u32>(out.clusters.size()) - firstMeshlet;
-        range.firstTriangle = firstTri;
-        range.triangleCount = runningTriangle - firstTri;
-        range.surfaceFlags = sf;
-        range.localAabb = smAabb;
+        range.materialIndex = subInfo[slot].materialIndex;
+        range.surfaceFlags = subInfo[slot].flags;
+        range.firstMeshlet = static_cast<u32>(ti < tasks.size() ? tasks[ti].firstCluster : totalClusters);
+        range.firstTriangle = runningTriangle;
+        range.localAabb = Aabb3f::empty();
+        std::size_t clusterEnd = range.firstMeshlet;
+        for (; ti < tasks.size() && tasks[ti].submeshSlot == slot; ++ti) {
+            for (const auto& rm : tasks[ti].meshlets) {
+                runningTriangle += rm.triangle_count;
+            }
+            clusterEnd = tasks[ti].firstCluster + tasks[ti].meshlets.size();
+        }
+        for (std::size_t c = range.firstMeshlet; c < clusterEnd; ++c) {
+            range.localAabb.expandBox(out.clusters[c].localAabb);
+        }
+        range.meshletCount = static_cast<u32>(clusterEnd) - range.firstMeshlet;
+        range.triangleCount = runningTriangle - range.firstTriangle;
         out.submeshes.push_back(range);
     }
 

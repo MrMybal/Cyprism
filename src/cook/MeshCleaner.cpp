@@ -1,5 +1,8 @@
 #include "cyprisme/cook/MeshCleaner.h"
+#include "cyprisme/cook/ParallelFor.h"
 #include "meshoptimizer.h"
+
+#include <functional>
 
 #include <algorithm>
 #include <cmath>
@@ -255,30 +258,35 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     }
 
     // Helper to remap all vertex streams given a remap table
+    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
     const auto applyRemap = [&](const std::vector<unsigned int>& remap, std::size_t uniqueCount) {
-        auto remapStream = [&](auto& vec) {
+        // Streams and the index buffer are independent: remap them in parallel.
+        std::vector<std::function<void()>> jobs;
+        auto addStream = [&](auto& vec) {
             if (vec.empty()) {
                 return;
             }
-            using Elem = typename std::decay_t<decltype(vec)>::value_type;
-            std::vector<Elem> dst(uniqueCount);
-            meshopt_remapVertexBuffer(dst.data(), vec.data(), vec.size(), sizeof(Elem),
-                                      remap.data());
-            vec = std::move(dst);
+            jobs.emplace_back([&vec, &remap, uniqueCount]() {
+                using Elem = typename std::decay_t<decltype(vec)>::value_type;
+                std::vector<Elem> dst(uniqueCount);
+                meshopt_remapVertexBuffer(dst.data(), vec.data(), vec.size(), sizeof(Elem),
+                                          remap.data());
+                vec = std::move(dst);
+            });
         };
-        remapStream(work.positions);
-        remapStream(work.normals);
-        remapStream(work.tangents);
-        remapStream(work.uv0);
-        remapStream(work.uv1);
-        remapStream(work.colors);
-        remapStream(work.skinBoneIndices);
-        remapStream(work.skinBoneWeights);
-
-        std::vector<u32> remappedIndices(work.indices.size());
-        meshopt_remapIndexBuffer(remappedIndices.data(), work.indices.data(), work.indices.size(),
-                                 remap.data());
-        work.indices = std::move(remappedIndices);
+        addStream(work.positions);
+        addStream(work.normals);
+        addStream(work.tangents);
+        addStream(work.uv0);
+        addStream(work.uv1);
+        addStream(work.colors);
+        addStream(work.skinBoneIndices);
+        addStream(work.skinBoneWeights);
+        jobs.emplace_back([&]() {
+            meshopt_remapIndexBuffer(work.indices.data(), work.indices.data(), work.indices.size(),
+                                     remap.data());
+        });
+        cookdetail::parallelFor(jobs.size(), workers, [&](std::size_t j, u32) { jobs[j](); });
 
         if (!work.morphTargets.empty()) {
             remapMorphTargets(work.morphTargets, remap, uniqueCount);
@@ -286,6 +294,8 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     };
 
     // Weld identical vertices (skip merging across distinct morph deltas if morph targets exist)
+    std::vector<unsigned int> weldRemap; // pending (not yet applied) weld remap, if any
+    std::size_t weldUnique = 0;
     if (settings.weldVertices && work.morphTargets.empty()) {
         std::vector<meshopt_Stream> streams;
         streams.push_back({work.positions.data(), sizeof(Vec3), sizeof(Vec3)});
@@ -306,11 +316,16 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                                sizeof(std::array<float, 4>)});
         }
 
-        std::vector<unsigned int> remap(work.positions.size());
-        const std::size_t uniqueCount = meshopt_generateVertexRemapMulti(
-            remap.data(), work.indices.data(), work.indices.size(), work.positions.size(),
+        weldRemap.resize(work.positions.size());
+        weldUnique = meshopt_generateVertexRemapMulti(
+            weldRemap.data(), work.indices.data(), work.indices.size(), work.positions.size(),
             streams.data(), streams.size());
-        applyRemap(remap, uniqueCount);
+        // Welded vertices have identical bytes in every stream, so remapping the streams once with
+        // the composed weld+fetch table gives exactly the two-pass result.
+        if (!settings.optimizeCacheAndFetch || settings.optimizeTriangleOrder) {
+            applyRemap(weldRemap, weldUnique);
+            weldRemap.clear();
+        }
     }
 
     // Optimize vertex cache, overdraw, and fetch locality
@@ -331,10 +346,24 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             }
         }
 
-        std::vector<unsigned int> fetchRemap(work.positions.size());
-        const std::size_t uniqueCount = meshopt_optimizeVertexFetchRemap(
-            fetchRemap.data(), work.indices.data(), work.indices.size(), work.positions.size());
-        applyRemap(fetchRemap, uniqueCount);
+        if (weldRemap.empty()) {
+            std::vector<unsigned int> fetchRemap(work.positions.size());
+            const std::size_t uniqueCount = meshopt_optimizeVertexFetchRemap(
+                fetchRemap.data(), work.indices.data(), work.indices.size(),
+                work.positions.size());
+            applyRemap(fetchRemap, uniqueCount);
+        } else {
+            std::vector<u32> weldedIndices(work.indices.size());
+            meshopt_remapIndexBuffer(weldedIndices.data(), work.indices.data(),
+                                     work.indices.size(), weldRemap.data());
+            std::vector<unsigned int> fetchRemap(weldUnique);
+            const std::size_t uniqueCount = meshopt_optimizeVertexFetchRemap(
+                fetchRemap.data(), weldedIndices.data(), weldedIndices.size(), weldUnique);
+            for (auto& r : weldRemap) {
+                r = (r == ~0u) ? ~0u : fetchRemap[r];
+            }
+            applyRemap(weldRemap, uniqueCount);
+        }
     }
 
     // Compute local AABB and bounding sphere

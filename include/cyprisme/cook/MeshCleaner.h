@@ -48,6 +48,9 @@ struct CleanSettings {
     /// triangles), so `cookMesh` disables it; keep it for direct index-buffer rendering.
     bool optimizeTriangleOrder = true;
     float degenerateAreaEpsilon = 1e-12f;
+    /// Worker threads for vertex stream remapping (0 = hardware concurrency). Output is
+    /// bit-identical for any value.
+    u32 workerThreadCount = 0;
     float normalCreaseAngleRadians = 1.04719755f; // 60 degrees
 };
 

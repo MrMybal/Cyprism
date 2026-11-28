@@ -49,6 +49,7 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     // reorders triangles and page packing reindexes vertices per page.
     CleanSettings cleanCfg = settings.clean;
     cleanCfg.optimizeTriangleOrder = false;
+    cleanCfg.workerThreadCount = workers;
     auto cleanedRes = cleanMesh(input, cleanCfg);
     if (!cleanedRes) {
         return cleanedRes.status();
