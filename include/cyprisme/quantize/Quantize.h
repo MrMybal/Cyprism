@@ -1,0 +1,81 @@
+#pragma once
+
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Vectors.h"
+#include <array>
+#include <cstdint>
+
+namespace cyprisme {
+
+enum class PositionQuantizationMode : std::uint8_t {
+    Float32 = 0,
+    Unorm16 = 1,
+    Unorm21 = 2,
+};
+
+struct QuantizationConfig {
+    PositionQuantizationMode positionMode = PositionQuantizationMode::Unorm16;
+    std::uint8_t uvUseFloat16 = 1;
+    std::uint8_t reserved[2]{};
+    Vec3 origin{0.0f, 0.0f, 0.0f};
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+
+    [[nodiscard]] static QuantizationConfig fromAabb(
+        const Aabb3f& box, PositionQuantizationMode mode = PositionQuantizationMode::Unorm16) noexcept;
+};
+
+struct QuantizedPos16 {
+    std::uint16_t x = 0;
+    std::uint16_t y = 0;
+    std::uint16_t z = 0;
+    std::uint16_t pad = 0;
+};
+
+struct OctahedralNormal16 {
+    std::int16_t x = 0;
+    std::int16_t y = 0;
+};
+
+/// Quantize a position into 16-bit unsigned normalized coordinates relative to `cfg` (origin + scale).
+[[nodiscard]] QuantizedPos16 quantizePosition16(const Vec3& pos,
+                                                const QuantizationConfig& cfg) noexcept;
+[[nodiscard]] Vec3 dequantizePosition16(const QuantizedPos16& q,
+                                        const QuantizationConfig& cfg) noexcept;
+
+/// Quantize a position into 21-bit per axis packed into a single uint64_t (bits [0..20]=x, [21..41]=y, [42..62]=z).
+[[nodiscard]] std::uint64_t quantizePosition21(const Vec3& pos,
+                                               const QuantizationConfig& cfg) noexcept;
+[[nodiscard]] Vec3 dequantizePosition21(std::uint64_t packed,
+                                        const QuantizationConfig& cfg) noexcept;
+
+/// Octahedral unit-vector encoding/decoding in SNORM16x2 (deterministic, <= 0.0001 max angular error).
+[[nodiscard]] OctahedralNormal16 encodeOctahedralNormal(const Vec3& unitNormal) noexcept;
+[[nodiscard]] Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept;
+
+/// Octahedral tangent encoding with bitangent sign (+/-1) stored in bit 0 of signOut (or packed).
+[[nodiscard]] OctahedralNormal16 encodeOctahedralTangent(const Vec3& unitTangent, float sign,
+                                                         std::uint16_t& outSignBit) noexcept;
+[[nodiscard]] Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded,
+                                           std::uint16_t signBit) noexcept;
+
+/// IEEE-754 binary16 (fp16) conversion helpers (deterministic, denormals flushed to zero).
+[[nodiscard]] std::uint16_t floatToHalf(float value) noexcept;
+[[nodiscard]] float halfToFloat(std::uint16_t half) noexcept;
+
+/// UNORM16 conversion helpers for [0, 1] UVs.
+[[nodiscard]] std::uint16_t floatToUnorm16(float value) noexcept;
+[[nodiscard]] float unorm16ToFloat(std::uint16_t value) noexcept;
+
+/// RGBA8 UNORM packing/unpacking.
+[[nodiscard]] std::uint32_t packColorRgba8(const Vec4& rgba) noexcept;
+[[nodiscard]] Vec4 unpackColorRgba8(std::uint32_t packed) noexcept;
+
+/// Quantizes 4 bone weights to uint8_t such that their sum is EXACTLY 255 (largest-remainder method).
+[[nodiscard]] std::array<std::uint8_t, 4> quantizeSkinWeights8(
+    const std::array<float, 4>& weights) noexcept;
+
+/// Quantizes 4 bone weights to uint16_t such that their sum is EXACTLY 65535 (largest-remainder method).
+[[nodiscard]] std::array<std::uint16_t, 4> quantizeSkinWeights16(
+    const std::array<float, 4>& weights) noexcept;
+
+} // namespace cyprisme

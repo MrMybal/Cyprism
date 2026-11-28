@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.cyprisme binary
+*.glb binary
+*.tgz binary
+# Preserve upstream bytes: third_party/manifest.json checks exact file hashes.
+third_party/** -text -whitespace
+Documentation/DocData/licenses/** -text -whitespace

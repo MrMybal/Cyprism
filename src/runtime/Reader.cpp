@@ -1,0 +1,793 @@
+#include "cyprisme/runtime/Reader.h"
+#include "cyprisme/core/Hash.h"
+#include "cyprisme/core/Version.h"
+#include "detail/BinaryCodec.h"
+#include "meshoptimizer.h"
+
+#include <cstring>
+#include <fstream>
+#include <string>
+
+namespace cyprisme {
+namespace {
+
+[[nodiscard]] const SectionDirectoryEntry* findSection(
+    const std::vector<SectionDirectoryEntry>& sections, SectionType type) noexcept {
+    for (const auto& s : sections) {
+        if (s.type == type) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+[[nodiscard]] Status readProxyMesh(ByteSpan span, ProxyMeshData& out) {
+    detail::ByteReader r(span);
+    u32 vertexCount = 0;
+    u32 indexCount = 0;
+    u32 hasUv0 = 0;
+    if (!r.readU32(vertexCount) || !r.readU32(indexCount) || !r.readU32(hasUv0) ||
+        !r.readAabb3f(out.localAabb)) {
+        return Status::error(StatusCode::CorruptData, "Truncated proxy header");
+    }
+    const u32 triCount = indexCount / 3u;
+    out.positions.resize(vertexCount);
+    for (u32 i = 0; i < vertexCount; ++i) {
+        if (!r.readVec3(out.positions[i])) {
+            return Status::error(StatusCode::CorruptData, "Truncated proxy positions");
+        }
+    }
+    out.indices.resize(indexCount);
+    for (u32 i = 0; i < indexCount; ++i) {
+        if (!r.readU32(out.indices[i])) {
+            return Status::error(StatusCode::CorruptData, "Truncated proxy indices");
+        }
+    }
+    out.triangleMaterialIds.resize(triCount);
+    for (u32 i = 0; i < triCount; ++i) {
+        if (!r.readU16(out.triangleMaterialIds[i])) {
+            return Status::error(StatusCode::CorruptData, "Truncated proxy triangleMaterialIds");
+        }
+    }
+    out.triangleFlags.resize(triCount);
+    for (u32 i = 0; i < triCount; ++i) {
+        u32 fl = 0;
+        if (!r.readU32(fl)) {
+            return Status::error(StatusCode::CorruptData, "Truncated proxy triangleFlags");
+        }
+        out.triangleFlags[i] = static_cast<SurfaceFlags>(fl);
+    }
+    out.uv0.clear();
+    if (hasUv0 != 0u) {
+        out.uv0.resize(vertexCount);
+        for (u32 i = 0; i < vertexCount; ++i) {
+            if (!r.readVec2(out.uv0[i])) {
+                return Status::error(StatusCode::CorruptData, "Truncated proxy uv0");
+            }
+        }
+    }
+    return Status::ok();
+}
+
+[[nodiscard]] Result<MeshletPageData> decodePageBlob(ByteSpan blob,
+                                                     const StreamingPageDesc& desc,
+                                                     PositionQuantizationMode expectedPosMode,
+                                                     bool skipShadingAttributes) {
+    if (desc.pageHash64 != 0u) {
+        const u64 computed = hash64(blob);
+        if (computed != desc.pageHash64) {
+            return Result<MeshletPageData>::error(StatusCode::ChecksumMismatch,
+                                                  "Streaming page hash mismatch");
+        }
+    }
+
+    detail::ByteReader r(blob);
+    MeshletPageData page{};
+    u32 meshletCount = 0;
+    u32 meshletVertexRefCount = 0;
+    u32 meshletTriByteCount = 0;
+    u8 streamMask = 0;
+    u8 posModeRaw = 0;
+    u16 reserved = 0;
+    u32 posEncSize = 0;
+    u32 attrEncSize = 0;
+    u32 extraEncSize = 0;
+    u32 skinEncSize = 0;
+    u32 mVertEncSize = 0;
+    u32 mTriSize = 0;
+
+    if (!r.readU32(page.pageIndex) || !r.readU32(page.flags) || !r.readU32(page.lodMin) ||
+        !r.readU32(page.lodMax) || !r.readU32(page.vertexCount) || !r.readU32(meshletCount) ||
+        !r.readU32(meshletVertexRefCount) || !r.readU32(meshletTriByteCount) ||
+        !r.readU8(streamMask) || !r.readU8(posModeRaw) || !r.readU16(reserved) ||
+        !r.readU32(posEncSize) || !r.readU32(attrEncSize) || !r.readU32(extraEncSize) ||
+        !r.readU32(skinEncSize) || !r.readU32(mVertEncSize) || !r.readU32(mTriSize)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated page header");
+    }
+
+    if (static_cast<PositionQuantizationMode>(posModeRaw) != expectedPosMode) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Page position quantization mode mismatch");
+    }
+
+    page.hasAttributes = (streamMask & 1u) != 0u;
+    page.hasExtraAttributes = (streamMask & 2u) != 0u;
+    page.hasSkinning = (streamMask & 4u) != 0u;
+
+    page.meshlets.resize(meshletCount);
+    for (u32 i = 0; i < meshletCount; ++i) {
+        if (!r.readGpuMeshlet(page.meshlets[i])) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Truncated page meshlets");
+        }
+    }
+
+    // 1. Decode positions
+    ByteSpan posSpan;
+    if (!r.readSpan(posEncSize, posSpan)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated position stream");
+    }
+    if (page.vertexCount > 0u) {
+        int rc = -1;
+        switch (expectedPosMode) {
+        case PositionQuantizationMode::Float32:
+            page.positionsFloat.resize(page.vertexCount);
+            rc = meshopt_decodeVertexBuffer(page.positionsFloat.data(), page.vertexCount,
+                                            sizeof(gpu::GpuPositionFloat4), posSpan.data(),
+                                            posSpan.size());
+            break;
+        case PositionQuantizationMode::Unorm16:
+            page.positionsQ16.resize(page.vertexCount);
+            rc = meshopt_decodeVertexBuffer(page.positionsQ16.data(), page.vertexCount,
+                                            sizeof(gpu::GpuPositionQuantized), posSpan.data(),
+                                            posSpan.size());
+            break;
+        case PositionQuantizationMode::Unorm21:
+            page.positionsQ21.resize(page.vertexCount);
+            rc = meshopt_decodeVertexBuffer(page.positionsQ21.data(), page.vertexCount,
+                                            sizeof(gpu::GpuPositionQuantized21), posSpan.data(),
+                                            posSpan.size());
+            break;
+        }
+        if (rc != 0) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Failed to decode position vertex stream");
+        }
+    }
+
+    // 2. Decode attributes (or skip on position-only path)
+    ByteSpan attrSpan;
+    if (!r.readSpan(attrEncSize, attrSpan)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Truncated attribute stream");
+    }
+    if (!skipShadingAttributes && page.hasAttributes && page.vertexCount > 0u) {
+        page.attributes.resize(page.vertexCount);
+        if (meshopt_decodeVertexBuffer(page.attributes.data(), page.vertexCount,
+                                       sizeof(gpu::GpuVertexAttribQuantized), attrSpan.data(),
+                                       attrSpan.size()) != 0) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Failed to decode attribute stream");
+        }
+    } else if (skipShadingAttributes) {
+        page.hasAttributes = false;
+    }
+
+    // 3. Decode extra attributes
+    ByteSpan extraSpan;
+    if (!r.readSpan(extraEncSize, extraSpan)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Truncated extra attribute stream");
+    }
+    if (!skipShadingAttributes && page.hasExtraAttributes && page.vertexCount > 0u) {
+        page.attributesExtra.resize(page.vertexCount);
+        if (meshopt_decodeVertexBuffer(page.attributesExtra.data(), page.vertexCount,
+                                       sizeof(gpu::GpuVertexAttribExtra), extraSpan.data(),
+                                       extraSpan.size()) != 0) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Failed to decode extra attribute stream");
+        }
+    } else if (skipShadingAttributes) {
+        page.hasExtraAttributes = false;
+    }
+
+    // 4. Decode skinning stream
+    ByteSpan skinSpan;
+    if (!r.readSpan(skinEncSize, skinSpan)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated skin stream");
+    }
+    if (page.hasSkinning && page.vertexCount > 0u) {
+        page.skinWeights.resize(page.vertexCount);
+        if (meshopt_decodeVertexBuffer(page.skinWeights.data(), page.vertexCount,
+                                       sizeof(gpu::GpuSkinWeights), skinSpan.data(),
+                                       skinSpan.size()) != 0) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Failed to decode skin stream");
+        }
+    }
+
+    // 5. Decode meshlet vertex references
+    ByteSpan mVertSpan;
+    if (!r.readSpan(mVertEncSize, mVertSpan)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Truncated meshlet vertex refs");
+    }
+    if (meshletVertexRefCount > 0u) {
+        page.meshletVertices.resize(meshletVertexRefCount);
+        if (meshopt_decodeIndexSequence(page.meshletVertices.data(), meshletVertexRefCount,
+                                        sizeof(u32), mVertSpan.data(), mVertSpan.size()) != 0) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                                  "Failed to decode meshlet vertex refs");
+        }
+    }
+
+    // 6. Copy meshlet triangle local indices
+    ByteSpan mTriSpan;
+    if (!r.readSpan(mTriSize, mTriSpan) || mTriSize != meshletTriByteCount) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Truncated meshlet triangles");
+    }
+    page.meshletTriangles.assign(mTriSpan.begin(), mTriSpan.end());
+
+    return page;
+}
+
+[[nodiscard]] Result<std::vector<u8>> loadFileBytes(std::string_view filePath) {
+    std::ifstream file(std::string(filePath), std::ios::binary | std::ios::ate);
+    if (!file) {
+        return Result<std::vector<u8>>::error(StatusCode::IoError, "Failed to open file");
+    }
+    const auto endPos = file.tellg();
+    if (endPos < 0) {
+        return Result<std::vector<u8>>::error(StatusCode::IoError, "Failed to query file size");
+    }
+    const auto size = static_cast<std::size_t>(endPos);
+    file.seekg(0, std::ios::beg);
+    std::vector<u8> bytes(size);
+    if (size > 0 && !file.read(reinterpret_cast<char*>(bytes.data()),
+                               static_cast<std::streamsize>(size))) {
+        return Result<std::vector<u8>>::error(StatusCode::IoError, "Failed to read file");
+    }
+    return bytes;
+}
+
+} // namespace
+
+Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
+    if (bytes.size() < kCyprismeHeaderSize) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
+                                             "Buffer smaller than 64-byte Cyprisme header");
+    }
+    if (std::memcmp(bytes.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Invalid Cyprisme magic");
+    }
+
+    detail::ByteReader r(bytes);
+    if (!r.skip(8)) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Header skip failed");
+    }
+
+    FileHeaderInfo info{};
+    u32 rawFlags = 0;
+    u32 sectionCount = 0;
+    u32 dirOffset = 0;
+    if (!r.readU16(info.formatMajor) || !r.readU16(info.formatMinor) || !r.readU32(rawFlags) ||
+        !r.readU64(info.contentHash64) || !r.readU32(sectionCount) || !r.readU32(dirOffset) ||
+        !r.readU64(info.totalFileSize)) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Truncated Cyprisme header");
+    }
+
+    if (info.formatMajor != CYPRISME_FORMAT_VERSION_MAJOR) {
+        return Result<FileHeaderInfo>::error(StatusCode::UnsupportedVersion,
+                                             "Unsupported Cyprisme major format version");
+    }
+    if (info.totalFileSize > bytes.size()) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
+                                             "Buffer smaller than declared totalFileSize");
+    }
+
+    info.meshFlags = static_cast<MeshFlags>(rawFlags);
+    const u64 dirBytes = static_cast<u64>(sectionCount) * 24ull;
+    if (static_cast<u64>(dirOffset) + dirBytes > bytes.size()) {
+        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
+                                             "Section directory out of bounds");
+    }
+
+    detail::ByteReader dr(bytes.subspan(dirOffset, static_cast<std::size_t>(dirBytes)));
+    info.sections.resize(sectionCount);
+    for (u32 i = 0; i < sectionCount; ++i) {
+        u32 typeRaw = 0;
+        if (!dr.readU32(typeRaw) || !dr.readU32(info.sections[i].flags) ||
+            !dr.readU64(info.sections[i].offset) || !dr.readU64(info.sections[i].size)) {
+            return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
+                                                 "Truncated section directory entry");
+        }
+        info.sections[i].type = static_cast<SectionType>(typeRaw);
+        if (info.sections[i].offset + info.sections[i].size > bytes.size()) {
+            return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
+                                                 "Section range exceeds file size");
+        }
+    }
+
+    return info;
+}
+
+Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& options) {
+    auto headerRes = inspectCyprismeHeader(bytes);
+    if (!headerRes) {
+        return headerRes.status();
+    }
+    const auto& hdr = headerRes.value();
+
+    if (options.verifyContentHash) {
+        const u64 computedHash = hash64(bytes.subspan(
+            kCyprismeHeaderSize, static_cast<std::size_t>(hdr.totalFileSize - kCyprismeHeaderSize)));
+        if (computedHash != hdr.contentHash64) {
+            return Result<CyprismeAsset>::error(StatusCode::ChecksumMismatch,
+                                                "Cyprisme contentHash64 mismatch");
+        }
+    }
+
+    CyprismeAsset asset{};
+    asset.formatMajor = hdr.formatMajor;
+    asset.formatMinor = hdr.formatMinor;
+    asset.meshFlags = hdr.meshFlags;
+    asset.contentHash64 = hdr.contentHash64;
+
+    // 1. MeshHeader (required)
+    const auto* meshHdrSec = findSection(hdr.sections, SectionType::MeshHeader);
+    if (!meshHdrSec) {
+        return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Missing MeshHeader section");
+    }
+    {
+        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(meshHdrSec->offset),
+                                           static_cast<std::size_t>(meshHdrSec->size)));
+        u8 posMode = 0;
+        u8 uvFp16 = 1;
+        u16 pad = 0;
+        u32 submeshCount = 0;
+        if (!r.readAabb3f(asset.localAabb) || !r.readBoundingSphere(asset.boundingSphere) ||
+            !r.readU8(posMode) || !r.readU8(uvFp16) || !r.readU16(pad) ||
+            !r.readVec3(asset.quantization.origin) || !r.readVec3(asset.quantization.scale) ||
+            !r.readU32(asset.maxMeshletVertices) || !r.readU32(asset.maxMeshletTriangles) ||
+            !r.readU32(asset.maxLodLevel) || !r.readU32(submeshCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                "Truncated MeshHeader section");
+        }
+        asset.quantization.positionMode = static_cast<PositionQuantizationMode>(posMode);
+        asset.quantization.uvUseFloat16 = uvFp16;
+        asset.submeshes.resize(submeshCount);
+        for (u32 i = 0; i < submeshCount; ++i) {
+            u32 sf = 0;
+            if (!r.readU32(asset.submeshes[i].materialIndex) ||
+                !r.readU32(asset.submeshes[i].firstMeshlet) ||
+                !r.readU32(asset.submeshes[i].meshletCount) ||
+                !r.readU32(asset.submeshes[i].firstTriangle) ||
+                !r.readU32(asset.submeshes[i].triangleCount) || !r.readU32(sf) ||
+                !r.readAabb3f(asset.submeshes[i].localAabb)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated SubmeshRange");
+            }
+            asset.submeshes[i].surfaceFlags = static_cast<SurfaceFlags>(sf);
+        }
+    }
+
+    // 2. MaterialsAndSurfaceFlags
+    if (const auto* matSec = findSection(hdr.sections, SectionType::MaterialsAndSurfaceFlags)) {
+        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(matSec->offset),
+                                           static_cast<std::size_t>(matSec->size)));
+        u32 matCount = 0;
+        if (!r.readU32(matCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                "Truncated Materials section");
+        }
+        asset.materials.resize(matCount);
+        for (u32 i = 0; i < matCount; ++i) {
+            u32 sf = 0;
+            if (!r.readString(asset.materials[i].name) || !r.readU32(sf) ||
+                !r.readF32(asset.materials[i].alphaCutoff) ||
+                !r.readU32(asset.materials[i].userTag)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated MaterialSlot");
+            }
+            asset.materials[i].flags = static_cast<SurfaceFlags>(sf);
+        }
+    }
+
+    // 3. StreamingPageTable (always loaded when present so on-demand paging works)
+    if (const auto* ptSec = findSection(hdr.sections, SectionType::StreamingPageTable)) {
+        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ptSec->offset),
+                                           static_cast<std::size_t>(ptSec->size)));
+        u32 pageCount = 0;
+        if (!r.readU32(pageCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                "Truncated StreamingPageTable");
+        }
+        asset.pageTable.resize(pageCount);
+        for (u32 i = 0; i < pageCount; ++i) {
+            auto& d = asset.pageTable[i];
+            if (!r.readU32(d.pageIndex) || !r.readU32(d.flags) || !r.readU32(d.lodMin) ||
+                !r.readU32(d.lodMax) || !r.readU64(d.blobOffset) || !r.readU32(d.compressedSize) ||
+                !r.readU32(d.uncompressedSize) || !r.readU32(d.meshletCount) ||
+                !r.readU32(d.vertexCount) || !r.readU32(d.meshletVertexRefCount) ||
+                !r.readU32(d.meshletTriangleByteCount) || !r.readU64(d.pageHash64)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated StreamingPageDesc");
+            }
+        }
+    }
+
+    // 4. DagHierarchy (skipped if loadProxiesOnly)
+    if (!options.loadProxiesOnly) {
+        if (const auto* dagSec = findSection(hdr.sections, SectionType::DagHierarchy)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(dagSec->offset),
+                                               static_cast<std::size_t>(dagSec->size)));
+            u32 groupCount = 0;
+            u32 nodeCount = 0;
+            if (!r.readU32(groupCount) || !r.readU32(nodeCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated DagHierarchy header");
+            }
+            asset.dagGroups.resize(groupCount);
+            for (u32 i = 0; i < groupCount; ++i) {
+                if (!r.readGpuClusterGroup(asset.dagGroups[i])) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated DagClusterGroup");
+                }
+            }
+            asset.dagNodes.resize(nodeCount);
+            for (u32 i = 0; i < nodeCount; ++i) {
+                if (!r.readGpuDagNode(asset.dagNodes[i])) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated DagNode");
+                }
+            }
+        }
+    }
+
+    // 5. StreamingPagesBlob (load all, root only, or none if loadProxiesOnly)
+    if (!options.loadProxiesOnly && (options.loadAllPages || options.loadRootPageOnly)) {
+        if (const auto* blobSec = findSection(hdr.sections, SectionType::StreamingPagesBlob)) {
+            for (const auto& desc : asset.pageTable) {
+                if (options.loadRootPageOnly && !desc.isRootPage() && desc.pageIndex != 0u) {
+                    continue;
+                }
+                if (desc.blobOffset + desc.compressedSize > blobSec->size) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Page blob range out of bounds");
+                }
+                const ByteSpan pageSpan = bytes.subspan(
+                    static_cast<std::size_t>(blobSec->offset + desc.blobOffset),
+                    desc.compressedSize);
+                auto pageRes = decodePageBlob(pageSpan, desc, asset.quantization.positionMode,
+                                              options.skipShadingAttributes);
+                if (!pageRes) {
+                    return pageRes.status();
+                }
+                asset.pages.push_back(pageRes.takeValue());
+            }
+        }
+    }
+
+    // 6. SkeletalData
+    if (!options.loadProxiesOnly && options.loadSkeletal) {
+        if (const auto* skelSec = findSection(hdr.sections, SectionType::SkeletalData)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(skelSec->offset),
+                                               static_cast<std::size_t>(skelSec->size)));
+            u32 boneCount = 0;
+            u32 infoCount = 0;
+            u32 boneListCount = 0;
+            if (!r.readU32(boneCount) || !r.readU32(infoCount) || !r.readU32(boneListCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated SkeletalData header");
+            }
+            asset.skeletal.bones.resize(boneCount);
+            for (u32 i = 0; i < boneCount; ++i) {
+                auto& b = asset.skeletal.bones[i];
+                if (!r.readString(b.name) || !r.readI32(b.parentIndex) ||
+                    !r.readMat4(b.inverseBindMatrix) || !r.readMat4(b.bindLocalMatrix)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated SkeletonBone");
+                }
+            }
+            asset.skeletal.meshletSkinInfos.resize(infoCount);
+            for (u32 i = 0; i < infoCount; ++i) {
+                auto& si = asset.skeletal.meshletSkinInfos[i];
+                if (!r.readU32(si.boneListOffset) || !r.readU32(si.boneCount) ||
+                    !r.readU32(si.firstBoneIndex) || !r.readU32(si.lastBoneIndex) ||
+                    !r.readFloat4(si.envelopeSphere)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated MeshletSkinInfo");
+                }
+            }
+            asset.skeletal.meshletBoneIndices.resize(boneListCount);
+            for (u32 i = 0; i < boneListCount; ++i) {
+                if (!r.readU16(asset.skeletal.meshletBoneIndices[i])) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated MeshletBoneIndices");
+                }
+            }
+        }
+    }
+
+    // 7. MorphTargets
+    if (!options.loadProxiesOnly && options.loadMorphTargets) {
+        if (const auto* morphSec = findSection(hdr.sections, SectionType::MorphTargets)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(morphSec->offset),
+                                               static_cast<std::size_t>(morphSec->size)));
+            u32 targetCount = 0;
+            if (!r.readU32(targetCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated MorphTargets header");
+            }
+            asset.morphTargets.resize(targetCount);
+            for (u32 i = 0; i < targetCount; ++i) {
+                auto& mt = asset.morphTargets[i];
+                u32 deltaCount = 0;
+                if (!r.readString(mt.name) || !r.readF32(mt.defaultWeight) ||
+                    !r.readU32(deltaCount)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated MorphTargetData");
+                }
+                mt.deltas.resize(deltaCount);
+                for (u32 d = 0; d < deltaCount; ++d) {
+                    if (!r.readU32(mt.deltas[d].vertexIndex) ||
+                        !r.readVec3(mt.deltas[d].positionDelta) ||
+                        !r.readVec3(mt.deltas[d].normalDelta)) {
+                        return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                            "Truncated MorphTargetDelta");
+                    }
+                }
+            }
+        }
+    }
+
+    // 8. RtMetadata
+    if (!options.loadProxiesOnly && options.loadRtMetadata) {
+        if (const auto* rtSec = findSection(hdr.sections, SectionType::RtMetadata)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(rtSec->offset),
+                                               static_cast<std::size_t>(rtSec->size)));
+            u32 groupCount = 0;
+            if (!r.readU32(asset.rtMetadata.fallbackLodLevel) ||
+                !r.readU32(asset.rtMetadata.allowDynamicUpdate) || !r.readU32(groupCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated RtMetadata header");
+            }
+            asset.rtMetadata.clusterGroups.resize(groupCount);
+            for (u32 i = 0; i < groupCount; ++i) {
+                auto& cg = asset.rtMetadata.clusterGroups[i];
+                u32 sf = 0;
+                if (!r.readU32(cg.groupIndex) || !r.readU32(cg.firstMeshlet) ||
+                    !r.readU32(cg.meshletCount) || !r.readU32(cg.pageIndex) || !r.readU32(sf) ||
+                    !r.readAabb3f(cg.localAabb)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated RtClusterGroupRange");
+                }
+                cg.surfaceFlags = static_cast<SurfaceFlags>(sf);
+            }
+        }
+    }
+
+    // 9. CollisionProxy
+    if (const auto* colSec = findSection(hdr.sections, SectionType::CollisionProxy)) {
+        const Status st = readProxyMesh(
+            bytes.subspan(static_cast<std::size_t>(colSec->offset),
+                          static_cast<std::size_t>(colSec->size)),
+            asset.collisionProxy);
+        if (!st) {
+            return st;
+        }
+    }
+
+    // 10. VisibilityProxy
+    if (const auto* visSec = findSection(hdr.sections, SectionType::VisibilityProxy)) {
+        const Status st = readProxyMesh(
+            bytes.subspan(static_cast<std::size_t>(visSec->offset),
+                          static_cast<std::size_t>(visSec->size)),
+            asset.visibilityProxy);
+        if (!st) {
+            return st;
+        }
+    }
+
+    // 11. UserChunks
+    if (options.loadUserChunks) {
+        if (const auto* userSec = findSection(hdr.sections, SectionType::UserChunks)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(userSec->offset),
+                                               static_cast<std::size_t>(userSec->size)));
+            u32 chunkCount = 0;
+            if (!r.readU32(chunkCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated UserChunks section");
+            }
+            asset.userChunks.resize(chunkCount);
+            for (u32 i = 0; i < chunkCount; ++i) {
+                u32 payloadSize = 0;
+                ByteSpan payloadSpan;
+                if (!r.readU32(asset.userChunks[i].fourCC) || !r.readU32(payloadSize) ||
+                    !r.readSpan(payloadSize, payloadSpan)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated UserChunk");
+                }
+                asset.userChunks[i].payload.assign(payloadSpan.begin(), payloadSpan.end());
+            }
+        }
+    }
+
+    // 12. OpacityMicromaps (optional, format v1.1+)
+    if (!options.loadProxiesOnly && options.loadRtMetadata) {
+        if (const auto* ommSec = findSection(hdr.sections, SectionType::OpacityMicromaps)) {
+            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ommSec->offset),
+                                               static_cast<std::size_t>(ommSec->size)));
+            u32 stateMode = 2u;
+            u32 entryCount = 0u;
+            u32 triIndexCount = 0u;
+            u32 submeshCount = 0u;
+            u32 arrayByteCount = 0u;
+            if (!r.readU32(stateMode) || !r.readU32(entryCount) || !r.readU32(triIndexCount) ||
+                !r.readU32(submeshCount) || !r.readU32(arrayByteCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated OpacityMicromaps header");
+            }
+            asset.ommData.stateMode = stateMode;
+            asset.ommData.entries.resize(entryCount);
+            for (u32 i = 0; i < entryCount; ++i) {
+                if (!r.readU32(asset.ommData.entries[i].subdivisionLevel) ||
+                    !r.readU32(asset.ommData.entries[i].dataOffset)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated OmmEntryDesc");
+                }
+            }
+            asset.ommData.triangleOmmIndices.resize(triIndexCount);
+            for (u32 i = 0; i < triIndexCount; ++i) {
+                if (!r.readI32(asset.ommData.triangleOmmIndices[i])) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated triangleOmmIndices");
+                }
+            }
+            asset.ommData.submeshes.resize(submeshCount);
+            for (u32 i = 0; i < submeshCount; ++i) {
+                if (!r.readU32(asset.ommData.submeshes[i].materialIndex) ||
+                    !r.readU32(asset.ommData.submeshes[i].firstTriangle) ||
+                    !r.readU32(asset.ommData.submeshes[i].triangleCount)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                        "Truncated OmmSubmeshRange");
+                }
+            }
+            ByteSpan arrSpan;
+            if (!r.readSpan(arrayByteCount, arrSpan)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData,
+                                                    "Truncated OMM micromapArray");
+            }
+            asset.ommData.micromapArray.assign(arrSpan.begin(), arrSpan.end());
+        }
+    }
+
+    return asset;
+}
+
+Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath, const ReadOptions& options) {
+    auto bytesRes = loadFileBytes(filePath);
+    if (!bytesRes) {
+        return bytesRes.status();
+    }
+    return readCyprismeFromMemory(bytesRes.value(), options);
+}
+
+Result<MeshletPageData> decodeCyprismePageBlob(ByteSpan compressedPageBytes,
+                                               const StreamingPageDesc& desc,
+                                               PositionQuantizationMode expectedPosMode,
+                                               bool skipShadingAttributes) {
+    return decodePageBlob(compressedPageBytes, desc, expectedPosMode, skipShadingAttributes);
+}
+
+Result<MeshletPageData> readCyprismePageFromMemory(ByteSpan fileBytes, const CyprismeAsset& asset,
+                                                   u32 pageIndex, bool skipShadingAttributes) {
+    auto headerRes = inspectCyprismeHeader(fileBytes);
+    if (!headerRes) {
+        return headerRes.status();
+    }
+    const auto* blobSec = findSection(headerRes.value().sections, SectionType::StreamingPagesBlob);
+    if (!blobSec) {
+        return Result<MeshletPageData>::error(StatusCode::NotFound,
+                                              "Missing StreamingPagesBlob section");
+    }
+
+    const StreamingPageDesc* desc = nullptr;
+    for (const auto& entry : asset.pageTable) {
+        if (entry.pageIndex == pageIndex) {
+            desc = &entry;
+            break;
+        }
+    }
+    if (!desc) {
+        return Result<MeshletPageData>::error(StatusCode::NotFound, "Page index not found");
+    }
+    if (desc->blobOffset + desc->compressedSize > blobSec->size) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData,
+                                              "Page offset exceeds StreamingPagesBlob");
+    }
+
+    const ByteSpan pageSpan = fileBytes.subspan(
+        static_cast<std::size_t>(blobSec->offset + desc->blobOffset), desc->compressedSize);
+    return decodePageBlob(pageSpan, *desc, asset.quantization.positionMode, skipShadingAttributes);
+}
+
+Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath,
+                                                 const CyprismeAsset& asset, u32 pageIndex,
+                                                 bool skipShadingAttributes) {
+    std::ifstream file(std::string(filePath), std::ios::binary);
+    if (!file) {
+        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to open file");
+    }
+
+    // Read only header + directory first, then seek directly to the target page!
+    std::vector<u8> headBuf(kCyprismeHeaderSize);
+    if (!file.read(reinterpret_cast<char*>(headBuf.data()), kCyprismeHeaderSize)) {
+        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read header");
+    }
+    detail::ByteReader hr(headBuf);
+    if (std::memcmp(headBuf.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Invalid magic");
+    }
+    u16 maj = 0, min = 0;
+    u32 rawFlags = 0, sectionCount = 0, dirOffset = 0;
+    u64 contentHash = 0, totalSize = 0;
+    if (!hr.skip(8) || !hr.readU16(maj) || !hr.readU16(min) || !hr.readU32(rawFlags) ||
+        !hr.readU64(contentHash) || !hr.readU32(sectionCount) || !hr.readU32(dirOffset) ||
+        !hr.readU64(totalSize)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Corrupt header");
+    }
+
+    const std::size_t dirBytes = static_cast<std::size_t>(sectionCount) * 24u;
+    std::vector<u8> dirBuf(dirBytes);
+    file.seekg(static_cast<std::streamoff>(dirOffset), std::ios::beg);
+    if (!file.read(reinterpret_cast<char*>(dirBuf.data()),
+                   static_cast<std::streamsize>(dirBytes))) {
+        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read directory");
+    }
+    detail::ByteReader dr(dirBuf);
+    u64 blobSectionOffset = 0;
+    u64 blobSectionSize = 0;
+    bool foundBlob = false;
+    for (u32 i = 0; i < sectionCount; ++i) {
+        u32 typeRaw = 0, flags = 0;
+        u64 off = 0, sz = 0;
+        if (!dr.readU32(typeRaw) || !dr.readU32(flags) || !dr.readU64(off) || !dr.readU64(sz)) {
+            return Result<MeshletPageData>::error(StatusCode::CorruptData, "Corrupt directory");
+        }
+        if (static_cast<SectionType>(typeRaw) == SectionType::StreamingPagesBlob) {
+            blobSectionOffset = off;
+            blobSectionSize = sz;
+            foundBlob = true;
+            break;
+        }
+    }
+    if (!foundBlob) {
+        return Result<MeshletPageData>::error(StatusCode::NotFound, "No StreamingPagesBlob");
+    }
+
+    const StreamingPageDesc* desc = nullptr;
+    for (const auto& entry : asset.pageTable) {
+        if (entry.pageIndex == pageIndex) {
+            desc = &entry;
+            break;
+        }
+    }
+    if (!desc) {
+        return Result<MeshletPageData>::error(StatusCode::NotFound, "Page index not found");
+    }
+    if (desc->blobOffset + desc->compressedSize > blobSectionSize) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Page range invalid");
+    }
+
+    std::vector<u8> pageBytes(desc->compressedSize);
+    file.seekg(static_cast<std::streamoff>(blobSectionOffset + desc->blobOffset), std::ios::beg);
+    if (!file.read(reinterpret_cast<char*>(pageBytes.data()),
+                   static_cast<std::streamsize>(desc->compressedSize))) {
+        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read page bytes");
+    }
+    return decodePageBlob(pageBytes, *desc, asset.quantization.positionMode, skipShadingAttributes);
+}
+
+} // namespace cyprisme

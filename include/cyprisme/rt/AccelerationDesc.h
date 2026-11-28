@@ -1,0 +1,101 @@
+#pragma once
+
+#include "cyprisme/core/Status.h"
+#include "cyprisme/core/Types.h"
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Vectors.h"
+#include "cyprisme/runtime/Asset.h"
+
+#include <vector>
+
+namespace cyprisme {
+
+/// Per-material/surface-flag geometry slice inside a bottom-level acceleration structure (BLAS).
+struct BlasGeometrySlice {
+    u32 materialIndex = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    u32 firstIndex = 0;
+    u32 indexCount = 0;
+    Aabb3f localAabb = Aabb3f::empty();
+
+    [[nodiscard]] bool isOpaque() const noexcept {
+        return hasFlag(surfaceFlags, SurfaceFlags::Opaque) &&
+               !hasFlag(surfaceFlags, SurfaceFlags::AlphaMasked) &&
+               !hasFlag(surfaceFlags, SurfaceFlags::Translucent);
+    }
+    [[nodiscard]] bool isAlphaMasked() const noexcept {
+        return hasFlag(surfaceFlags, SurfaceFlags::AlphaMasked);
+    }
+    [[nodiscard]] bool isDoubleSided() const noexcept {
+        return hasFlag(surfaceFlags, SurfaceFlags::DoubleSided);
+    }
+};
+
+/// API-agnostic BLAS build descriptor (position-only stream + indexed slices by surface flags).
+/// Ready to plug into Vulkan `VK_KHR_acceleration_structure`, DXR, or Metal without GPU headers.
+struct BlasBuildDesc {
+    u32 sourceLodLevel = 0;
+    bool allowUpdate = false;
+    bool preferFastTrace = true;
+    Aabb3f localAabb = Aabb3f::empty();
+    std::vector<Vec3> positions;
+    std::vector<u32> indices;
+    std::vector<BlasGeometrySlice> geometries;
+};
+
+/// Spatially coherent cluster-group BLAS descriptor (portable NVIDIA/AMD/Intel/Mobile RT streaming).
+struct ClusterGroupBlasDesc {
+    u32 groupIndex = 0;
+    u32 pageIndex = 0;
+    u32 firstMeshlet = 0;
+    u32 meshletCount = 0;
+    u32 totalVertices = 0;
+    u32 totalTriangles = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    Aabb3f localAabb = Aabb3f::empty();
+    BoundingSphere boundingSphere{};
+};
+
+/// Individual cluster descriptor for Cluster Acceleration Structures (CLAS / Mega Geometry).
+struct ClusterAccelerationDesc {
+    u32 clusterId = 0;
+    u32 pageIndex = 0;
+    u32 localMeshletIndex = 0;
+    u32 materialIndex = 0;
+    u32 vertexOffset = 0;
+    u32 vertexCount = 0;
+    u32 triangleOffset = 0;
+    u32 triangleCount = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    PositionQuantizationMode positionMode = PositionQuantizationMode::Unorm16;
+    BoundingSphere boundingSphere{};
+    Aabb3f localAabb = Aabb3f::empty();
+};
+
+/// Metadata for dynamic BLAS `ALLOW_UPDATE` / fast refit (skeletal, cloth, morph targets).
+struct DynamicBlasRefitDesc {
+    bool allowUpdate = false;
+    bool hasSkinning = false;
+    bool hasMorphTargets = false;
+    u32 totalDynamicVertices = 0;
+    u32 totalDynamicTriangles = 0;
+    u32 meshletCount = 0;
+    Aabb3f conservativeBindAabb = Aabb3f::empty();
+};
+
+/// Builds a position-only API-agnostic BLAS build descriptor for the chosen LOD level.
+[[nodiscard]] Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset,
+                                                       u32 targetLodLevel = 0);
+
+/// Builds spatially coherent cluster-group BLAS descriptors from `asset.rtMetadata` (or pages).
+[[nodiscard]] std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(
+    const CyprismeAsset& asset);
+
+/// Builds per-cluster CLAS descriptors across all resident pages (or a single page when specified).
+[[nodiscard]] std::vector<ClusterAccelerationDesc> buildClusterAccelerationDescs(
+    const CyprismeAsset& asset, u32 filterPageIndex = kInvalidId);
+
+/// Builds dynamic BLAS refit metadata for skeletal / morph / deformable assets.
+[[nodiscard]] DynamicBlasRefitDesc buildDynamicBlasRefitDesc(const CyprismeAsset& asset) noexcept;
+
+} // namespace cyprisme

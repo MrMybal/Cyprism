@@ -1,0 +1,361 @@
+#include "cyprisme/cook/MeshCleaner.h"
+#include "meshoptimizer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace cyprisme {
+namespace {
+
+[[nodiscard]] inline bool isFiniteVec2(const Vec2& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y);
+}
+
+[[nodiscard]] inline bool isFiniteVec3(const Vec3& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+[[nodiscard]] inline bool isFiniteVec4(const Vec4& v) noexcept {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+}
+
+void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
+                       const std::vector<unsigned int>& remap, std::size_t newVertexCount) {
+    for (auto& mt : morphTargets) {
+        std::vector<MorphTargetDelta> next;
+        next.reserve(mt.deltas.size());
+        std::vector<u8> seen(newVertexCount, 0u);
+        for (const auto& d : mt.deltas) {
+            if (d.vertexIndex >= remap.size()) {
+                continue;
+            }
+            const u32 dst = remap[d.vertexIndex];
+            if (dst == ~0u || dst >= newVertexCount) {
+                continue;
+            }
+            if (seen[dst] == 0u) {
+                seen[dst] = 1u;
+                next.push_back({dst, d.positionDelta, d.normalDelta});
+            }
+        }
+        std::stable_sort(next.begin(), next.end(),
+                         [](const MorphTargetDelta& a, const MorphTargetDelta& b) {
+                             return a.vertexIndex < b.vertexIndex;
+                         });
+        mt.deltas = std::move(next);
+    }
+}
+
+} // namespace
+
+Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& settings) {
+    if (input.positions.empty()) {
+        return Result<CleanedMesh>::error(StatusCode::EmptyInput, "RawMesh has no positions");
+    }
+
+    const std::size_t inVertCount = input.positions.size();
+    RawMesh work = input;
+
+    // Synthesize indices if unindexed triangle soup.
+    if (work.indices.empty()) {
+        if (inVertCount < 3 || (inVertCount % 3) != 0) {
+            return Result<CleanedMesh>::error(
+                StatusCode::InvalidArgument,
+                "Unindexed RawMesh position count must be a non-zero multiple of 3");
+        }
+        work.indices.resize(inVertCount);
+        for (std::size_t i = 0; i < inVertCount; ++i) {
+            work.indices[i] = static_cast<u32>(i);
+        }
+    }
+
+    if (work.indices.size() < 3 || (work.indices.size() % 3) != 0) {
+        return Result<CleanedMesh>::error(StatusCode::InvalidArgument,
+                                          "RawMesh index count must be a non-zero multiple of 3");
+    }
+
+    // Validate optional attribute array sizes
+    const auto checkAttrSize = [inVertCount](std::size_t sz, const char* name) -> Status {
+        if (sz != 0 && sz != inVertCount) {
+            return Status::error(StatusCode::InvalidArgument,
+                                 std::string(name) + " size does not match positions count");
+        }
+        return Status::ok();
+    };
+    if (auto st = checkAttrSize(work.normals.size(), "normals"); !st) return st;
+    if (auto st = checkAttrSize(work.tangents.size(), "tangents"); !st) return st;
+    if (auto st = checkAttrSize(work.uv0.size(), "uv0"); !st) return st;
+    if (auto st = checkAttrSize(work.uv1.size(), "uv1"); !st) return st;
+    if (auto st = checkAttrSize(work.colors.size(), "colors"); !st) return st;
+    if (auto st = checkAttrSize(work.skinBoneIndices.size(), "skinBoneIndices"); !st) return st;
+    if (auto st = checkAttrSize(work.skinBoneWeights.size(), "skinBoneWeights"); !st) return st;
+    if (work.skinBoneIndices.empty() != work.skinBoneWeights.empty()) {
+        return Result<CleanedMesh>::error(
+            StatusCode::InvalidArgument,
+            "skinBoneIndices and skinBoneWeights must both be present or both empty");
+    }
+
+    // Ensure at least one material and submesh
+    if (work.materials.empty()) {
+        work.materials.push_back(MaterialSlot{"default", SurfaceFlags::DefaultOpaque, 0.5f, 0u});
+    }
+    if (work.submeshes.empty()) {
+        work.submeshes.push_back(RawSubmesh{0u, 0u, static_cast<u32>(work.indices.size())});
+    }
+
+    // Sanitize non-finite optional attributes to deterministic defaults
+    for (auto& n : work.normals) {
+        if (!isFiniteVec3(n)) {
+            n = {0.0f, 1.0f, 0.0f};
+        }
+    }
+    for (auto& t : work.tangents) {
+        if (!isFiniteVec4(t)) {
+            t = {1.0f, 0.0f, 0.0f, 1.0f};
+        }
+    }
+    for (auto& uv : work.uv0) {
+        if (!isFiniteVec2(uv)) {
+            uv = {0.0f, 0.0f};
+        }
+    }
+    for (auto& uv : work.uv1) {
+        if (!isFiniteVec2(uv)) {
+            uv = {0.0f, 0.0f};
+        }
+    }
+    for (auto& c : work.colors) {
+        if (!isFiniteVec4(c)) {
+            c = {1.0f, 1.0f, 1.0f, 1.0f};
+        }
+    }
+
+    CleanStats stats{};
+    stats.inputVertices = static_cast<u32>(inVertCount);
+    stats.inputTriangles = static_cast<u32>(work.indices.size() / 3u);
+
+    // Filter invalid / degenerate triangles per submesh
+    std::vector<u32> cleanIndices;
+    cleanIndices.reserve(work.indices.size());
+    std::vector<RawSubmesh> cleanSubmeshes;
+    cleanSubmeshes.reserve(work.submeshes.size());
+
+    for (const auto& sm : work.submeshes) {
+        if (sm.firstIndex > work.indices.size() ||
+            sm.indexCount > work.indices.size() - sm.firstIndex || (sm.indexCount % 3u) != 0u) {
+            return Result<CleanedMesh>::error(StatusCode::OutOfBounds,
+                                              "RawSubmesh index range is out of bounds");
+        }
+        const u32 matIdx =
+            sm.materialIndex < work.materials.size() ? sm.materialIndex : 0u;
+        const u32 outFirst = static_cast<u32>(cleanIndices.size());
+
+        for (u32 i = 0; i < sm.indexCount; i += 3u) {
+            const u32 i0 = work.indices[sm.firstIndex + i + 0u];
+            const u32 i1 = work.indices[sm.firstIndex + i + 1u];
+            const u32 i2 = work.indices[sm.firstIndex + i + 2u];
+            if (i0 >= inVertCount || i1 >= inVertCount || i2 >= inVertCount) {
+                ++stats.removedInvalidTriangles;
+                continue;
+            }
+            const Vec3& p0 = work.positions[i0];
+            const Vec3& p1 = work.positions[i1];
+            const Vec3& p2 = work.positions[i2];
+            if (!isFiniteVec3(p0) || !isFiniteVec3(p1) || !isFiniteVec3(p2)) {
+                ++stats.removedInvalidTriangles;
+                continue;
+            }
+            if (settings.removeDegenerateTriangles) {
+                if (i0 == i1 || i1 == i2 || i2 == i0) {
+                    ++stats.removedDegenerateTriangles;
+                    continue;
+                }
+                const Vec3 e1 = p1 - p0;
+                const Vec3 e2 = p2 - p0;
+                const float areaSq = lengthSq(cross(e1, e2));
+                if (!std::isfinite(areaSq) || areaSq <= settings.degenerateAreaEpsilon) {
+                    ++stats.removedDegenerateTriangles;
+                    continue;
+                }
+            }
+            cleanIndices.push_back(i0);
+            cleanIndices.push_back(i1);
+            cleanIndices.push_back(i2);
+        }
+
+        const u32 outCount = static_cast<u32>(cleanIndices.size()) - outFirst;
+        if (outCount > 0u) {
+            cleanSubmeshes.push_back(RawSubmesh{matIdx, outFirst, outCount});
+        }
+    }
+
+    if (cleanIndices.empty()) {
+        return Result<CleanedMesh>::error(StatusCode::EmptyInput,
+                                          "All triangles were invalid or degenerate");
+    }
+
+    work.indices = std::move(cleanIndices);
+    work.submeshes = std::move(cleanSubmeshes);
+
+    // Generate deterministic area-weighted normals if missing
+    if (work.normals.empty() && settings.generateMissingNormals) {
+        work.normals.assign(work.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+        for (std::size_t i = 0; i < work.indices.size(); i += 3u) {
+            const u32 i0 = work.indices[i + 0u];
+            const u32 i1 = work.indices[i + 1u];
+            const u32 i2 = work.indices[i + 2u];
+            const Vec3 fn = cross(work.positions[i1] - work.positions[i0],
+                                  work.positions[i2] - work.positions[i0]);
+            work.normals[i0] += fn;
+            work.normals[i1] += fn;
+            work.normals[i2] += fn;
+        }
+        for (auto& n : work.normals) {
+            n = normalizeSafe(n, {0.0f, 1.0f, 0.0f});
+        }
+        stats.generatedNormals = true;
+    } else {
+        for (auto& n : work.normals) {
+            n = normalizeSafe(n, {0.0f, 1.0f, 0.0f});
+        }
+    }
+
+    // Generate MikkTSpace-compatible tangents if missing and UV0 + normals are present
+    if (work.tangents.empty() && settings.generateMissingTangents && !work.normals.empty() &&
+        !work.uv0.empty()) {
+        std::vector<float> cornerTangents(work.indices.size() * 4u, 0.0f);
+        meshopt_generateTangents(cornerTangents.data(), work.indices.data(), work.indices.size(),
+                                 &work.positions[0].x, work.positions.size(), sizeof(Vec3),
+                                 &work.normals[0].x, sizeof(Vec3), &work.uv0[0].x, sizeof(Vec2),
+                                 meshopt_TangentCompatible);
+        std::vector<Vec3> accumT(work.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+        std::vector<float> accumSign(work.positions.size(), 0.0f);
+        for (std::size_t c = 0; c < work.indices.size(); ++c) {
+            const u32 v = work.indices[c];
+            accumT[v].x += cornerTangents[c * 4u + 0u];
+            accumT[v].y += cornerTangents[c * 4u + 1u];
+            accumT[v].z += cornerTangents[c * 4u + 2u];
+            accumSign[v] += cornerTangents[c * 4u + 3u];
+        }
+        work.tangents.resize(work.positions.size());
+        for (std::size_t v = 0; v < work.positions.size(); ++v) {
+            const Vec3& n = work.normals[v];
+            // Gram-Schmidt orthogonalize against normal
+            const Vec3 tOrtho = accumT[v] - n * dot(n, accumT[v]);
+            Vec3 fallback = (std::fabs(n.x) < 0.9f) ? Vec3{1.0f, 0.0f, 0.0f}
+                                                    : Vec3{0.0f, 1.0f, 0.0f};
+            fallback = normalizeSafe(cross(n, fallback), {1.0f, 0.0f, 0.0f});
+            const Vec3 tUnit = normalizeSafe(tOrtho, fallback);
+            const float sign = (accumSign[v] < 0.0f) ? -1.0f : 1.0f;
+            work.tangents[v] = {tUnit.x, tUnit.y, tUnit.z, sign};
+        }
+        stats.generatedTangents = true;
+    }
+
+    // Helper to remap all vertex streams given a remap table
+    const auto applyRemap = [&](const std::vector<unsigned int>& remap, std::size_t uniqueCount) {
+        auto remapStream = [&](auto& vec) {
+            if (vec.empty()) {
+                return;
+            }
+            using Elem = typename std::decay_t<decltype(vec)>::value_type;
+            std::vector<Elem> dst(uniqueCount);
+            meshopt_remapVertexBuffer(dst.data(), vec.data(), vec.size(), sizeof(Elem),
+                                      remap.data());
+            vec = std::move(dst);
+        };
+        remapStream(work.positions);
+        remapStream(work.normals);
+        remapStream(work.tangents);
+        remapStream(work.uv0);
+        remapStream(work.uv1);
+        remapStream(work.colors);
+        remapStream(work.skinBoneIndices);
+        remapStream(work.skinBoneWeights);
+
+        std::vector<u32> remappedIndices(work.indices.size());
+        meshopt_remapIndexBuffer(remappedIndices.data(), work.indices.data(), work.indices.size(),
+                                 remap.data());
+        work.indices = std::move(remappedIndices);
+
+        if (!work.morphTargets.empty()) {
+            remapMorphTargets(work.morphTargets, remap, uniqueCount);
+        }
+    };
+
+    // Weld identical vertices (skip merging across distinct morph deltas if morph targets exist)
+    if (settings.weldVertices && work.morphTargets.empty()) {
+        std::vector<meshopt_Stream> streams;
+        streams.push_back({work.positions.data(), sizeof(Vec3), sizeof(Vec3)});
+        if (!work.normals.empty())
+            streams.push_back({work.normals.data(), sizeof(Vec3), sizeof(Vec3)});
+        if (!work.tangents.empty())
+            streams.push_back({work.tangents.data(), sizeof(Vec4), sizeof(Vec4)});
+        if (!work.uv0.empty())
+            streams.push_back({work.uv0.data(), sizeof(Vec2), sizeof(Vec2)});
+        if (!work.uv1.empty())
+            streams.push_back({work.uv1.data(), sizeof(Vec2), sizeof(Vec2)});
+        if (!work.colors.empty())
+            streams.push_back({work.colors.data(), sizeof(Vec4), sizeof(Vec4)});
+        if (!work.skinBoneIndices.empty()) {
+            streams.push_back(
+                {work.skinBoneIndices.data(), sizeof(std::array<u16, 4>), sizeof(std::array<u16, 4>)});
+            streams.push_back({work.skinBoneWeights.data(), sizeof(std::array<float, 4>),
+                               sizeof(std::array<float, 4>)});
+        }
+
+        std::vector<unsigned int> remap(work.positions.size());
+        const std::size_t uniqueCount = meshopt_generateVertexRemapMulti(
+            remap.data(), work.indices.data(), work.indices.size(), work.positions.size(),
+            streams.data(), streams.size());
+        applyRemap(remap, uniqueCount);
+    }
+
+    // Optimize vertex cache, overdraw, and fetch locality
+    if (settings.optimizeCacheAndFetch) {
+        for (const auto& sm : work.submeshes) {
+            std::vector<u32> subIdx(work.indices.begin() + sm.firstIndex,
+                                    work.indices.begin() + sm.firstIndex + sm.indexCount);
+            std::vector<u32> vcache(subIdx.size());
+            meshopt_optimizeVertexCache(vcache.data(), subIdx.data(), subIdx.size(),
+                                        work.positions.size());
+            std::vector<u32> overdraw(subIdx.size());
+            meshopt_optimizeOverdraw(overdraw.data(), vcache.data(), vcache.size(),
+                                     &work.positions[0].x, work.positions.size(), sizeof(Vec3),
+                                     1.05f);
+            std::copy(overdraw.begin(), overdraw.end(), work.indices.begin() + sm.firstIndex);
+        }
+
+        std::vector<unsigned int> fetchRemap(work.positions.size());
+        const std::size_t uniqueCount = meshopt_optimizeVertexFetchRemap(
+            fetchRemap.data(), work.indices.data(), work.indices.size(), work.positions.size());
+        applyRemap(fetchRemap, uniqueCount);
+    }
+
+    // Compute local AABB and bounding sphere
+    Aabb3f localAabb = Aabb3f::empty();
+    for (const auto& p : work.positions) {
+        localAabb.expand(p);
+    }
+    const meshopt_Bounds sphereBounds =
+        meshopt_computeSphereBounds(&work.positions[0].x, work.positions.size(), sizeof(Vec3),
+                                    nullptr, 0);
+    BoundingSphere sphere{
+        {sphereBounds.center[0], sphereBounds.center[1], sphereBounds.center[2]},
+        sphereBounds.radius,
+    };
+
+    stats.outputVertices = static_cast<u32>(work.positions.size());
+    stats.outputTriangles = static_cast<u32>(work.indices.size() / 3u);
+
+    CleanedMesh result{};
+    result.mesh = std::move(work);
+    result.localAabb = localAabb;
+    result.boundingSphere = sphere;
+    result.stats = stats;
+    return result;
+}
+
+} // namespace cyprisme

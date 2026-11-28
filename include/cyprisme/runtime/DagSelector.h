@@ -1,0 +1,67 @@
+#pragma once
+
+#include "cyprisme/core/Types.h"
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Lwc.h"
+#include "cyprisme/runtime/Asset.h"
+
+#include <vector>
+
+namespace cyprisme {
+
+struct DagViewParams {
+    /// Camera position in mesh-local space (compute via `toCameraRelative` for LWC worlds).
+    Vec3 cameraLocalPos{0.0f, 0.0f, 5.0f};
+    /// Vertical projection scale: `viewportHeight / (2.0f * tan(fovY * 0.5f))`.
+    float projectionScale = 1080.0f;
+    /// Maximum tolerated screen-space geometric error in pixels (e.g. 1.0f).
+    float maxErrorPixels = 1.0f;
+    /// Minimum distance clamp to avoid division by zero near the camera.
+    float nearDistance = 0.05f;
+    /// Optional frustum culling (in mesh-local space).
+    bool enableFrustumCull = false;
+    FrustumPlanes frustum{};
+    /// Optional backface normal-cone culling.
+    bool enableConeCull = false;
+    /// Optional residency bitmask indexed by `pageIndex` (1 = resident, 0 = not resident).
+    /// If empty, all pages are assumed resident.
+    const u8* residentPageMask = nullptr;
+    u32 residentPageMaskSize = 0;
+};
+
+struct SelectedClusterRef {
+    u32 pageIndex = 0;
+    u32 localMeshletIndex = 0;
+    u32 dagNodeIndex = 0;
+    u32 lodLevel = 0;
+};
+
+/// Preallocatable scratch buffers enabling ZERO dynamic allocations during `selectDagCut`.
+struct DagSelectionScratch {
+    std::vector<SelectedClusterRef> selectedClusters;
+    std::vector<u32> requestedPages;
+    std::vector<u8> requestedPageSeen;
+
+    void reserveForAsset(const CyprismeAsset& asset) {
+        selectedClusters.reserve(asset.dagNodes.size());
+        requestedPages.reserve(asset.pageTable.size());
+        requestedPageSeen.reserve(asset.pageTable.size());
+    }
+
+    void clear() noexcept {
+        selectedClusters.clear();
+        requestedPages.clear();
+        requestedPageSeen.clear();
+    }
+};
+
+/// Computes screen-space projected error in pixels for a bounding sphere and geometric error.
+[[nodiscard]] float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricError,
+                                                const DagViewParams& view) noexcept;
+
+/// Selects a mathematically crack-free cut of the Cluster DAG for the given view.
+/// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand.
+void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
+                  DagSelectionScratch& scratch) noexcept;
+
+} // namespace cyprisme

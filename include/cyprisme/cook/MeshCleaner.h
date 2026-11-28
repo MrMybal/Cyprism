@@ -1,0 +1,72 @@
+#pragma once
+
+#include "cyprisme/core/Status.h"
+#include "cyprisme/core/Types.h"
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Vectors.h"
+#include "cyprisme/runtime/Asset.h"
+
+#include <array>
+#include <vector>
+
+namespace cyprisme {
+
+struct RawSubmesh {
+    u32 materialIndex = 0;
+    u32 firstIndex = 0;
+    u32 indexCount = 0;
+};
+
+/// Uncooked source geometry input to the Cyprisme cooking pipeline.
+struct RawMesh {
+    std::vector<Vec3> positions;
+    std::vector<Vec3> normals;
+    std::vector<Vec4> tangents;
+    std::vector<Vec2> uv0;
+    std::vector<Vec2> uv1;
+    std::vector<Vec4> colors;
+
+    std::vector<std::array<u16, 4>> skinBoneIndices;
+    std::vector<std::array<float, 4>> skinBoneWeights;
+    std::vector<SkeletonBone> skeleton;
+    std::vector<MorphTargetData> morphTargets;
+
+    std::vector<u32> indices;
+    std::vector<MaterialSlot> materials;
+    std::vector<RawSubmesh> submeshes;
+    std::vector<UserChunk> userChunks;
+};
+
+struct CleanSettings {
+    bool removeDegenerateTriangles = true;
+    bool generateMissingNormals = true;
+    bool generateMissingTangents = true;
+    bool weldVertices = true;
+    bool optimizeCacheAndFetch = true;
+    float degenerateAreaEpsilon = 1e-12f;
+    float normalCreaseAngleRadians = 1.04719755f; // 60 degrees
+};
+
+struct CleanStats {
+    u32 inputVertices = 0;
+    u32 outputVertices = 0;
+    u32 inputTriangles = 0;
+    u32 outputTriangles = 0;
+    u32 removedInvalidTriangles = 0;
+    u32 removedDegenerateTriangles = 0;
+    bool generatedNormals = false;
+    bool generatedTangents = false;
+};
+
+struct CleanedMesh {
+    RawMesh mesh;
+    Aabb3f localAabb = Aabb3f::empty();
+    BoundingSphere boundingSphere{};
+    CleanStats stats{};
+};
+
+/// Validates, cleans, welds, computes missing normals/tangents, and optimizes a raw mesh deterministically.
+[[nodiscard]] Result<CleanedMesh> cleanMesh(const RawMesh& input,
+                                            const CleanSettings& settings = {});
+
+} // namespace cyprisme

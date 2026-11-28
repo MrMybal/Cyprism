@@ -1,0 +1,51 @@
+name: Cyprisme CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64-msvc
+            asan: false
+          - os: ubuntu-latest
+            name: linux-x64-gcc-asan
+            asan: true
+          - os: macos-latest
+            name: macos-arm64-clang
+            asan: false
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Full validation (Manifest, Release build, CTest, Examples, Benchmarks)
+        run: python3 scripts/validate.py --run-measurements
+        if: runner.os != 'Windows'
+
+      - name: Full validation (Windows)
+        run: python scripts/validate.py --run-measurements
+        if: runner.os == 'Windows'
+
+      - name: Verify SIMD & Scalar Parity
+        run: python3 scripts/verify_simd.py
+        if: runner.os != 'Windows'
+
+      - name: Verify SIMD & Scalar Parity (Windows)
+        run: python scripts/verify_simd.py
+        if: runner.os == 'Windows'
+
+      - name: ASan/UBSan Validation (Linux)
+        if: matrix.asan
+        run: |
+          cmake -S . -B build/asan -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCYPRISME_BUILD_TESTS=ON -DCYPRISME_SANITIZE_ADDRESS=ON
+          cmake --build build/asan --parallel
+          ctest --test-dir build/asan --output-on-failure

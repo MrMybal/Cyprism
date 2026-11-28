@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Full Cyprisme validation suite: manifest SHA-256, Release/Debug builds, tests, examples, optional slangc."""
+
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from build import find_cmake, ROOT, run
+
+
+def find_ctest(cmake_path: str) -> str:
+    sibling = Path(cmake_path).with_name("ctest.exe" if platform.system() == "Windows" else "ctest")
+    if sibling.exists():
+        return str(sibling)
+    found = shutil.which("ctest")
+    if found:
+        return found
+    raise RuntimeError("ctest executable not found")
+
+
+def verify_third_party_manifest() -> None:
+    manifest_path = ROOT / "third_party" / "manifest.json"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    checked = 0
+    for comp in data.get("components", []):
+        notice = ROOT / comp["noticePath"]
+        if not notice.exists():
+            raise RuntimeError(f"Missing license notice: {notice}")
+        for entry in comp.get("files", []):
+            file_path = ROOT / entry["archivePath"]
+            if not file_path.exists():
+                raise RuntimeError(f"Missing vendored file: {file_path}")
+            digest = hashlib.sha256(file_path.read_bytes()).hexdigest()
+            if digest != entry["sha256"].lower():
+                raise RuntimeError(f"SHA-256 mismatch for {file_path}: expected {entry['sha256']}, got {digest}")
+            checked += 1
+    print(f"[OK] Verified {checked} vendored third-party files against manifest.json", flush=True)
+
+
+def verify_slang_if_available() -> None:
+    slangc = shutil.which("slangc")
+    if not slangc:
+        print("[SKIP] slangc not found on PATH; skipping optional Slang shader syntax check", flush=True)
+        return
+    shader = ROOT / "shaders" / "cyprisme" / "CyprismeShared.slang"
+    inc_dir = ROOT / "include" / "cyprisme" / "shared"
+    run([slangc, str(shader), "-I", str(inc_dir), "-target", "spirv", "-o", os.devnull])
+    print("[OK] CyprismeShared.slang compiled cleanly with slangc", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate Cyprisme repository")
+    parser.add_argument("--config", default="Release", choices=["Debug", "Release"])
+    parser.add_argument("--run-measurements", action="store_true", help="Also run cyprisme_measurements")
+    args = parser.parse_args()
+
+    verify_third_party_manifest()
+    verify_slang_if_available()
+
+    cmake = find_cmake()
+    ctest = find_ctest(cmake)
+
+    build_dir = ROOT / "build" / "validate"
+    cfg_cmd = [
+        cmake,
+        "-S", str(ROOT),
+        "-B", str(build_dir),
+        f"-DCMAKE_BUILD_TYPE={args.config}",
+        "-DCYPRISME_BUILD_TESTS=ON",
+        "-DCYPRISME_BUILD_MEASUREMENTS=ON",
+        "-DCYPRISME_BUILD_EXAMPLES=ON",
+        "-DCYPRISME_BUILD_CLI=ON",
+        "-DCYPRISME_BUILD_GLTF=ON",
+        "-DCYPRISME_ENABLE_SIMD=ON",
+    ]
+    run(cfg_cmd)
+    run([cmake, "--build", str(build_dir), "--config", args.config, "--parallel"])
+    run([ctest, "--test-dir", str(build_dir), "-C", args.config, "--output-on-failure"])
+
+    # Run all 4 examples as smoke tests
+    exe_suffix = ".exe" if platform.system() == "Windows" else ""
+    bin_dir = build_dir / args.config if (build_dir / args.config).exists() else build_dir
+    for ex in [
+        "cyprisme_example_CookAndInspect",
+        "cyprisme_example_StreamingDagSimulation",
+        "cyprisme_example_SkeletalBoundsRefit",
+        "cyprisme_example_ExtractForCollisionAndVisibility",
+    ]:
+        run([str(bin_dir / f"{ex}{exe_suffix}")])
+
+    if args.run_measurements:
+        run([str(bin_dir / f"cyprisme_measurements{exe_suffix}")])
+
+    print("\n[OK] All Cyprisme validations passed.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    import os
+    sys.exit(main())

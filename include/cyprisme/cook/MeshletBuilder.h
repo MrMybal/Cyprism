@@ -1,0 +1,52 @@
+#pragma once
+
+#include "cyprisme/core/Status.h"
+#include "cyprisme/cook/MeshCleaner.h"
+#include "cyprisme/quantize/Quantize.h"
+#include "cyprisme/runtime/Asset.h"
+
+#include <vector>
+
+namespace cyprisme {
+
+struct MeshletBuildSettings {
+    u32 maxVertices = 64;
+    u32 maxTriangles = 64;
+    float coneWeight = 0.25f;
+    /// Use spatial ray-tracing friendly builder (`meshopt_buildMeshletsSpatial`).
+    bool spatialSplitForRt = false;
+    float spatialFillWeight = 0.5f;
+    int meshletOptimizeLevel = 3;
+};
+
+struct BuiltCluster {
+    u32 materialIndex = 0;
+    u32 lodLevel = 0;
+    u32 groupIndex = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    /// Global vertex indices into the cleaned `RawMesh`.
+    std::vector<u32> meshletVertices;
+    /// Local 8-bit triangle indices (3 * triangleCount).
+    std::vector<u8> meshletTriangles;
+    BoundingSphere boundingSphere{};
+    NormalCone normalCone{};
+    Aabb3f localAabb = Aabb3f::empty();
+    float geometricError = 0.0f;
+};
+
+struct BuiltMeshletSet {
+    std::vector<BuiltCluster> clusters;
+    std::vector<SubmeshRange> submeshes;
+};
+
+/// Splits a cleaned mesh into optimized clusters/meshlets with tight bounding spheres & normal cones.
+[[nodiscard]] Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
+                                                    const MeshletBuildSettings& settings = {});
+
+/// Packs a list of `BuiltCluster`s into a GPU-ready `MeshletPageData` with quantized SoA streams.
+[[nodiscard]] Result<MeshletPageData> packClustersIntoPage(
+    const RawMesh& sourceMesh, const std::vector<BuiltCluster>& clusters,
+    const std::vector<u32>& clusterIndices, const QuantizationConfig& quantization,
+    MeshFlags meshFlags, u32 pageIndex, u32 pageFlags);
+
+} // namespace cyprisme

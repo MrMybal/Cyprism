@@ -1,0 +1,290 @@
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#define _CRT_SECURE_NO_WARNINGS
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Weverything"
+#endif
+
+#define CGLTF_WRITE_IMPLEMENTATION
+#include "cgltf_write.h"
+
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#else
+#pragma GCC diagnostic pop
+#endif
+
+#include "cyprisme/io/GltfDebugExporter.h"
+
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <vector>
+
+namespace cyprisme {
+namespace {
+
+void hashDebugColor(u32 id, float& r, float& g, float& b) noexcept {
+    const u32 h = (id * 2654435761u) ^ (id >> 13u);
+    r = 0.25f + 0.70f * static_cast<float>(h & 0xFFu) / 255.0f;
+    g = 0.25f + 0.70f * static_cast<float>((h >> 8u) & 0xFFu) / 255.0f;
+    b = 0.25f + 0.70f * static_cast<float>((h >> 16u) & 0xFFu) / 255.0f;
+}
+
+void pushU32Le(std::vector<u8>& dst, u32 v) {
+    dst.push_back(static_cast<u8>(v & 0xFFu));
+    dst.push_back(static_cast<u8>((v >> 8u) & 0xFFu));
+    dst.push_back(static_cast<u8>((v >> 16u) & 0xFFu));
+    dst.push_back(static_cast<u8>((v >> 24u) & 0xFFu));
+}
+
+} // namespace
+
+Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
+                                               const DebugGlbExportOptions& options) {
+    std::vector<Vec3> positions;
+    std::vector<Vec4> colors;
+    std::vector<u32> indices;
+    Aabb3f bounds = Aabb3f::empty();
+
+    auto appendProxy = [&](const ProxyMeshData& proxy, const Vec4& col) {
+        if (proxy.empty()) {
+            return;
+        }
+        const u32 base = static_cast<u32>(positions.size());
+        for (const auto& p : proxy.positions) {
+            positions.push_back(p);
+            colors.push_back(col);
+            bounds.expand(p);
+        }
+        for (u32 idx : proxy.indices) {
+            indices.push_back(base + idx);
+        }
+    };
+
+    if (options.mode == DebugColorMode::CollisionProxy) {
+        appendProxy(asset.collisionProxy, {0.2f, 0.85f, 0.35f, 1.0f});
+    } else if (options.mode == DebugColorMode::VisibilityProxy) {
+        appendProxy(asset.visibilityProxy, {0.2f, 0.55f, 0.95f, 1.0f});
+    } else {
+        u32 globalMeshletId = 0;
+        for (const auto& page : asset.pages) {
+            if (options.filterLodLevel != kInvalidId &&
+                (options.filterLodLevel < page.lodMin || options.filterLodLevel > page.lodMax)) {
+                globalMeshletId += static_cast<u32>(page.meshlets.size());
+                continue;
+            }
+            for (const auto& m : page.meshlets) {
+                const u32 colorKey =
+                    (options.mode == DebugColorMode::LodLevel) ? page.lodMin : globalMeshletId;
+                float r = 1.0f, g = 1.0f, b = 1.0f;
+                hashDebugColor(colorKey + 1u, r, g, b);
+                const u32 base = static_cast<u32>(positions.size());
+                for (u32 v = 0; v < m.vertexCount; ++v) {
+                    const u32 pv = page.meshletVertices[m.vertexOffset + v];
+                    const Vec3 p = asset.decodePosition(page, pv);
+                    positions.push_back(p);
+                    colors.push_back({r, g, b, 1.0f});
+                    bounds.expand(p);
+                }
+                for (u32 t = 0; t < m.triangleCount * 3u; ++t) {
+                    const u8 lv = page.meshletTriangles[m.triangleOffset + t];
+                    indices.push_back(base + static_cast<u32>(lv));
+                }
+                ++globalMeshletId;
+            }
+        }
+    }
+
+    if (positions.empty() || indices.empty()) {
+        return Result<std::vector<u8>>::error(StatusCode::EmptyInput,
+                                              "No geometry available for debug GLB export");
+    }
+
+    // Build contiguous binary chunk (4-byte aligned segments)
+    std::vector<u8> bin;
+    const auto appendAligned = [&](const void* data, std::size_t sizeBytes) -> std::size_t {
+        while ((bin.size() % 4u) != 0u) {
+            bin.push_back(0u);
+        }
+        const std::size_t off = bin.size();
+        const auto* ptr = static_cast<const u8*>(data);
+        bin.insert(bin.end(), ptr, ptr + sizeBytes);
+        return off;
+    };
+
+    const std::size_t posBytes = positions.size() * sizeof(Vec3);
+    const std::size_t colBytes = colors.size() * sizeof(Vec4);
+    const std::size_t idxBytes = indices.size() * sizeof(u32);
+
+    const std::size_t posOff = appendAligned(positions.data(), posBytes);
+    const std::size_t colOff = appendAligned(colors.data(), colBytes);
+    const std::size_t idxOff = appendAligned(indices.data(), idxBytes);
+    while ((bin.size() % 4u) != 0u) {
+        bin.push_back(0u);
+    }
+
+    // Describe scene in cgltf_data and emit spec-compliant JSON via cgltf_write
+    cgltf_buffer buffer{};
+    buffer.size = bin.size();
+
+    cgltf_buffer_view views[3]{};
+    views[0].buffer = &buffer;
+    views[0].offset = posOff;
+    views[0].size = posBytes;
+    views[0].type = cgltf_buffer_view_type_vertices;
+
+    views[1].buffer = &buffer;
+    views[1].offset = colOff;
+    views[1].size = colBytes;
+    views[1].type = cgltf_buffer_view_type_vertices;
+
+    views[2].buffer = &buffer;
+    views[2].offset = idxOff;
+    views[2].size = idxBytes;
+    views[2].type = cgltf_buffer_view_type_indices;
+
+    cgltf_accessor accessors[3]{};
+    accessors[0].component_type = cgltf_component_type_r_32f;
+    accessors[0].type = cgltf_type_vec3;
+    accessors[0].count = positions.size();
+    accessors[0].buffer_view = &views[0];
+    accessors[0].has_min = 1;
+    accessors[0].has_max = 1;
+    accessors[0].min[0] = bounds.min.x;
+    accessors[0].min[1] = bounds.min.y;
+    accessors[0].min[2] = bounds.min.z;
+    accessors[0].max[0] = bounds.max.x;
+    accessors[0].max[1] = bounds.max.y;
+    accessors[0].max[2] = bounds.max.z;
+
+    accessors[1].component_type = cgltf_component_type_r_32f;
+    accessors[1].type = cgltf_type_vec4;
+    accessors[1].count = colors.size();
+    accessors[1].buffer_view = &views[1];
+
+    accessors[2].component_type = cgltf_component_type_r_32u;
+    accessors[2].type = cgltf_type_scalar;
+    accessors[2].count = indices.size();
+    accessors[2].buffer_view = &views[2];
+
+    char attrPosName[] = "POSITION";
+    char attrColName[] = "COLOR_0";
+    cgltf_attribute attrs[2]{};
+    attrs[0].name = attrPosName;
+    attrs[0].type = cgltf_attribute_type_position;
+    attrs[0].index = 0;
+    attrs[0].data = &accessors[0];
+
+    attrs[1].name = attrColName;
+    attrs[1].type = cgltf_attribute_type_color;
+    attrs[1].index = 0;
+    attrs[1].data = &accessors[1];
+
+    cgltf_primitive prim{};
+    prim.type = cgltf_primitive_type_triangles;
+    prim.indices = &accessors[2];
+    prim.attributes = attrs;
+    prim.attributes_count = 2;
+
+    char meshName[] = "cyprisme_debug";
+    cgltf_mesh mesh{};
+    mesh.name = meshName;
+    mesh.primitives = &prim;
+    mesh.primitives_count = 1;
+
+    char nodeName[] = "cyprisme_debug_root";
+    cgltf_node node{};
+    node.name = nodeName;
+    node.mesh = &mesh;
+
+    cgltf_node* sceneNodes[1] = {&node};
+    cgltf_scene scene{};
+    scene.nodes = sceneNodes;
+    scene.nodes_count = 1;
+
+    char generator[] = "Cyprisme";
+    char version[] = "2.0";
+
+    cgltf_data data{};
+    data.asset.generator = generator;
+    data.asset.version = version;
+    data.buffers = &buffer;
+    data.buffers_count = 1;
+    data.buffer_views = views;
+    data.buffer_views_count = 3;
+    data.accessors = accessors;
+    data.accessors_count = 3;
+    data.meshes = &mesh;
+    data.meshes_count = 1;
+    data.nodes = &node;
+    data.nodes_count = 1;
+    data.scenes = &scene;
+    data.scenes_count = 1;
+    data.scene = &scene;
+
+    cgltf_options copt{};
+    copt.type = cgltf_file_type_glb;
+
+    const cgltf_size jsonNeeded = cgltf_write(&copt, nullptr, 0, &data);
+    if (jsonNeeded <= 1) {
+        return Result<std::vector<u8>>::error(StatusCode::InternalError,
+                                              "cgltf_write failed to compute JSON size");
+    }
+
+    std::string json(jsonNeeded, '\0');
+    const cgltf_size written = cgltf_write(&copt, json.data(), json.size(), &data);
+    if (written == 0) {
+        return Result<std::vector<u8>>::error(StatusCode::InternalError, "cgltf_write failed");
+    }
+    // Strip null terminator and space-pad JSON chunk to 4-byte boundary per GLB 2.0 spec
+    while (!json.empty() && json.back() == '\0') {
+        json.pop_back();
+    }
+    while ((json.size() % 4u) != 0u) {
+        json.push_back(' ');
+    }
+
+    const u32 totalSize = static_cast<u32>(12u + 8u + json.size() + 8u + bin.size());
+    std::vector<u8> glb;
+    glb.reserve(totalSize);
+
+    // GLB header
+    pushU32Le(glb, 0x46546C67u); // "glTF"
+    pushU32Le(glb, 2u);          // version 2
+    pushU32Le(glb, totalSize);
+
+    // JSON chunk
+    pushU32Le(glb, static_cast<u32>(json.size()));
+    pushU32Le(glb, 0x4E4F534Au); // "JSON"
+    glb.insert(glb.end(), json.begin(), json.end());
+
+    // BIN chunk
+    pushU32Le(glb, static_cast<u32>(bin.size()));
+    pushU32Le(glb, 0x004E4942u); // "BIN\0"
+    glb.insert(glb.end(), bin.begin(), bin.end());
+
+    return glb;
+}
+
+Status exportDebugGlbToFile(const CyprismeAsset& asset, std::string_view filePath,
+                            const DebugGlbExportOptions& options) {
+    auto res = exportDebugGlbToMemory(asset, options);
+    if (!res) {
+        return res.status();
+    }
+    std::ofstream file(std::string(filePath), std::ios::binary | std::ios::trunc);
+    if (!file) {
+        return Status::error(StatusCode::IoError, "Failed to open output .glb file");
+    }
+    const auto& bytes = res.value();
+    if (!bytes.empty() && !file.write(reinterpret_cast<const char*>(bytes.data()),
+                                      static_cast<std::streamsize>(bytes.size()))) {
+        return Status::error(StatusCode::IoError, "Failed to write .glb file");
+    }
+    return Status::ok();
+}
+
+} // namespace cyprisme

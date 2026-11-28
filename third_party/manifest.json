@@ -1,0 +1,163 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "name": "meshoptimizer",
+      "version": "1.3",
+      "license": "MIT",
+      "repository": "https://github.com/zeux/meshoptimizer",
+      "revision": "9e1f07b159d3cb777f1c67ed31fc11fd117986f4",
+      "noticePath": "third_party/licenses/meshoptimizer.LICENSE.md",
+      "copyrights": [
+        "Copyright (c) 2016-2026 Arseny Kapoulkine"
+      ],
+      "scope": "Meshlet generation, vertex/index/meshlet compression and decompression, cluster partitioning, attribute-aware simplification, tangent generation, cache/fetch/overdraw optimization.",
+      "files": [
+        {
+          "upstreamPath": "LICENSE.md",
+          "archivePath": "third_party/meshoptimizer/LICENSE.md",
+          "sha256": "2c420c79ff65dea863ce1990a173ebd1e6e5778116d498e54738ae5002799509"
+        },
+        {
+          "upstreamPath": "src/meshoptimizer.h",
+          "archivePath": "third_party/meshoptimizer/src/meshoptimizer.h",
+          "sha256": "39faabd70506239e65c8c5c993b7f6fae0fabfe9a7a703e881283235903439b0"
+        },
+        {
+          "upstreamPath": "src/allocator.cpp",
+          "archivePath": "third_party/meshoptimizer/src/allocator.cpp",
+          "sha256": "9c88aa946b0232367ed4ce18ed38a9544ffafd5d90d15ad50eac351686b74670"
+        },
+        {
+          "upstreamPath": "src/clusterizer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/clusterizer.cpp",
+          "sha256": "f77396dcf163ffa4450c18fbdeb2a9b54f7d4a24aa486d3834abdff278d4422c"
+        },
+        {
+          "upstreamPath": "src/indexanalyzer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/indexanalyzer.cpp",
+          "sha256": "c02c50cc51d55fa8bd6f86ccf6bcd141512d4e14da8797ecc264788e52d168a4"
+        },
+        {
+          "upstreamPath": "src/indexcodec.cpp",
+          "archivePath": "third_party/meshoptimizer/src/indexcodec.cpp",
+          "sha256": "291317aa4dc2c6e56fbd8891b543403872e8022cef5acb4b8bee81ca9c18e668"
+        },
+        {
+          "upstreamPath": "src/indexgenerator.cpp",
+          "archivePath": "third_party/meshoptimizer/src/indexgenerator.cpp",
+          "sha256": "98c42c48a1e2980754558177939f8b00d2fd51f2450518406c70f622fd60914c"
+        },
+        {
+          "upstreamPath": "src/meshletcodec.cpp",
+          "archivePath": "third_party/meshoptimizer/src/meshletcodec.cpp",
+          "sha256": "ed78340ec76a46228b3694c99d3be365271b78e64081e355d0ab96058a6178ef"
+        },
+        {
+          "upstreamPath": "src/meshletutils.cpp",
+          "archivePath": "third_party/meshoptimizer/src/meshletutils.cpp",
+          "sha256": "042f59a3a1e7c1981dea6674e101d2e5d4b07bb06e632f4ce6b06b96e222faf9"
+        },
+        {
+          "upstreamPath": "src/opacitymap.cpp",
+          "archivePath": "third_party/meshoptimizer/src/opacitymap.cpp",
+          "sha256": "d37a0802c35e36e74e6aa818fee6ccf37c0d8d975fd5b13af5a2b1ed35a1cb54"
+        },
+        {
+          "upstreamPath": "src/overdrawoptimizer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/overdrawoptimizer.cpp",
+          "sha256": "124365169dd194facb525e266473e9a5d17de0ea867ee74bb85c542e3d067ab5"
+        },
+        {
+          "upstreamPath": "src/partition.cpp",
+          "archivePath": "third_party/meshoptimizer/src/partition.cpp",
+          "sha256": "36cdf3f88e4ca5db275a99252b6ac0ad74b34fcbc69abbadf668bd5e444cd353"
+        },
+        {
+          "upstreamPath": "src/quantization.cpp",
+          "archivePath": "third_party/meshoptimizer/src/quantization.cpp",
+          "sha256": "424c4b8b6032ffd083c3d5dfe3a70c18af78ea8e0f707ce2195330f06c87df5e"
+        },
+        {
+          "upstreamPath": "src/rasterizer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/rasterizer.cpp",
+          "sha256": "d2b08658ba7199d8fc19905c1ab4455694856f12e3f2bc75e7fc6a4af31c3d42"
+        },
+        {
+          "upstreamPath": "src/remesher.cpp",
+          "archivePath": "third_party/meshoptimizer/src/remesher.cpp",
+          "sha256": "30254329ee9eb8ffb927ecabaccab5c09198f4c506e3742018cb912273ccd1ca"
+        },
+        {
+          "upstreamPath": "src/simplifier.cpp",
+          "archivePath": "third_party/meshoptimizer/src/simplifier.cpp",
+          "sha256": "d53027293a373c268bd5a541ae30735c53da75f7a274a722787435f893497422"
+        },
+        {
+          "upstreamPath": "src/spatialorder.cpp",
+          "archivePath": "third_party/meshoptimizer/src/spatialorder.cpp",
+          "sha256": "d8ee0dc15600ad2187c0598bf70fe596d9bbce173f2af130a593e8fd7a83f0e4"
+        },
+        {
+          "upstreamPath": "src/stripifier.cpp",
+          "archivePath": "third_party/meshoptimizer/src/stripifier.cpp",
+          "sha256": "931f10a017bb931cf6089663e749c96d82980b00c61d85bd78c317ca0a3685e1"
+        },
+        {
+          "upstreamPath": "src/tangentspace.cpp",
+          "archivePath": "third_party/meshoptimizer/src/tangentspace.cpp",
+          "sha256": "8061b60b0ba9e088683ed8e7b46eb5f5faa3c8103b99df27752b136dbfb9bd93"
+        },
+        {
+          "upstreamPath": "src/vcacheoptimizer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/vcacheoptimizer.cpp",
+          "sha256": "18f73036eb30bab434ef2059a44274fd65fcd9bd5906af293f1ea6a949db48b7"
+        },
+        {
+          "upstreamPath": "src/vertexcodec.cpp",
+          "archivePath": "third_party/meshoptimizer/src/vertexcodec.cpp",
+          "sha256": "18158e9be1ed0fbc1ee15411728d6d736fb7d9d0657c69744003835dbb6eb26f"
+        },
+        {
+          "upstreamPath": "src/vertexfilter.cpp",
+          "archivePath": "third_party/meshoptimizer/src/vertexfilter.cpp",
+          "sha256": "b2801fded2b35e14049ea8e379cc5b845fd60758531c41d6913c01be78f94801"
+        },
+        {
+          "upstreamPath": "src/vfetchoptimizer.cpp",
+          "archivePath": "third_party/meshoptimizer/src/vfetchoptimizer.cpp",
+          "sha256": "b5c85c5ade9c62aa96135a2de29e43abd116b0e2257e6cea6060e2757f7d65aa"
+        }
+      ]
+    },
+    {
+      "name": "cgltf",
+      "version": "1.15",
+      "license": "MIT",
+      "repository": "https://github.com/jkuhlmann/cgltf",
+      "revision": "360db1a95480fe102ae9c69b27c5d101167ff5ba",
+      "noticePath": "third_party/licenses/cgltf.LICENSE.txt",
+      "copyrights": [
+        "Copyright (c) 2018-2025 Johannes Kuhlmann"
+      ],
+      "scope": "Optional glTF 2.0 / GLB parsing and debug export in Cyprisme::Gltf.",
+      "files": [
+        {
+          "upstreamPath": "LICENSE",
+          "archivePath": "third_party/cgltf/LICENSE",
+          "sha256": "49aa274374181a398d96848be001e1773b6929119e4dd9600c4a281012171154"
+        },
+        {
+          "upstreamPath": "cgltf.h",
+          "archivePath": "third_party/cgltf/cgltf.h",
+          "sha256": "8d647dbb257c36a88f460431c0242c6434b1aa69b23d137d808eeb30b2d1f14e"
+        },
+        {
+          "upstreamPath": "cgltf_write.h",
+          "archivePath": "third_party/cgltf/cgltf_write.h",
+          "sha256": "38acf8cbad639f9b0b3a7d3a36c7726bfd9e007645e8bde8ad14f48ccd3e2079"
+        }
+      ]
+    }
+  ]
+}

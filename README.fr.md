@@ -1,0 +1,166 @@
+<table width="100%">
+  <tr>
+    <td width="300" align="left" valign="top">
+      <a href="Documentation/Documentation.html#/fr/overview">Manuel hors ligne</a><br>
+      <a href="https://github.com/MrMybal/Cyprism">Dépôt</a><br>
+      <a href="https://github.com/MrMybal/Cyprism/issues">Problèmes</a><br><br>
+      <sub>README</sub><br>
+      <a href="README.md">English</a> · <a href="README.fr.md">Français</a>
+    </td>
+    <td width="400" align="center" valign="middle">
+      <strong>Cyprisme</strong><br><sub>C++20 · Géométrie 3D</sub>
+    </td>
+    <td width="300" align="right" valign="top">
+      <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.3.0</strong></a><br><strong>Distribution des sources</strong></p>
+      <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Télécharger les sources</strong></a><br><sub>CMake · C++20</sub></p>
+    </td>
+  </tr>
+</table>
+
+<h1 align="center">Cyprisme</h1>
+
+Une bibliothèque de géométrie C++20 autonome pour les développeurs de moteurs
+de rendu, de moteurs et d’outils. Préparer des fichiers compressés depuis des
+maillages triangulés, charger les LOD des meshlets à la demande et extraire la
+géométrie pour le rendu, les collisions et la visibilité.
+
+> **0.3.0 · Distribution des sources**
+>
+> Les fichiers actuels utilisent le format `.cyprisme` 1.1. Consulter les
+> [notes de version et limites documentées](VERSION.fr.md) et le
+> [suivi des problèmes](https://github.com/MrMybal/Cyprism/issues) pour les erreurs
+> reproductibles. Le lecteur du manuel utilise **CyDoc 0.2.0**.
+
+## À propos de Cyprisme
+
+Cyprisme sépare la préparation hors ligne de l’accès à la géométrie à l’exécution.
+`Cyprisme::Cook` nettoie les maillages, crée les meshlets et les DAG de clusters
+optionnels, construit les proxies et écrit des fichiers déterministes.
+`Cyprisme::Runtime` les lit, sélectionne les coupes de LOD, charge les pages et
+fournit la géométrie aux moteurs externes.
+
+La bibliothèque appartient à l’écosystème Cyngine et s’intègre aussi de façon
+autonome. Elle fournit des descripteurs de ray tracing indépendants des API et
+des dispositions C++/Slang partagées ; l’hôte gère les ressources GPU et la
+simulation physique.
+
+## Fonctionnalités
+
+- **DAG de clusters et streaming :** frontières de groupes verrouillées, sélection
+  selon l’erreur projetée, pages compressées indépendamment et page racine 0 épinglée.
+- **E/S asynchrones :** backends mémoire, fichier et mappage système, avec un worker
+  ou une progression synchrone déterministe.
+- **Préparation déterministe :** nettoyage, quantification, meshlets, données
+  squelettiques, morphs, proxies et lots parallèles avec résultats ordonnés.
+- **Grands mondes :** `WorldPos` en double précision, coordonnées par secteurs et
+  conversion explicite relative à la caméra.
+- **Dispatch SIMD :** kernels scalar, SSE2, AVX2, AVX-512, NEON et SVE optionnel,
+  compilés par unité de traduction selon l’architecture cible.
+- **Consommateurs de géométrie :** extraction collision/visibilité, parcours de
+  triangles, descripteurs BLAS/CLAS, micromaps d’opacité et recalcul des volumes animés.
+- **glTF optionnel :** import glTF 2.0/GLB et export GLB de diagnostic colorisé.
+
+---
+
+## Installation
+
+Compiler les sources avec **CMake 3.24+**, un **compilateur C++20** et **Python 3**
+pour les scripts. Les presets Windows ciblent Visual Studio 2022 x64 ; les presets
+portables utilisent Ninja. Les configurations CI couvrent Windows, Linux et macOS.
+Un script Android ARM64 est fourni ; ARM64EC n’est pas pris en charge. Ces
+configurations ne garantissent pas tous les compilateurs ou appareils.
+
+Les dépendances C++ sont incluses et ne demandent aucun téléchargement pendant
+la compilation CMake. Télécharger ou cloner les sources, puis compiler la
+bibliothèque et la CLI optionnelle.
+
+Pour lire le manuel, extraire l’archive complète des sources et ouvrir
+[`Documentation/Documentation.html`](Documentation/Documentation.html#/fr/overview).
+Conserver `DocData/` à côté. La lecture ne nécessite ni serveur ni Node.js ; la
+vue de fichiers GitHub affiche le code HTML sans exécuter le lecteur.
+
+## Sources, compilation et bibliothèques nécessaires
+
+```sh
+git clone https://github.com/MrMybal/Cyprism.git
+cd Cyprism
+python scripts/build.py --tests --examples
+```
+
+Le script compile dans `build/default`. Visual Studio place les exécutables dans
+`build/default/Release/` ; les générateurs à configuration unique utilisent
+`build/default/`.
+
+<details>
+<summary>Presets Windows, validation et installation</summary>
+
+```sh
+cmake --preset windows-x64-tests
+cmake --build --preset windows-x64-tests
+ctest --test-dir build/windows-x64-tests -C Release --output-on-failure
+
+python scripts/validate.py --run-measurements
+python scripts/verify_simd.py
+cmake --install build/windows-x64-tests --config Release --prefix build/install
+```
+
+La validation compile les tests et exemples, vérifie les checksums des dépendances
+et appelle `slangc` si disponible. La vérification SIMD compile les variantes SIMD
+et scalar. Consulter les [instructions de validation](docs/Validation.md).
+
+</details>
+
+### Intégration CMake
+
+```cmake
+find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
+target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
+```
+
+Renseigner le préfixe d’installation dans `CMAKE_PREFIX_PATH`, ou utiliser
+`add_subdirectory(external/Cyprism)` pour intégrer les sources.
+
+| Cible | Rôle |
+| --- | --- |
+| `Cyprisme::Runtime` | Lecture, décompression, LWC, sélection du DAG, streaming, refit, extraction et descripteurs de ray tracing. |
+| `Cyprisme::Cook` | Préparation hors ligne, meshlets, DAG, données squelettiques, proxies, lots et sérialisation. |
+| `Cyprisme::Gltf` | Import glTF/GLB et export de diagnostic GLB optionnels ; activés par défaut. |
+| `Cyprisme::Cyprisme` | Interface globale combinant Runtime, Cook et Gltf lorsque ce dernier est activé. |
+| `cyprisme_cli` | `cook`, `inspect`, `validate` et `dump-debug`. |
+
+### Exemple en ligne de commande
+
+Avec le dossier de la CLI dans `PATH` :
+
+```sh
+cyprisme_cli cook model.glb model.cyprisme --dag --proxies --quant 16
+cyprisme_cli inspect model.cyprisme
+cyprisme_cli validate model.cyprisme
+cyprisme_cli dump-debug model.cyprisme meshlets.glb --mode meshlets
+```
+
+---
+
+## Licence
+
+Cyprisme utilise la [licence MIT](LICENSE), copyright © 2026 MrMybal CyberAlien.
+Conserver les textes complets lors de la redistribution des composants.
+
+| Bibliothèque · source | Licence · conditions | Utilisation / périmètre |
+| --- | --- | --- |
+| [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Codecs du runtime et algorithmes de géométrie hors ligne. |
+| [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Import glTF/GLB et export GLB optionnels. |
+| [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Lecteur hors ligne et génération du manuel. |
+| [marked](https://github.com/markedjs/marked) | [MIT](Documentation/DocData/licenses/marked.LICENSE.txt) | Génération du manuel : compilation Markdown. |
+| [PrismJS](https://github.com/PrismJS/prism) | [MIT](Documentation/DocData/licenses/prismjs.LICENSE.txt) | Génération du manuel : coloration syntaxique. |
+| [esbuild](https://github.com/evanw/esbuild) | [MIT](Documentation/DocData/licenses/esbuild.LICENSE.txt) | Génération du manuel : assemblage. |
+
+## Références et liens
+
+- [Manuel français hors ligne](Documentation/Documentation.html#/fr/overview) · [English manual](Documentation/Documentation.html#/en/overview)
+- [Architecture](docs/Architecture.md) · [Intégration des consommateurs](docs/ConsumerHandoff.md)
+- [Format binaire 1.1](docs/BinaryFormat.md) · [Coordonnées et conventions](docs/Conventions.md)
+- [Manifeste des licences](docs/Licensing.md) · [Versions des composants du manuel](Documentation/DocData/licenses/README.md)
+- [Historique des versions](VERSION.fr.md) · [Feuille de route](docs/Roadmap.md)
+- [Dépôt source](https://github.com/MrMybal/Cyprism) · [Suivi des problèmes](https://github.com/MrMybal/Cyprism/issues)

@@ -1,0 +1,207 @@
+#pragma once
+
+#include "cyprisme/core/Types.h"
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Vectors.h"
+#include "cyprisme/quantize/Quantize.h"
+#include "cyprisme/shared/GpuMeshlet.h"
+#include "cyprisme/shared/GpuSkinning.h"
+#include "cyprisme/shared/GpuVertex.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace cyprisme {
+
+struct MaterialSlot {
+    std::string name;
+    SurfaceFlags flags = SurfaceFlags::DefaultOpaque;
+    float alphaCutoff = 0.5f;
+    u32 userTag = 0;
+};
+
+struct SubmeshRange {
+    u32 materialIndex = 0;
+    u32 firstMeshlet = 0;
+    u32 meshletCount = 0;
+    u32 firstTriangle = 0;
+    u32 triangleCount = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    Aabb3f localAabb = Aabb3f::empty();
+};
+
+enum class StreamingPageFlags : u32 {
+    None = 0u,
+    RootPage = 1u << 0,
+};
+
+struct StreamingPageDesc {
+    u32 pageIndex = 0;
+    u32 flags = 0;
+    u32 lodMin = 0;
+    u32 lodMax = 0;
+    u64 blobOffset = 0;
+    u32 compressedSize = 0;
+    u32 uncompressedSize = 0;
+    u32 meshletCount = 0;
+    u32 vertexCount = 0;
+    u32 meshletVertexRefCount = 0;
+    u32 meshletTriangleByteCount = 0;
+    u64 pageHash64 = 0;
+
+    [[nodiscard]] bool isRootPage() const noexcept {
+        return (flags & static_cast<u32>(StreamingPageFlags::RootPage)) != 0u;
+    }
+};
+
+/// Decoded in-memory streaming page containing GPU-ready SoA vertex streams and meshlet metadata.
+struct MeshletPageData {
+    u32 pageIndex = 0;
+    u32 flags = 0;
+    u32 lodMin = 0;
+    u32 lodMax = 0;
+    u32 vertexCount = 0;
+    bool hasAttributes = false;
+    bool hasExtraAttributes = false;
+    bool hasSkinning = false;
+
+    std::vector<gpu::GpuMeshlet> meshlets;
+    std::vector<u32> meshletVertices;
+    std::vector<u8> meshletTriangles;
+
+    // Position stream (one of these is populated according to asset.quantization.positionMode).
+    std::vector<gpu::GpuPositionFloat4> positionsFloat;
+    std::vector<gpu::GpuPositionQuantized> positionsQ16;
+    std::vector<gpu::GpuPositionQuantized21> positionsQ21;
+
+    // Separated shading & skinning streams.
+    std::vector<gpu::GpuVertexAttribQuantized> attributes;
+    std::vector<gpu::GpuVertexAttribExtra> attributesExtra;
+    std::vector<gpu::GpuSkinWeights> skinWeights;
+};
+
+struct SkeletonBone {
+    std::string name;
+    i32 parentIndex = -1;
+    Mat4 inverseBindMatrix = Mat4::identity();
+    Mat4 bindLocalMatrix = Mat4::identity();
+};
+
+struct SkeletalData {
+    std::vector<SkeletonBone> bones;
+    /// Per-meshlet skinning info (indexed globally across resident LOD0 meshlets or by meshlet).
+    std::vector<gpu::GpuMeshletSkinInfo> meshletSkinInfos;
+    /// Flat bone index list referenced by `GpuMeshletSkinInfo::boneListOffset/boneCount`.
+    std::vector<u16> meshletBoneIndices;
+};
+
+struct MorphTargetDelta {
+    u32 vertexIndex = 0;
+    Vec3 positionDelta{0.0f, 0.0f, 0.0f};
+    Vec3 normalDelta{0.0f, 0.0f, 0.0f};
+};
+
+struct MorphTargetData {
+    std::string name;
+    float defaultWeight = 0.0f;
+    std::vector<MorphTargetDelta> deltas;
+};
+
+struct ProxyMeshData {
+    std::vector<Vec3> positions;
+    std::vector<u32> indices;
+    std::vector<u16> triangleMaterialIds;
+    std::vector<SurfaceFlags> triangleFlags;
+    /// Optional UV0 stream aligned with `positions` (populated for AlphaTested visibility proxies).
+    std::vector<Vec2> uv0;
+    Aabb3f localAabb = Aabb3f::empty();
+
+    [[nodiscard]] bool empty() const noexcept {
+        return positions.empty() || indices.empty();
+    }
+};
+
+struct RtClusterGroupRange {
+    u32 groupIndex = 0;
+    u32 firstMeshlet = 0;
+    u32 meshletCount = 0;
+    u32 pageIndex = 0;
+    SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
+    Aabb3f localAabb = Aabb3f::empty();
+};
+
+struct RtMetadata {
+    u32 fallbackLodLevel = 0;
+    u32 allowDynamicUpdate = 0;
+    std::vector<RtClusterGroupRange> clusterGroups;
+};
+
+struct OmmEntryDesc {
+    u32 subdivisionLevel = 0;
+    u32 dataOffset = 0;
+};
+
+struct OmmSubmeshRange {
+    u32 materialIndex = 0;
+    u32 firstTriangle = 0;
+    u32 triangleCount = 0;
+};
+
+/// Compacted Opacity Micromap (OMM) data for alpha-tested ray tracing geometry.
+struct OmmData {
+    u32 stateMode = 2; // 2 or 4
+    std::vector<u8> micromapArray;
+    std::vector<OmmEntryDesc> entries;
+    std::vector<i32> triangleOmmIndices;
+    std::vector<OmmSubmeshRange> submeshes;
+
+    [[nodiscard]] bool empty() const noexcept {
+        return triangleOmmIndices.empty();
+    }
+};
+
+struct UserChunk {
+    u32 fourCC = 0;
+    std::vector<u8> payload;
+};
+
+/// Main in-memory container for a cooked or loaded `.cyprisme` asset.
+struct CyprismeAsset {
+    u16 formatMajor = 1;
+    u16 formatMinor = 0;
+    MeshFlags meshFlags = MeshFlags::None;
+    Aabb3f localAabb = Aabb3f::empty();
+    BoundingSphere boundingSphere{};
+    QuantizationConfig quantization{};
+    u32 maxMeshletVertices = 64;
+    u32 maxMeshletTriangles = 64;
+    u32 maxLodLevel = 0;
+    u64 contentHash64 = 0;
+
+    std::vector<MaterialSlot> materials;
+    std::vector<SubmeshRange> submeshes;
+    std::vector<gpu::GpuClusterGroup> dagGroups;
+    std::vector<gpu::GpuDagNode> dagNodes;
+    std::vector<StreamingPageDesc> pageTable;
+    std::vector<MeshletPageData> pages;
+
+    SkeletalData skeletal;
+    std::vector<MorphTargetData> morphTargets;
+    RtMetadata rtMetadata;
+    OmmData ommData;
+    ProxyMeshData collisionProxy;
+    ProxyMeshData visibilityProxy;
+    std::vector<UserChunk> userChunks;
+
+    [[nodiscard]] Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    [[nodiscard]] Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    [[nodiscard]] Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    [[nodiscard]] const MeshletPageData* findResidentPage(u32 pageIndex) const noexcept;
+    [[nodiscard]] const UserChunk* findUserChunk(u32 fourCC) const noexcept;
+    [[nodiscard]] u64 totalResidentTriangles() const noexcept;
+    [[nodiscard]] u64 totalResidentMeshlets() const noexcept;
+};
+
+} // namespace cyprisme

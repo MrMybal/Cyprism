@@ -1,0 +1,318 @@
+#pragma once
+
+#include "cyprisme/core/Memory.h"
+#include "cyprisme/core/Types.h"
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Vectors.h"
+#include "cyprisme/shared/GpuMeshlet.h"
+
+#include <bit>
+#include <cstring>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace cyprisme::detail {
+
+class ByteWriter {
+public:
+    void reserve(std::size_t n) {
+        buf_.reserve(n);
+    }
+
+    void writeU8(u8 v) {
+        buf_.push_back(v);
+    }
+
+    void writeU16(u16 v) {
+        buf_.push_back(static_cast<u8>(v & 0xFFu));
+        buf_.push_back(static_cast<u8>((v >> 8u) & 0xFFu));
+    }
+
+    void writeU32(u32 v) {
+        buf_.push_back(static_cast<u8>(v & 0xFFu));
+        buf_.push_back(static_cast<u8>((v >> 8u) & 0xFFu));
+        buf_.push_back(static_cast<u8>((v >> 16u) & 0xFFu));
+        buf_.push_back(static_cast<u8>((v >> 24u) & 0xFFu));
+    }
+
+    void writeI32(i32 v) {
+        writeU32(std::bit_cast<u32>(v));
+    }
+
+    void writeU64(u64 v) {
+        for (unsigned shift = 0; shift < 64u; shift += 8u) {
+            buf_.push_back(static_cast<u8>((v >> shift) & 0xFFu));
+        }
+    }
+
+    void writeF32(float v) {
+        writeU32(std::bit_cast<u32>(v));
+    }
+
+    void writeVec2(const Vec2& v) {
+        writeF32(v.x);
+        writeF32(v.y);
+    }
+
+    void writeVec3(const Vec3& v) {
+        writeF32(v.x);
+        writeF32(v.y);
+        writeF32(v.z);
+    }
+
+    void writeFloat4(const gpu::Float4& v) {
+        writeF32(v.x);
+        writeF32(v.y);
+        writeF32(v.z);
+        writeF32(v.w);
+    }
+
+    void writeAabb3f(const Aabb3f& box) {
+        writeVec3(box.min);
+        writeVec3(box.max);
+    }
+
+    void writeBoundingSphere(const BoundingSphere& s) {
+        writeVec3(s.center);
+        writeF32(s.radius);
+    }
+
+    void writeMat4(const Mat4& m) {
+        for (int i = 0; i < 16; ++i) {
+            writeF32(m.m[i]);
+        }
+    }
+
+    void writeBytes(const void* data, std::size_t size) {
+        if (size == 0) {
+            return;
+        }
+        const auto* ptr = static_cast<const u8*>(data);
+        buf_.insert(buf_.end(), ptr, ptr + size);
+    }
+
+    void writeString(std::string_view s) {
+        writeU32(static_cast<u32>(s.size()));
+        writeBytes(s.data(), s.size());
+    }
+
+    void padTo(std::size_t alignment) {
+        const std::size_t target = alignUp(buf_.size(), alignment);
+        if (target > buf_.size()) {
+            buf_.resize(target, 0u);
+        }
+    }
+
+    void writeGpuMeshlet(const gpu::GpuMeshlet& m) {
+        writeU32(m.vertexOffset);
+        writeU32(m.triangleOffset);
+        writeU32(m.vertexCount);
+        writeU32(m.triangleCount);
+        writeFloat4(m.boundingSphere);
+        writeFloat4(m.normalCone);
+        writeU32(m.materialIndex);
+        writeU32(m.groupIndex);
+        writeU32(m.flags);
+        writeU32(m.pageIndex);
+    }
+
+    void writeGpuClusterGroup(const gpu::GpuClusterGroup& g) {
+        writeFloat4(g.boundingSphere);
+        writeF32(g.groupError);
+        writeF32(g.parentError);
+        writeU32(g.lodLevel);
+        writeU32(g.clusterStart);
+        writeU32(g.clusterCount);
+        writeU32(g.parentGroupIndex);
+        writeU32(g.pageIndex);
+        writeU32(g.flags);
+        writeFloat4(g.aabbMinPad);
+    }
+
+    void writeGpuDagNode(const gpu::GpuDagNode& n) {
+        writeFloat4(n.boundingSphere);
+        writeFloat4(n.parentBoundingSphere);
+        writeF32(n.error);
+        writeF32(n.parentError);
+        writeU32(n.childOffset);
+        writeU32(n.childCount);
+        writeU32(n.groupIndex);
+        writeU32(n.pageIndex);
+        writeU32(n.lodLevel);
+        writeU32(n.flags);
+    }
+
+    [[nodiscard]] std::vector<u8>& buffer() noexcept {
+        return buf_;
+    }
+
+    [[nodiscard]] const std::vector<u8>& buffer() const noexcept {
+        return buf_;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept {
+        return buf_.size();
+    }
+
+private:
+    std::vector<u8> buf_;
+};
+
+class ByteReader {
+public:
+    explicit ByteReader(ByteSpan span) noexcept : data_(span.data()), size_(span.size()) {}
+
+    [[nodiscard]] std::size_t offset() const noexcept {
+        return offset_;
+    }
+
+    [[nodiscard]] std::size_t remaining() const noexcept {
+        return (offset_ <= size_) ? (size_ - offset_) : 0u;
+    }
+
+    [[nodiscard]] bool skip(std::size_t count) noexcept {
+        if (count > remaining()) {
+            return false;
+        }
+        offset_ += count;
+        return true;
+    }
+
+    [[nodiscard]] bool readU8(u8& out) noexcept {
+        if (remaining() < 1) {
+            return false;
+        }
+        out = data_[offset_++];
+        return true;
+    }
+
+    [[nodiscard]] bool readU16(u16& out) noexcept {
+        if (remaining() < 2) {
+            return false;
+        }
+        out = static_cast<u16>(data_[offset_]) |
+              static_cast<u16>(static_cast<u16>(data_[offset_ + 1]) << 8u);
+        offset_ += 2;
+        return true;
+    }
+
+    [[nodiscard]] bool readU32(u32& out) noexcept {
+        if (remaining() < 4) {
+            return false;
+        }
+        out = static_cast<u32>(data_[offset_]) |
+              (static_cast<u32>(data_[offset_ + 1]) << 8u) |
+              (static_cast<u32>(data_[offset_ + 2]) << 16u) |
+              (static_cast<u32>(data_[offset_ + 3]) << 24u);
+        offset_ += 4;
+        return true;
+    }
+
+    [[nodiscard]] bool readI32(i32& out) noexcept {
+        u32 bits = 0;
+        if (!readU32(bits)) {
+            return false;
+        }
+        out = std::bit_cast<i32>(bits);
+        return true;
+    }
+
+    [[nodiscard]] bool readU64(u64& out) noexcept {
+        if (remaining() < 8) {
+            return false;
+        }
+        u64 val = 0;
+        for (unsigned i = 0; i < 8u; ++i) {
+            val |= static_cast<u64>(data_[offset_ + i]) << (i * 8u);
+        }
+        offset_ += 8;
+        out = val;
+        return true;
+    }
+
+    [[nodiscard]] bool readF32(float& out) noexcept {
+        u32 bits = 0;
+        if (!readU32(bits)) {
+            return false;
+        }
+        out = std::bit_cast<float>(bits);
+        return true;
+    }
+
+    [[nodiscard]] bool readVec2(Vec2& out) noexcept {
+        return readF32(out.x) && readF32(out.y);
+    }
+
+    [[nodiscard]] bool readVec3(Vec3& out) noexcept {
+        return readF32(out.x) && readF32(out.y) && readF32(out.z);
+    }
+
+    [[nodiscard]] bool readFloat4(gpu::Float4& out) noexcept {
+        return readF32(out.x) && readF32(out.y) && readF32(out.z) && readF32(out.w);
+    }
+
+    [[nodiscard]] bool readAabb3f(Aabb3f& out) noexcept {
+        return readVec3(out.min) && readVec3(out.max);
+    }
+
+    [[nodiscard]] bool readBoundingSphere(BoundingSphere& out) noexcept {
+        return readVec3(out.center) && readF32(out.radius);
+    }
+
+    [[nodiscard]] bool readMat4(Mat4& out) noexcept {
+        for (int i = 0; i < 16; ++i) {
+            if (!readF32(out.m[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    [[nodiscard]] bool readSpan(std::size_t count, ByteSpan& out) noexcept {
+        if (count > remaining()) {
+            return false;
+        }
+        out = ByteSpan(data_ + offset_, count);
+        offset_ += count;
+        return true;
+    }
+
+    [[nodiscard]] bool readString(std::string& out) {
+        u32 len = 0;
+        if (!readU32(len) || len > remaining()) {
+            return false;
+        }
+        out.assign(reinterpret_cast<const char*>(data_ + offset_), len);
+        offset_ += len;
+        return true;
+    }
+
+    [[nodiscard]] bool readGpuMeshlet(gpu::GpuMeshlet& m) noexcept {
+        return readU32(m.vertexOffset) && readU32(m.triangleOffset) && readU32(m.vertexCount) &&
+               readU32(m.triangleCount) && readFloat4(m.boundingSphere) &&
+               readFloat4(m.normalCone) && readU32(m.materialIndex) && readU32(m.groupIndex) &&
+               readU32(m.flags) && readU32(m.pageIndex);
+    }
+
+    [[nodiscard]] bool readGpuClusterGroup(gpu::GpuClusterGroup& g) noexcept {
+        return readFloat4(g.boundingSphere) && readF32(g.groupError) && readF32(g.parentError) &&
+               readU32(g.lodLevel) && readU32(g.clusterStart) && readU32(g.clusterCount) &&
+               readU32(g.parentGroupIndex) && readU32(g.pageIndex) && readU32(g.flags) &&
+               readFloat4(g.aabbMinPad);
+    }
+
+    [[nodiscard]] bool readGpuDagNode(gpu::GpuDagNode& n) noexcept {
+        return readFloat4(n.boundingSphere) && readFloat4(n.parentBoundingSphere) &&
+               readF32(n.error) && readF32(n.parentError) && readU32(n.childOffset) &&
+               readU32(n.childCount) && readU32(n.groupIndex) && readU32(n.pageIndex) &&
+               readU32(n.lodLevel) && readU32(n.flags);
+    }
+
+private:
+    const u8* data_ = nullptr;
+    std::size_t size_ = 0;
+    std::size_t offset_ = 0;
+};
+
+} // namespace cyprisme::detail
