@@ -1,10 +1,65 @@
 #include "simd/SimdDispatch.h"
 
+#include <cstring>
+
 #if defined(CYPRISME_HAS_AVX512) && CYPRISME_HAS_AVX512
 #include <immintrin.h>
 
 namespace cyprisme::simd {
 namespace {
+
+// Expands 4 visibility bits into 4 bytes of 0/1 (little-endian byte order).
+constexpr std::uint32_t kNibbleToBytes[16] = {
+    0x00000000u, 0x00000001u, 0x00000100u, 0x00000101u, 0x00010000u, 0x00010001u,
+    0x00010100u, 0x00010101u, 0x01000000u, 0x01000001u, 0x01000100u, 0x01000101u,
+    0x01010000u, 0x01010001u, 0x01010100u, 0x01010101u,
+};
+
+inline void storeMaskBytes(std::uint8_t* dst, unsigned bits, int count) noexcept {
+    for (int k = 0; k < count; k += 4) {
+        const std::uint32_t v = kNibbleToBytes[(bits >> k) & 0xFu];
+        std::memcpy(dst + k, &v, sizeof(v));
+    }
+}
+
+inline __mmask16 cmpLt(__m512 a, __m512 b) noexcept {
+    return _mm512_cmp_ps_mask(a, b, _CMP_LT_OQ);
+}
+inline __mmask16 cmpGe(__m512 a, __m512 b) noexcept {
+    return _mm512_cmp_ps_mask(a, b, _CMP_GE_OQ);
+}
+inline __mmask16 orMask(__mmask16 a, __mmask16 b) noexcept {
+    return static_cast<__mmask16>(a | b);
+}
+inline __mmask16 andMask(__mmask16 a, __mmask16 b) noexcept {
+    return static_cast<__mmask16>(a & b);
+}
+inline unsigned maskBits(__mmask16 m) noexcept {
+    return static_cast<unsigned>(m);
+}
+
+// Loads the float4 at `first` (stride = one GpuMeshletBounds) for 16 consecutive meshlets and
+// transposes them into 4 SoA registers (meshlet 4j+k lands in 128-bit lane j, element k).
+inline void transposeFloat4x16(const float* first, __m512& x, __m512& y, __m512& z,
+                               __m512& w) noexcept {
+    constexpr std::size_t kStride = sizeof(gpu::GpuMeshletBounds) / sizeof(float);
+    __m512 a[4];
+    for (int k = 0; k < 4; ++k) {
+        __m512 v = _mm512_castps128_ps512(_mm_loadu_ps(first + k * kStride));
+        v = _mm512_insertf32x4(v, _mm_loadu_ps(first + (k + 4) * kStride), 1);
+        v = _mm512_insertf32x4(v, _mm_loadu_ps(first + (k + 8) * kStride), 2);
+        v = _mm512_insertf32x4(v, _mm_loadu_ps(first + (k + 12) * kStride), 3);
+        a[k] = v;
+    }
+    const __m512 t0 = _mm512_unpacklo_ps(a[0], a[1]);
+    const __m512 t1 = _mm512_unpacklo_ps(a[2], a[3]);
+    const __m512 t2 = _mm512_unpackhi_ps(a[0], a[1]);
+    const __m512 t3 = _mm512_unpackhi_ps(a[2], a[3]);
+    x = _mm512_shuffle_ps(t0, t1, _MM_SHUFFLE(1, 0, 1, 0));
+    y = _mm512_shuffle_ps(t0, t1, _MM_SHUFFLE(3, 2, 3, 2));
+    z = _mm512_shuffle_ps(t2, t3, _MM_SHUFFLE(1, 0, 1, 0));
+    w = _mm512_shuffle_ps(t2, t3, _MM_SHUFFLE(3, 2, 3, 2));
+}
 
 inline float hminAvx512(__m512 v) noexcept {
     const __m256 lo = _mm512_castps512_ps256(v);
@@ -54,12 +109,12 @@ void pointBoundsSoaAvx512(const float* xs, const float* ys, const float* zs, std
         const __m512 vx = _mm512_loadu_ps(xs + i);
         const __m512 vy = _mm512_loadu_ps(ys + i);
         const __m512 vz = _mm512_loadu_ps(zs + i);
-        minX = _mm512_min_ps(minX, vx);
-        maxX = _mm512_max_ps(maxX, vx);
-        minY = _mm512_min_ps(minY, vy);
-        maxY = _mm512_max_ps(maxY, vy);
-        minZ = _mm512_min_ps(minZ, vz);
-        maxZ = _mm512_max_ps(maxZ, vz);
+        minX = _mm512_min_ps(vx, minX);
+        maxX = _mm512_max_ps(vx, maxX);
+        minY = _mm512_min_ps(vy, minY);
+        maxY = _mm512_max_ps(vy, maxY);
+        minZ = _mm512_min_ps(vz, minZ);
+        maxZ = _mm512_max_ps(vz, maxZ);
     }
 
     float rMinX = hminAvx512(minX), rMaxX = hmaxAvx512(maxX);
@@ -104,7 +159,7 @@ float maxDistSqSoaAvx512(const float* xs, const float* ys, const float* zs, std:
         const __m512 dz = _mm512_sub_ps(_mm512_loadu_ps(zs + i), vcz);
         const __m512 d2 = _mm512_add_ps(
             _mm512_add_ps(_mm512_mul_ps(dx, dx), _mm512_mul_ps(dy, dy)), _mm512_mul_ps(dz, dz));
-        bestV = _mm512_max_ps(bestV, d2);
+        bestV = _mm512_max_ps(d2, bestV);
     }
 
     float best = hmaxAvx512(bestV);
@@ -121,8 +176,8 @@ float maxDistSqSoaAvx512(const float* xs, const float* ys, const float* zs, std:
 }
 
 void cullMeshletsBatchAvx512(const gpu::GpuMeshletBounds* bounds, std::size_t count,
-                             const float planes24[24], const float camPos[3],
-                             std::uint32_t enableConeCull, std::uint8_t* outMask) noexcept {
+                           const float planes24[24], const float camPos[3],
+                           std::uint32_t enableConeCull, std::uint8_t* outMask) noexcept {
     if (!bounds || !outMask) {
         return;
     }
@@ -132,45 +187,32 @@ void cullMeshletsBatchAvx512(const gpu::GpuMeshletBounds* bounds, std::size_t co
     const __m512 camZ = _mm512_set1_ps(camPos[2]);
     const __m512 oneV = _mm512_set1_ps(1.0f);
     const __m512 zeroV = _mm512_setzero_ps();
+    __m512 pl[6][4];
+    for (int p = 0; p < 6; ++p) {
+        for (int c = 0; c < 4; ++c) {
+            pl[p][c] = _mm512_set1_ps(planes24[p * 4 + c]);
+        }
+    }
 
     std::size_t i = 0;
     for (; i + 16 <= count; i += 16) {
-        alignas(64) float cxA[16], cyA[16], czA[16], rA[16];
-        alignas(64) float axA[16], ayA[16], azA[16], coA[16];
-        for (int k = 0; k < 16; ++k) {
-            cxA[k] = bounds[i + k].boundingSphere.x;
-            cyA[k] = bounds[i + k].boundingSphere.y;
-            czA[k] = bounds[i + k].boundingSphere.z;
-            rA[k] = bounds[i + k].boundingSphere.w;
-            axA[k] = bounds[i + k].normalCone.x;
-            ayA[k] = bounds[i + k].normalCone.y;
-            azA[k] = bounds[i + k].normalCone.z;
-            coA[k] = bounds[i + k].normalCone.w;
-        }
-
-        const __m512 cx = _mm512_load_ps(cxA);
-        const __m512 cy = _mm512_load_ps(cyA);
-        const __m512 cz = _mm512_load_ps(czA);
-        const __m512 r = _mm512_load_ps(rA);
+        // AoS -> SoA with in-register transposes (no stack round-trip / store-forwarding stalls).
+        __m512 cx, cy, cz, r;
+        transposeFloat4x16(&bounds[i].boundingSphere.x, cx, cy, cz, r);
         const __m512 negR = _mm512_sub_ps(zeroV, r);
 
-        __mmask16 vis = 0xFFFFu;
+        // Same operation order and predicate as the scalar reference: culled iff dist < -r.
+        __mmask16 culled = __mmask16{0};
         for (int p = 0; p < 6; ++p) {
-            const __m512 px = _mm512_set1_ps(planes24[p * 4 + 0]);
-            const __m512 py = _mm512_set1_ps(planes24[p * 4 + 1]);
-            const __m512 pz = _mm512_set1_ps(planes24[p * 4 + 2]);
-            const __m512 pw = _mm512_set1_ps(planes24[p * 4 + 3]);
-            const __m512 dist =
-                _mm512_add_ps(_mm512_add_ps(_mm512_mul_ps(px, cx), _mm512_mul_ps(py, cy)),
-                              _mm512_add_ps(_mm512_mul_ps(pz, cz), pw));
-            vis = static_cast<__mmask16>(vis & _mm512_cmp_ps_mask(dist, negR, _CMP_GE_OQ));
+            __m512 dist = _mm512_add_ps(_mm512_mul_ps(pl[p][0], cx), _mm512_mul_ps(pl[p][1], cy));
+            dist = _mm512_add_ps(dist, _mm512_mul_ps(pl[p][2], cz));
+            dist = _mm512_add_ps(dist, pl[p][3]);
+            culled = orMask(culled, cmpLt(dist, negR));
         }
 
-        if (enableConeCull != 0u) {
-            const __m512 ax = _mm512_load_ps(axA);
-            const __m512 ay = _mm512_load_ps(ayA);
-            const __m512 az = _mm512_load_ps(azA);
-            const __m512 co = _mm512_load_ps(coA);
+        if (enableConeCull != 0u && maskBits(culled) != 0xFFFFu) {
+            __m512 ax, ay, az, co;
+            transposeFloat4x16(&bounds[i].normalCone.x, ax, ay, az, co);
             const __m512 dx = _mm512_sub_ps(cx, camX);
             const __m512 dy = _mm512_sub_ps(cy, camY);
             const __m512 dz = _mm512_sub_ps(cz, camZ);
@@ -179,15 +221,10 @@ void cullMeshletsBatchAvx512(const gpu::GpuMeshletBounds* bounds, std::size_t co
             const __m512 dotV = _mm512_add_ps(
                 _mm512_add_ps(_mm512_mul_ps(dx, ax), _mm512_mul_ps(dy, ay)), _mm512_mul_ps(dz, az));
             const __m512 rhs = _mm512_add_ps(_mm512_mul_ps(co, dist), r);
-            const __mmask16 validCone = _mm512_cmp_ps_mask(co, oneV, _CMP_LT_OQ);
-            const __mmask16 culled =
-                static_cast<__mmask16>(validCone & _mm512_cmp_ps_mask(dotV, rhs, _CMP_GE_OQ));
-            vis = static_cast<__mmask16>(vis & static_cast<__mmask16>(~culled));
+            culled = orMask(culled, andMask(cmpLt(co, oneV), cmpGe(dotV, rhs)));
         }
 
-        for (int k = 0; k < 16; ++k) {
-            outMask[i + k] = static_cast<std::uint8_t>((vis >> k) & 1u);
-        }
+        storeMaskBytes(outMask + i, static_cast<unsigned>(~maskBits(culled)) & 0xFFFFu, 16);
     }
 
     if (i < count) {

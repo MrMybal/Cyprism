@@ -24,21 +24,21 @@ void pointBoundsSoaSve(const float* xs, const float* ys, const float* zs, std::s
         const svfloat32_t vx = svld1_f32(pg, xs + i);
         const svfloat32_t vy = svld1_f32(pg, ys + i);
         const svfloat32_t vz = svld1_f32(pg, zs + i);
-        minX = svmin_f32_m(pg, minX, vx);
-        maxX = svmax_f32_m(pg, maxX, vx);
-        minY = svmin_f32_m(pg, minY, vy);
-        maxY = svmax_f32_m(pg, maxY, vy);
-        minZ = svmin_f32_m(pg, minZ, vz);
-        maxZ = svmax_f32_m(pg, maxZ, vz);
+        minX = svminnm_f32_m(pg, minX, vx);
+        maxX = svmaxnm_f32_m(pg, maxX, vx);
+        minY = svminnm_f32_m(pg, minY, vy);
+        maxY = svmaxnm_f32_m(pg, maxY, vy);
+        minZ = svminnm_f32_m(pg, minZ, vz);
+        maxZ = svmaxnm_f32_m(pg, maxZ, vz);
     }
 
     const svbool_t allTrue = svptrue_b32();
-    outMin[0] = svminv_f32(allTrue, minX);
-    outMin[1] = svminv_f32(allTrue, minY);
-    outMin[2] = svminv_f32(allTrue, minZ);
-    outMax[0] = svmaxv_f32(allTrue, maxX);
-    outMax[1] = svmaxv_f32(allTrue, maxY);
-    outMax[2] = svmaxv_f32(allTrue, maxZ);
+    outMin[0] = svminnmv_f32(allTrue, minX);
+    outMin[1] = svminnmv_f32(allTrue, minY);
+    outMin[2] = svminnmv_f32(allTrue, minZ);
+    outMax[0] = svmaxnmv_f32(allTrue, maxX);
+    outMax[1] = svmaxnmv_f32(allTrue, maxY);
+    outMax[2] = svmaxnmv_f32(allTrue, maxZ);
 }
 
 float maxDistSqSoaSve(const float* xs, const float* ys, const float* zs, std::size_t count,
@@ -61,10 +61,10 @@ float maxDistSqSoaSve(const float* xs, const float* ys, const float* zs, std::si
         const svfloat32_t d2 = svadd_f32_x(
             pg, svadd_f32_x(pg, svmul_f32_x(pg, dx, dx), svmul_f32_x(pg, dy, dy)),
             svmul_f32_x(pg, dz, dz));
-        best = svmax_f32_m(pg, best, d2);
+        best = svmaxnm_f32_m(pg, best, d2);
     }
 
-    return svmaxv_f32(svptrue_b32(), best);
+    return svmaxnmv_f32(svptrue_b32(), best);
 }
 
 void cullMeshletsBatchSve(const gpu::GpuMeshletBounds* bounds, std::size_t count,
@@ -104,10 +104,12 @@ void cullMeshletsBatchSve(const gpu::GpuMeshletBounds* bounds, std::size_t count
             const svfloat32_t py = svdup_n_f32(planes24[p * 4 + 1]);
             const svfloat32_t pz = svdup_n_f32(planes24[p * 4 + 2]);
             const svfloat32_t pw = svdup_n_f32(planes24[p * 4 + 3]);
-            const svfloat32_t dist = svadd_f32_x(
-                pg, svadd_f32_x(pg, svmul_f32_x(pg, px, cx), svmul_f32_x(pg, py, cy)),
-                svadd_f32_x(pg, svmul_f32_x(pg, pz, cz), pw));
-            vis = svand_b_z(pg, vis, svcmpge_f32(pg, dist, negR));
+            // Same operation order and predicate as the scalar reference: culled iff dist < -r.
+            svfloat32_t dist =
+                svadd_f32_x(pg, svmul_f32_x(pg, px, cx), svmul_f32_x(pg, py, cy));
+            dist = svadd_f32_x(pg, dist, svmul_f32_x(pg, pz, cz));
+            dist = svadd_f32_x(pg, dist, pw);
+            vis = svbic_b_z(pg, vis, svcmplt_f32(pg, dist, negR));
         }
 
         if (enableConeCull != 0u) {

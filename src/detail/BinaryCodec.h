@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace cyprisme::detail {
@@ -25,15 +26,11 @@ public:
     }
 
     void writeU16(u16 v) {
-        buf_.push_back(static_cast<u8>(v & 0xFFu));
-        buf_.push_back(static_cast<u8>((v >> 8u) & 0xFFu));
+        appendLe(&v, 1u);
     }
 
     void writeU32(u32 v) {
-        buf_.push_back(static_cast<u8>(v & 0xFFu));
-        buf_.push_back(static_cast<u8>((v >> 8u) & 0xFFu));
-        buf_.push_back(static_cast<u8>((v >> 16u) & 0xFFu));
-        buf_.push_back(static_cast<u8>((v >> 24u) & 0xFFu));
+        appendLe(&v, 1u);
     }
 
     void writeI32(i32 v) {
@@ -41,9 +38,7 @@ public:
     }
 
     void writeU64(u64 v) {
-        for (unsigned shift = 0; shift < 64u; shift += 8u) {
-            buf_.push_back(static_cast<u8>((v >> shift) & 0xFFu));
-        }
+        appendLe(&v, 1u);
     }
 
     void writeF32(float v) {
@@ -51,21 +46,19 @@ public:
     }
 
     void writeVec2(const Vec2& v) {
-        writeF32(v.x);
-        writeF32(v.y);
+        const u32 w[2] = {std::bit_cast<u32>(v.x), std::bit_cast<u32>(v.y)};
+        appendLe(w, 2u);
     }
 
     void writeVec3(const Vec3& v) {
-        writeF32(v.x);
-        writeF32(v.y);
-        writeF32(v.z);
+        const u32 w[3] = {std::bit_cast<u32>(v.x), std::bit_cast<u32>(v.y), std::bit_cast<u32>(v.z)};
+        appendLe(w, 3u);
     }
 
     void writeFloat4(const gpu::Float4& v) {
-        writeF32(v.x);
-        writeF32(v.y);
-        writeF32(v.z);
-        writeF32(v.w);
+        const u32 w[4] = {std::bit_cast<u32>(v.x), std::bit_cast<u32>(v.y),
+                          std::bit_cast<u32>(v.z), std::bit_cast<u32>(v.w)};
+        appendLe(w, 4u);
     }
 
     void writeAabb3f(const Aabb3f& box) {
@@ -79,9 +72,11 @@ public:
     }
 
     void writeMat4(const Mat4& m) {
+        u32 w[16];
         for (int i = 0; i < 16; ++i) {
-            writeF32(m.m[i]);
+            w[i] = std::bit_cast<u32>(m.m[i]);
         }
+        appendLe(w, 16u);
     }
 
     void writeBytes(const void* data, std::size_t size) {
@@ -105,42 +100,39 @@ public:
     }
 
     void writeGpuMeshlet(const gpu::GpuMeshlet& m) {
-        writeU32(m.vertexOffset);
-        writeU32(m.triangleOffset);
-        writeU32(m.vertexCount);
-        writeU32(m.triangleCount);
-        writeFloat4(m.boundingSphere);
-        writeFloat4(m.normalCone);
-        writeU32(m.materialIndex);
-        writeU32(m.groupIndex);
-        writeU32(m.flags);
-        writeU32(m.pageIndex);
+        const u32 w[16] = {
+            m.vertexOffset, m.triangleOffset, m.vertexCount, m.triangleCount,
+            std::bit_cast<u32>(m.boundingSphere.x), std::bit_cast<u32>(m.boundingSphere.y),
+            std::bit_cast<u32>(m.boundingSphere.z), std::bit_cast<u32>(m.boundingSphere.w),
+            std::bit_cast<u32>(m.normalCone.x), std::bit_cast<u32>(m.normalCone.y),
+            std::bit_cast<u32>(m.normalCone.z), std::bit_cast<u32>(m.normalCone.w),
+            m.materialIndex, m.groupIndex, m.flags, m.pageIndex,
+        };
+        appendLe(w, 16u);
     }
 
     void writeGpuClusterGroup(const gpu::GpuClusterGroup& g) {
-        writeFloat4(g.boundingSphere);
-        writeF32(g.groupError);
-        writeF32(g.parentError);
-        writeU32(g.lodLevel);
-        writeU32(g.clusterStart);
-        writeU32(g.clusterCount);
-        writeU32(g.parentGroupIndex);
-        writeU32(g.pageIndex);
-        writeU32(g.flags);
-        writeFloat4(g.aabbMinPad);
+        const u32 w[16] = {
+            std::bit_cast<u32>(g.boundingSphere.x), std::bit_cast<u32>(g.boundingSphere.y),
+            std::bit_cast<u32>(g.boundingSphere.z), std::bit_cast<u32>(g.boundingSphere.w),
+            std::bit_cast<u32>(g.groupError), std::bit_cast<u32>(g.parentError),
+            g.lodLevel, g.clusterStart, g.clusterCount, g.parentGroupIndex, g.pageIndex, g.flags,
+            std::bit_cast<u32>(g.aabbMinPad.x), std::bit_cast<u32>(g.aabbMinPad.y),
+            std::bit_cast<u32>(g.aabbMinPad.z), std::bit_cast<u32>(g.aabbMinPad.w),
+        };
+        appendLe(w, 16u);
     }
 
     void writeGpuDagNode(const gpu::GpuDagNode& n) {
-        writeFloat4(n.boundingSphere);
-        writeFloat4(n.parentBoundingSphere);
-        writeF32(n.error);
-        writeF32(n.parentError);
-        writeU32(n.childOffset);
-        writeU32(n.childCount);
-        writeU32(n.groupIndex);
-        writeU32(n.pageIndex);
-        writeU32(n.lodLevel);
-        writeU32(n.flags);
+        const u32 w[16] = {
+            std::bit_cast<u32>(n.boundingSphere.x), std::bit_cast<u32>(n.boundingSphere.y),
+            std::bit_cast<u32>(n.boundingSphere.z), std::bit_cast<u32>(n.boundingSphere.w),
+            std::bit_cast<u32>(n.parentBoundingSphere.x), std::bit_cast<u32>(n.parentBoundingSphere.y),
+            std::bit_cast<u32>(n.parentBoundingSphere.z), std::bit_cast<u32>(n.parentBoundingSphere.w),
+            std::bit_cast<u32>(n.error), std::bit_cast<u32>(n.parentError),
+            n.childOffset, n.childCount, n.groupIndex, n.pageIndex, n.lodLevel, n.flags,
+        };
+        appendLe(w, 16u);
     }
 
     [[nodiscard]] std::vector<u8>& buffer() noexcept {
@@ -156,6 +148,24 @@ public:
     }
 
 private:
+    /// Appends `count` unsigned integers in little-endian order with a single resize.
+    template <typename UInt>
+    void appendLe(const UInt* values, std::size_t count) {
+        static_assert(std::is_unsigned_v<UInt>, "appendLe expects unsigned integers");
+        const std::size_t offset = buf_.size();
+        buf_.resize(offset + count * sizeof(UInt));
+        u8* dst = buf_.data() + offset;
+        if constexpr (std::endian::native == std::endian::little) {
+            std::memcpy(dst, values, count * sizeof(UInt));
+        } else {
+            for (std::size_t i = 0; i < count; ++i) {
+                for (std::size_t b = 0; b < sizeof(UInt); ++b) {
+                    *dst++ = static_cast<u8>((values[i] >> (8u * b)) & 0xFFu);
+                }
+            }
+        }
+    }
+
     std::vector<u8> buf_;
 };
 

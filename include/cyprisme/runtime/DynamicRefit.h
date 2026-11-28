@@ -49,4 +49,14 @@ void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const Frus
                        std::span<u8> outVisibleMask,
                        CpuBackend backend = CpuBackend::automatic) noexcept;
 
+/// Same test as `cullMeshletsBatch`, but writes the indices of the visible meshlets (ascending,
+/// compacted) into `outVisibleIndices` and returns how many were written. This is the form a
+/// renderer consumes directly (indirect draw / task lists). Processes at most
+/// `min(bounds.size(), outVisibleIndices.size())` meshlets; zero dynamic allocations.
+[[nodiscard]] std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> bounds,
+                                                   const FrustumPlanes& frustum,
+                                                   const Vec3& cameraLocalPos, bool enableConeCull,
+                                                   std::span<u32> outVisibleIndices,
+                                                   CpuBackend backend = CpuBackend::automatic) noexcept;
+
 } // namespace cyprisme

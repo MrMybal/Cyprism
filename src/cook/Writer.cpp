@@ -1,4 +1,5 @@
 #include "cyprisme/cook/Writer.h"
+#include "cyprisme/cook/ParallelFor.h"
 #include "cyprisme/core/Hash.h"
 #include "cyprisme/core/Version.h"
 #include "cyprisme/runtime/Reader.h"
@@ -6,6 +7,7 @@
 #include "meshoptimizer.h"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -16,6 +18,21 @@ struct EncodedSection {
     SectionType type;
     u32 flags = 0;
     std::vector<u8> bytes;
+    /// Optional scattered payload (streaming page blob): pieces copied straight into the output at
+    /// `pieceOffsets` (relative to the section start); gaps are zero padding.
+    const std::vector<std::vector<u8>>* pieces = nullptr;
+    const std::vector<u64>* pieceOffsets = nullptr;
+    u64 piecesSize = 0;
+
+    [[nodiscard]] u64 size() const noexcept {
+        return pieces ? piecesSize : static_cast<u64>(bytes.size());
+    }
+};
+
+struct EncodedPage {
+    Status status = Status::ok();
+    std::vector<u8> bytes;
+    StreamingPageDesc desc{};
 };
 
 [[nodiscard]] Result<std::vector<u8>> encodeVertexStream(const void* data, std::size_t count,
@@ -68,11 +85,163 @@ struct EncodedSection {
     return std::move(w.buffer());
 }
 
+[[nodiscard]] EncodedPage encodePage(const CyprismeAsset& asset, const MeshletPageData* page,
+                                     const WriteOptions& options) {
+    // Encode streams
+    Result<std::vector<u8>> posEnc = std::vector<u8>{};
+    std::size_t rawPosBytes = 0;
+    switch (asset.quantization.positionMode) {
+    case PositionQuantizationMode::Float32:
+        rawPosBytes = page->positionsFloat.size() * sizeof(gpu::GpuPositionFloat4);
+        posEnc = encodeVertexStream(page->positionsFloat.data(), page->vertexCount,
+                                    sizeof(gpu::GpuPositionFloat4),
+                                    options.vertexCompressionLevel);
+        break;
+    case PositionQuantizationMode::Unorm16:
+        rawPosBytes = page->positionsQ16.size() * sizeof(gpu::GpuPositionQuantized);
+        posEnc = encodeVertexStream(page->positionsQ16.data(), page->vertexCount,
+                                    sizeof(gpu::GpuPositionQuantized),
+                                    options.vertexCompressionLevel);
+        break;
+    case PositionQuantizationMode::Unorm21:
+        rawPosBytes = page->positionsQ21.size() * sizeof(gpu::GpuPositionQuantized21);
+        posEnc = encodeVertexStream(page->positionsQ21.data(), page->vertexCount,
+                                    sizeof(gpu::GpuPositionQuantized21),
+                                    options.vertexCompressionLevel);
+        break;
+    }
+    if (!posEnc) {
+        EncodedPage failed{};
+        failed.status = posEnc.status();
+        return failed;
+    }
+
+    const bool hasAttr = page->hasAttributes && !page->attributes.empty();
+    const bool hasExtra = page->hasExtraAttributes && !page->attributesExtra.empty();
+    const bool hasSkin = page->hasSkinning && !page->skinWeights.empty();
+
+    Result<std::vector<u8>> attrEnc = std::vector<u8>{};
+    if (hasAttr) {
+        attrEnc = encodeVertexStream(page->attributes.data(), page->vertexCount,
+                                     sizeof(gpu::GpuVertexAttribQuantized),
+                                     options.vertexCompressionLevel);
+        if (!attrEnc) {
+            EncodedPage failed{};
+            failed.status = attrEnc.status();
+            return failed;
+        }
+    }
+
+    Result<std::vector<u8>> extraEnc = std::vector<u8>{};
+    if (hasExtra) {
+        extraEnc = encodeVertexStream(page->attributesExtra.data(), page->vertexCount,
+                                      sizeof(gpu::GpuVertexAttribExtra),
+                                      options.vertexCompressionLevel);
+        if (!extraEnc) {
+            EncodedPage failed{};
+            failed.status = extraEnc.status();
+            return failed;
+        }
+    }
+
+    Result<std::vector<u8>> skinEnc = std::vector<u8>{};
+    if (hasSkin) {
+        skinEnc = encodeVertexStream(page->skinWeights.data(), page->vertexCount,
+                                     sizeof(gpu::GpuSkinWeights),
+                                     options.vertexCompressionLevel);
+        if (!skinEnc) {
+            EncodedPage failed{};
+            failed.status = skinEnc.status();
+            return failed;
+        }
+    }
+
+    std::vector<u8> mVertEnc;
+    if (!page->meshletVertices.empty()) {
+        const std::size_t bound = meshopt_encodeIndexSequenceBound(
+            page->meshletVertices.size(), std::max<std::size_t>(page->vertexCount, 1u));
+        mVertEnc.resize(bound);
+        const std::size_t written = meshopt_encodeIndexSequence(
+            mVertEnc.data(), mVertEnc.size(), page->meshletVertices.data(),
+            page->meshletVertices.size());
+        if (written == 0) {
+            EncodedPage failed{};
+            failed.status =
+                Status::error(StatusCode::InternalError, "meshopt_encodeIndexSequence failed");
+            return failed;
+        }
+        mVertEnc.resize(written);
+    }
+
+    detail::ByteWriter pw;
+    pw.reserve(64u + page->meshlets.size() * sizeof(gpu::GpuMeshlet) + posEnc.value().size() +
+               attrEnc.value().size() + extraEnc.value().size() + skinEnc.value().size() +
+               mVertEnc.size() + page->meshletTriangles.size());
+    pw.writeU32(page->pageIndex);
+    pw.writeU32(page->flags);
+    pw.writeU32(page->lodMin);
+    pw.writeU32(page->lodMax);
+    pw.writeU32(page->vertexCount);
+    pw.writeU32(static_cast<u32>(page->meshlets.size()));
+    pw.writeU32(static_cast<u32>(page->meshletVertices.size()));
+    pw.writeU32(static_cast<u32>(page->meshletTriangles.size()));
+    const u8 streamMask = static_cast<u8>((hasAttr ? 1u : 0u) | (hasExtra ? 2u : 0u) |
+                                          (hasSkin ? 4u : 0u));
+    pw.writeU8(streamMask);
+    pw.writeU8(static_cast<u8>(asset.quantization.positionMode));
+    pw.writeU16(0u);
+    pw.writeU32(static_cast<u32>(posEnc.value().size()));
+    pw.writeU32(static_cast<u32>(attrEnc.value().size()));
+    pw.writeU32(static_cast<u32>(extraEnc.value().size()));
+    pw.writeU32(static_cast<u32>(skinEnc.value().size()));
+    pw.writeU32(static_cast<u32>(mVertEnc.size()));
+    pw.writeU32(static_cast<u32>(page->meshletTriangles.size()));
+
+    for (const auto& m : page->meshlets) {
+        pw.writeGpuMeshlet(m);
+    }
+    pw.writeBytes(posEnc.value().data(), posEnc.value().size());
+    pw.writeBytes(attrEnc.value().data(), attrEnc.value().size());
+    pw.writeBytes(extraEnc.value().data(), extraEnc.value().size());
+    pw.writeBytes(skinEnc.value().data(), skinEnc.value().size());
+    pw.writeBytes(mVertEnc.data(), mVertEnc.size());
+    pw.writeBytes(page->meshletTriangles.data(), page->meshletTriangles.size());
+
+    const u64 pageHash = hash64(pw.buffer());
+    const std::size_t uncompressedSize =
+        page->meshlets.size() * sizeof(gpu::GpuMeshlet) + rawPosBytes +
+        (hasAttr ? page->attributes.size() * sizeof(gpu::GpuVertexAttribQuantized) : 0u) +
+        (hasExtra ? page->attributesExtra.size() * sizeof(gpu::GpuVertexAttribExtra) : 0u) +
+        (hasSkin ? page->skinWeights.size() * sizeof(gpu::GpuSkinWeights) : 0u) +
+        page->meshletVertices.size() * sizeof(u32) + page->meshletTriangles.size();
+
+    StreamingPageDesc desc{};
+    desc.pageIndex = page->pageIndex;
+    desc.flags = page->flags;
+    desc.lodMin = page->lodMin;
+    desc.lodMax = page->lodMax;
+    desc.blobOffset = 0u; // assigned once all page sizes are known
+    desc.compressedSize = static_cast<u32>(pw.size());
+    desc.uncompressedSize = static_cast<u32>(uncompressedSize);
+    desc.meshletCount = static_cast<u32>(page->meshlets.size());
+    desc.vertexCount = page->vertexCount;
+    desc.meshletVertexRefCount = static_cast<u32>(page->meshletVertices.size());
+    desc.meshletTriangleByteCount = static_cast<u32>(page->meshletTriangles.size());
+    desc.pageHash64 = pageHash;
+    EncodedPage out{};
+    out.desc = desc;
+    out.bytes = std::move(pw.buffer());
+    return out;
+}
+
 } // namespace
 
 Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                               const WriteOptions& options) {
     std::vector<EncodedSection> sections;
+    std::vector<EncodedPage> encodedPages;
+    std::vector<std::vector<u8>> blobPieces;
+    std::vector<u64> blobOffsets;
 
     // 1. MeshHeader
     {
@@ -116,6 +285,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
     // 3. DagHierarchy
     if (!asset.dagGroups.empty() || !asset.dagNodes.empty()) {
         detail::ByteWriter w;
+        w.reserve(8u + (asset.dagGroups.size() + asset.dagNodes.size()) * 64u);
         w.writeU32(static_cast<u32>(asset.dagGroups.size()));
         w.writeU32(static_cast<u32>(asset.dagNodes.size()));
         for (const auto& g : asset.dagGroups) {
@@ -139,146 +309,34 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                              return a->pageIndex < b->pageIndex;
                          });
 
-        detail::ByteWriter blobWriter;
+        // Pages are encoded independently (in parallel), then laid out with a serial prefix sum
+        // so the blob is identical for any thread count.
+        encodedPages.resize(sortedPages.size());
+        cookdetail::parallelFor(sortedPages.size(),
+                                cookdetail::resolveWorkerCount(options.workerThreadCount),
+                                [&](std::size_t i, u32) {
+                                    encodedPages[i] = encodePage(asset, sortedPages[i], options);
+                                },
+                                /*minItemsPerWorker=*/4u);
+
         std::vector<StreamingPageDesc> pageDescs;
-        pageDescs.reserve(sortedPages.size());
-
-        for (const MeshletPageData* page : sortedPages) {
-            blobWriter.padTo(16);
-            const u64 blobOffset = static_cast<u64>(blobWriter.size());
-
-            // Encode streams
-            Result<std::vector<u8>> posEnc = std::vector<u8>{};
-            std::size_t rawPosBytes = 0;
-            switch (asset.quantization.positionMode) {
-            case PositionQuantizationMode::Float32:
-                rawPosBytes = page->positionsFloat.size() * sizeof(gpu::GpuPositionFloat4);
-                posEnc = encodeVertexStream(page->positionsFloat.data(), page->vertexCount,
-                                            sizeof(gpu::GpuPositionFloat4),
-                                            options.vertexCompressionLevel);
-                break;
-            case PositionQuantizationMode::Unorm16:
-                rawPosBytes = page->positionsQ16.size() * sizeof(gpu::GpuPositionQuantized);
-                posEnc = encodeVertexStream(page->positionsQ16.data(), page->vertexCount,
-                                            sizeof(gpu::GpuPositionQuantized),
-                                            options.vertexCompressionLevel);
-                break;
-            case PositionQuantizationMode::Unorm21:
-                rawPosBytes = page->positionsQ21.size() * sizeof(gpu::GpuPositionQuantized21);
-                posEnc = encodeVertexStream(page->positionsQ21.data(), page->vertexCount,
-                                            sizeof(gpu::GpuPositionQuantized21),
-                                            options.vertexCompressionLevel);
-                break;
+        pageDescs.reserve(encodedPages.size());
+        blobPieces.reserve(encodedPages.size());
+        blobOffsets.reserve(encodedPages.size());
+        u64 blobCursor = 0;
+        for (auto& ep : encodedPages) {
+            if (!ep.status) {
+                return ep.status;
             }
-            if (!posEnc) {
-                return posEnc.status();
-            }
-
-            const bool hasAttr = page->hasAttributes && !page->attributes.empty();
-            const bool hasExtra = page->hasExtraAttributes && !page->attributesExtra.empty();
-            const bool hasSkin = page->hasSkinning && !page->skinWeights.empty();
-
-            Result<std::vector<u8>> attrEnc = std::vector<u8>{};
-            if (hasAttr) {
-                attrEnc = encodeVertexStream(page->attributes.data(), page->vertexCount,
-                                             sizeof(gpu::GpuVertexAttribQuantized),
-                                             options.vertexCompressionLevel);
-                if (!attrEnc) {
-                    return attrEnc.status();
-                }
-            }
-
-            Result<std::vector<u8>> extraEnc = std::vector<u8>{};
-            if (hasExtra) {
-                extraEnc = encodeVertexStream(page->attributesExtra.data(), page->vertexCount,
-                                              sizeof(gpu::GpuVertexAttribExtra),
-                                              options.vertexCompressionLevel);
-                if (!extraEnc) {
-                    return extraEnc.status();
-                }
-            }
-
-            Result<std::vector<u8>> skinEnc = std::vector<u8>{};
-            if (hasSkin) {
-                skinEnc = encodeVertexStream(page->skinWeights.data(), page->vertexCount,
-                                             sizeof(gpu::GpuSkinWeights),
-                                             options.vertexCompressionLevel);
-                if (!skinEnc) {
-                    return skinEnc.status();
-                }
-            }
-
-            std::vector<u8> mVertEnc;
-            if (!page->meshletVertices.empty()) {
-                const std::size_t bound = meshopt_encodeIndexSequenceBound(
-                    page->meshletVertices.size(), std::max<std::size_t>(page->vertexCount, 1u));
-                mVertEnc.resize(bound);
-                const std::size_t written = meshopt_encodeIndexSequence(
-                    mVertEnc.data(), mVertEnc.size(), page->meshletVertices.data(),
-                    page->meshletVertices.size());
-                if (written == 0) {
-                    return Result<std::vector<u8>>::error(StatusCode::InternalError,
-                                                          "meshopt_encodeIndexSequence failed");
-                }
-                mVertEnc.resize(written);
-            }
-
-            detail::ByteWriter pw;
-            pw.writeU32(page->pageIndex);
-            pw.writeU32(page->flags);
-            pw.writeU32(page->lodMin);
-            pw.writeU32(page->lodMax);
-            pw.writeU32(page->vertexCount);
-            pw.writeU32(static_cast<u32>(page->meshlets.size()));
-            pw.writeU32(static_cast<u32>(page->meshletVertices.size()));
-            pw.writeU32(static_cast<u32>(page->meshletTriangles.size()));
-            const u8 streamMask = static_cast<u8>((hasAttr ? 1u : 0u) | (hasExtra ? 2u : 0u) |
-                                                  (hasSkin ? 4u : 0u));
-            pw.writeU8(streamMask);
-            pw.writeU8(static_cast<u8>(asset.quantization.positionMode));
-            pw.writeU16(0u);
-            pw.writeU32(static_cast<u32>(posEnc.value().size()));
-            pw.writeU32(static_cast<u32>(attrEnc.value().size()));
-            pw.writeU32(static_cast<u32>(extraEnc.value().size()));
-            pw.writeU32(static_cast<u32>(skinEnc.value().size()));
-            pw.writeU32(static_cast<u32>(mVertEnc.size()));
-            pw.writeU32(static_cast<u32>(page->meshletTriangles.size()));
-
-            for (const auto& m : page->meshlets) {
-                pw.writeGpuMeshlet(m);
-            }
-            pw.writeBytes(posEnc.value().data(), posEnc.value().size());
-            pw.writeBytes(attrEnc.value().data(), attrEnc.value().size());
-            pw.writeBytes(extraEnc.value().data(), extraEnc.value().size());
-            pw.writeBytes(skinEnc.value().data(), skinEnc.value().size());
-            pw.writeBytes(mVertEnc.data(), mVertEnc.size());
-            pw.writeBytes(page->meshletTriangles.data(), page->meshletTriangles.size());
-
-            const u64 pageHash = hash64(pw.buffer());
-            const std::size_t uncompressedSize =
-                page->meshlets.size() * sizeof(gpu::GpuMeshlet) + rawPosBytes +
-                (hasAttr ? page->attributes.size() * sizeof(gpu::GpuVertexAttribQuantized) : 0u) +
-                (hasExtra ? page->attributesExtra.size() * sizeof(gpu::GpuVertexAttribExtra) : 0u) +
-                (hasSkin ? page->skinWeights.size() * sizeof(gpu::GpuSkinWeights) : 0u) +
-                page->meshletVertices.size() * sizeof(u32) + page->meshletTriangles.size();
-
-            StreamingPageDesc desc{};
-            desc.pageIndex = page->pageIndex;
-            desc.flags = page->flags;
-            desc.lodMin = page->lodMin;
-            desc.lodMax = page->lodMax;
-            desc.blobOffset = blobOffset;
-            desc.compressedSize = static_cast<u32>(pw.size());
-            desc.uncompressedSize = static_cast<u32>(uncompressedSize);
-            desc.meshletCount = static_cast<u32>(page->meshlets.size());
-            desc.vertexCount = page->vertexCount;
-            desc.meshletVertexRefCount = static_cast<u32>(page->meshletVertices.size());
-            desc.meshletTriangleByteCount = static_cast<u32>(page->meshletTriangles.size());
-            desc.pageHash64 = pageHash;
-            pageDescs.push_back(desc);
-
-            blobWriter.writeBytes(pw.buffer().data(), pw.size());
+            blobCursor = alignUp(static_cast<std::size_t>(blobCursor), 16u);
+            ep.desc.blobOffset = blobCursor;
+            blobOffsets.push_back(blobCursor);
+            blobCursor += static_cast<u64>(ep.bytes.size());
+            pageDescs.push_back(ep.desc);
+            blobPieces.push_back(std::move(ep.bytes));
         }
+        encodedPages.clear();
+
 
         detail::ByteWriter ptWriter;
         ptWriter.writeU32(static_cast<u32>(pageDescs.size()));
@@ -298,7 +356,11 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         }
 
         sections.push_back({SectionType::StreamingPageTable, 0u, std::move(ptWriter.buffer())});
-        sections.push_back({SectionType::StreamingPagesBlob, 0u, std::move(blobWriter.buffer())});
+        EncodedSection blob{SectionType::StreamingPagesBlob, 0u, {}};
+        blob.pieces = &blobPieces;
+        blob.pieceOffsets = &blobOffsets;
+        blob.piecesSize = blobCursor;
+        sections.push_back(std::move(blob));
     }
 
     // 6. SkeletalData
@@ -426,7 +488,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         directory[i].type = sections[i].type;
         directory[i].flags = sections[i].flags;
         directory[i].offset = cursor;
-        directory[i].size = static_cast<u64>(sections[i].bytes.size());
+        directory[i].size = sections[i].size();
         cursor += directory[i].size;
     }
     const u64 totalFileSize = alignUp(static_cast<std::size_t>(cursor), 16u);
@@ -448,7 +510,21 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
     // Section payloads
     for (u32 i = 0; i < sectionCount; ++i) {
         out.padTo(16);
-        out.writeBytes(sections[i].bytes.data(), sections[i].bytes.size());
+        const EncodedSection& sec = sections[i];
+        if (sec.pieces != nullptr) {
+            auto& buf = out.buffer();
+            const std::size_t base = buf.size();
+            buf.resize(base + static_cast<std::size_t>(sec.piecesSize), 0u);
+            for (std::size_t p = 0; p < sec.pieces->size(); ++p) {
+                const auto& piece = (*sec.pieces)[p];
+                if (!piece.empty()) {
+                    std::memcpy(buf.data() + base + (*sec.pieceOffsets)[p], piece.data(),
+                                piece.size());
+                }
+            }
+        } else {
+            out.writeBytes(sec.bytes.data(), sec.bytes.size());
+        }
     }
     out.padTo(16);
 

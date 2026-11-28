@@ -3,6 +3,15 @@
 #if defined(CYPRISME_HAS_NEON) && CYPRISME_HAS_NEON
 #include <arm_neon.h>
 #include <cmath>
+#include <cstring>
+
+#if defined(__aarch64__) || defined(_M_ARM64)
+#define CYPRISME_NEON_MIN(a, b) vminnmq_f32(a, b)
+#define CYPRISME_NEON_MAX(a, b) vmaxnmq_f32(a, b)
+#else
+#define CYPRISME_NEON_MIN(a, b) vminq_f32(a, b)
+#define CYPRISME_NEON_MAX(a, b) vmaxq_f32(a, b)
+#endif
 
 namespace cyprisme::simd {
 
@@ -28,12 +37,12 @@ void pointBoundsSoaNeon(const float* xs, const float* ys, const float* zs, std::
         const float32x4_t vx = vld1q_f32(xs + i);
         const float32x4_t vy = vld1q_f32(ys + i);
         const float32x4_t vz = vld1q_f32(zs + i);
-        minX = vminq_f32(minX, vx);
-        maxX = vmaxq_f32(maxX, vx);
-        minY = vminq_f32(minY, vy);
-        maxY = vmaxq_f32(maxY, vy);
-        minZ = vminq_f32(minZ, vz);
-        maxZ = vmaxq_f32(maxZ, vz);
+        minX = CYPRISME_NEON_MIN(vx, minX);
+        maxX = CYPRISME_NEON_MAX(vx, maxX);
+        minY = CYPRISME_NEON_MIN(vy, minY);
+        maxY = CYPRISME_NEON_MAX(vy, maxY);
+        minZ = CYPRISME_NEON_MIN(vz, minZ);
+        maxZ = CYPRISME_NEON_MAX(vz, maxZ);
     }
 
     float tmpMinX[4], tmpMaxX[4], tmpMinY[4], tmpMaxY[4], tmpMinZ[4], tmpMaxZ[4];
@@ -94,7 +103,7 @@ float maxDistSqSoaNeon(const float* xs, const float* ys, const float* zs, std::s
         const float32x4_t dz = vsubq_f32(vld1q_f32(zs + i), vcz);
         const float32x4_t d2 =
             vaddq_f32(vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy)), vmulq_f32(dz, dz));
-        bestV = vmaxq_f32(bestV, d2);
+        bestV = CYPRISME_NEON_MAX(d2, bestV);
     }
 
     float lanes[4];
@@ -113,6 +122,38 @@ float maxDistSqSoaNeon(const float* xs, const float* ys, const float* zs, std::s
     return best;
 }
 
+namespace {
+
+// Loads the float4 at `first` (stride = one GpuMeshletBounds) for 4 consecutive meshlets and
+// transposes them into 4 SoA registers (AArch32 + AArch64 compatible).
+inline void transposeFloat4x4(const float* first, float32x4_t& x, float32x4_t& y,
+                              float32x4_t& z, float32x4_t& w) noexcept {
+    constexpr std::size_t kStride = sizeof(gpu::GpuMeshletBounds) / sizeof(float);
+    const float32x4x2_t t01 = vtrnq_f32(vld1q_f32(first), vld1q_f32(first + kStride));
+    const float32x4x2_t t23 =
+        vtrnq_f32(vld1q_f32(first + 2 * kStride), vld1q_f32(first + 3 * kStride));
+    x = vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
+    y = vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
+    z = vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
+    w = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
+}
+
+inline float32x4_t sqrtQ(float32x4_t v) noexcept {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    return vsqrtq_f32(v);
+#else
+    float a[4];
+    vst1q_f32(a, v);
+    a[0] = std::sqrt(a[0]);
+    a[1] = std::sqrt(a[1]);
+    a[2] = std::sqrt(a[2]);
+    a[3] = std::sqrt(a[3]);
+    return vld1q_f32(a);
+#endif
+}
+
+} // namespace
+
 void cullMeshletsBatchNeon(const gpu::GpuMeshletBounds* bounds, std::size_t count,
                            const float planes24[24], const float camPos[3],
                            std::uint32_t enableConeCull, std::uint8_t* outMask) noexcept {
@@ -124,67 +165,47 @@ void cullMeshletsBatchNeon(const gpu::GpuMeshletBounds* bounds, std::size_t coun
     const float32x4_t camY = vdupq_n_f32(camPos[1]);
     const float32x4_t camZ = vdupq_n_f32(camPos[2]);
     const float32x4_t oneV = vdupq_n_f32(1.0f);
+    float32x4_t pl[6][4];
+    for (int p = 0; p < 6; ++p) {
+        for (int c = 0; c < 4; ++c) {
+            pl[p][c] = vdupq_n_f32(planes24[p * 4 + c]);
+        }
+    }
 
     std::size_t i = 0;
     for (; i + 4 <= count; i += 4) {
-        float cxA[4], cyA[4], czA[4], rA[4];
-        float axA[4], ayA[4], azA[4], coA[4];
-        for (int k = 0; k < 4; ++k) {
-            cxA[k] = bounds[i + k].boundingSphere.x;
-            cyA[k] = bounds[i + k].boundingSphere.y;
-            czA[k] = bounds[i + k].boundingSphere.z;
-            rA[k] = bounds[i + k].boundingSphere.w;
-            axA[k] = bounds[i + k].normalCone.x;
-            ayA[k] = bounds[i + k].normalCone.y;
-            azA[k] = bounds[i + k].normalCone.z;
-            coA[k] = bounds[i + k].normalCone.w;
-        }
-        const float32x4_t cx = vld1q_f32(cxA);
-        const float32x4_t cy = vld1q_f32(cyA);
-        const float32x4_t cz = vld1q_f32(czA);
-        const float32x4_t r = vld1q_f32(rA);
+        float32x4_t cx, cy, cz, r;
+        transposeFloat4x4(&bounds[i].boundingSphere.x, cx, cy, cz, r);
         const float32x4_t negR = vnegq_f32(r);
 
-        uint32x4_t vis = vdupq_n_u32(0xFFFFFFFFu);
+        // Same operation order and predicate as the scalar reference: culled iff dist < -r.
+        uint32x4_t culled = vdupq_n_u32(0u);
         for (int p = 0; p < 6; ++p) {
-            const float32x4_t px = vdupq_n_f32(planes24[p * 4 + 0]);
-            const float32x4_t py = vdupq_n_f32(planes24[p * 4 + 1]);
-            const float32x4_t pz = vdupq_n_f32(planes24[p * 4 + 2]);
-            const float32x4_t pw = vdupq_n_f32(planes24[p * 4 + 3]);
-            const float32x4_t dist =
-                vaddq_f32(vaddq_f32(vmulq_f32(px, cx), vmulq_f32(py, cy)),
-                          vaddq_f32(vmulq_f32(pz, cz), pw));
-            vis = vandq_u32(vis, vcgeq_f32(dist, negR));
+            float32x4_t dist = vaddq_f32(vmulq_f32(pl[p][0], cx), vmulq_f32(pl[p][1], cy));
+            dist = vaddq_f32(dist, vmulq_f32(pl[p][2], cz));
+            dist = vaddq_f32(dist, pl[p][3]);
+            culled = vorrq_u32(culled, vcltq_f32(dist, negR));
         }
 
         if (enableConeCull != 0u) {
-            const float32x4_t ax = vld1q_f32(axA);
-            const float32x4_t ay = vld1q_f32(ayA);
-            const float32x4_t az = vld1q_f32(azA);
-            const float32x4_t co = vld1q_f32(coA);
+            float32x4_t ax, ay, az, co;
+            transposeFloat4x4(&bounds[i].normalCone.x, ax, ay, az, co);
             const float32x4_t dx = vsubq_f32(cx, camX);
             const float32x4_t dy = vsubq_f32(cy, camY);
             const float32x4_t dz = vsubq_f32(cz, camZ);
-            float distSqA[4];
-            vst1q_f32(distSqA,
-                      vaddq_f32(vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy)),
-                                vmulq_f32(dz, dz)));
-            float distA[4] = {std::sqrt(distSqA[0]), std::sqrt(distSqA[1]), std::sqrt(distSqA[2]),
-                              std::sqrt(distSqA[3])};
-            const float32x4_t dist = vld1q_f32(distA);
+            const float32x4_t dist = sqrtQ(
+                vaddq_f32(vaddq_f32(vmulq_f32(dx, dx), vmulq_f32(dy, dy)), vmulq_f32(dz, dz)));
             const float32x4_t dotV =
                 vaddq_f32(vaddq_f32(vmulq_f32(dx, ax), vmulq_f32(dy, ay)), vmulq_f32(dz, az));
             const float32x4_t rhs = vaddq_f32(vmulq_f32(co, dist), r);
-            const uint32x4_t validCone = vcltq_f32(co, oneV);
-            const uint32x4_t culled = vandq_u32(validCone, vcgeq_f32(dotV, rhs));
-            vis = vbicq_u32(vis, culled);
+            culled = vorrq_u32(culled, vandq_u32(vcltq_f32(co, oneV), vcgeq_f32(dotV, rhs)));
         }
 
-        uint32_t outLanes[4];
-        vst1q_u32(outLanes, vis);
-        for (int k = 0; k < 4; ++k) {
-            outMask[i + k] = (outLanes[k] != 0u) ? 1u : 0u;
-        }
+        // Narrow the 4 lane masks to 4 bytes of 0/1.
+        const uint16x4_t vis16 = vmovn_u32(vmvnq_u32(culled));
+        const uint8x8_t vis8 = vand_u8(vmovn_u16(vcombine_u16(vis16, vis16)), vdup_n_u8(1u));
+        const std::uint32_t packed = vget_lane_u32(vreinterpret_u32_u8(vis8), 0);
+        std::memcpy(outMask + i, &packed, sizeof(packed));
     }
 
     if (i < count) {

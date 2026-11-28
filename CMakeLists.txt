@@ -68,8 +68,12 @@ set(CYPRISME_MESHOPT_COOK_SOURCES
 )
 
 if(MSVC)
-    set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES} ${CYPRISME_MESHOPT_COOK_SOURCES}
+    set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES}
         PROPERTIES COMPILE_OPTIONS "/W0")
+    # Offline cook algorithms: /fp:precise instead of the target-wide /fp:strict (~10-20% faster
+    # clusterization/simplification; results stay deterministic for a given compiler build).
+    set_source_files_properties(${CYPRISME_MESHOPT_COOK_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "/W0;/fp:precise")
 else()
     set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES} ${CYPRISME_MESHOPT_COOK_SOURCES}
         PROPERTIES COMPILE_OPTIONS "-w")

@@ -46,6 +46,36 @@ Status MemoryPageIoBackend::readRange(u64 offset, std::size_t size, MutableByteS
     return Status::ok();
 }
 
+ByteSpan MemoryPageIoBackend::viewRange(u64 offset, std::size_t size) const noexcept {
+    if (offset > bytes_.size() || size > bytes_.size() - static_cast<std::size_t>(offset)) {
+        return {};
+    }
+    return bytes_.subspan(static_cast<std::size_t>(offset), size);
+}
+
+struct FilePageIoBackend::Impl {
+#if defined(_WIN32)
+    HANDLE fileHandle = INVALID_HANDLE_VALUE;
+    ~Impl() noexcept {
+        if (fileHandle != INVALID_HANDLE_VALUE) {
+            CloseHandle(fileHandle);
+        }
+    }
+#else
+    int fd = -1;
+    ~Impl() noexcept {
+        if (fd >= 0) {
+            close(fd);
+        }
+    }
+#endif
+};
+
+FilePageIoBackend::FilePageIoBackend(std::unique_ptr<Impl> impl, u64 blobBase) noexcept
+    : impl_(std::move(impl)), blobBaseOffset_(blobBase) {}
+
+FilePageIoBackend::~FilePageIoBackend() = default;
+
 Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string_view filePath) {
     std::ifstream file(std::string(filePath), std::ios::binary);
     if (!file) {
@@ -88,8 +118,25 @@ Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string
         const auto type = static_cast<SectionType>(readU32Le(entry));
         if (type == SectionType::StreamingPagesBlob) {
             const u64 blobOffset = readU64Le(entry + 8);
+            auto impl = std::make_unique<Impl>();
+            const std::string pathStr(filePath);
+#if defined(_WIN32)
+            impl->fileHandle =
+                CreateFileA(pathStr.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
+            if (impl->fileHandle == INVALID_HANDLE_VALUE) {
+                return Result<std::shared_ptr<FilePageIoBackend>>::error(
+                    StatusCode::IoError, "CreateFileA failed for .cyprisme page reads");
+            }
+#else
+            impl->fd = open(pathStr.c_str(), O_RDONLY | O_CLOEXEC);
+            if (impl->fd < 0) {
+                return Result<std::shared_ptr<FilePageIoBackend>>::error(
+                    StatusCode::IoError, "open() failed for .cyprisme page reads");
+            }
+#endif
             return std::shared_ptr<FilePageIoBackend>(
-                new FilePageIoBackend(std::string(filePath), blobOffset));
+                new FilePageIoBackend(std::move(impl), blobOffset));
         }
     }
 
@@ -101,14 +148,26 @@ Status FilePageIoBackend::readRange(u64 offset, std::size_t size, MutableByteSpa
     if (dst.size() < size) {
         return Status::error(StatusCode::BufferTooSmall, "Destination buffer too small");
     }
-    std::ifstream file(filePath_, std::ios::binary);
-    if (!file) {
-        return Status::error(StatusCode::IoError, "Failed to open file for page read");
-    }
-    file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-    if (size > 0u &&
-        !file.read(reinterpret_cast<char*>(dst.data()), static_cast<std::streamsize>(size))) {
-        return Status::error(StatusCode::IoError, "Failed to read page byte range from disk");
+    std::size_t done = 0;
+    while (done < size) {
+        const std::size_t chunk = std::min<std::size_t>(size - done, 1u << 30u);
+        const u64 at = offset + done;
+#if defined(_WIN32)
+        OVERLAPPED ov{};
+        ov.Offset = static_cast<DWORD>(at & 0xFFFFFFFFull);
+        ov.OffsetHigh = static_cast<DWORD>(at >> 32u);
+        DWORD got = 0;
+        if (!ReadFile(impl_->fileHandle, dst.data() + done, static_cast<DWORD>(chunk), &got, &ov) ||
+            got == 0u) {
+            return Status::error(StatusCode::IoError, "Failed to read page byte range from disk");
+        }
+#else
+        const ssize_t got = pread(impl_->fd, dst.data() + done, chunk, static_cast<off_t>(at));
+        if (got <= 0) {
+            return Status::error(StatusCode::IoError, "Failed to read page byte range from disk");
+        }
+#endif
+        done += static_cast<std::size_t>(got);
     }
     return Status::ok();
 }
@@ -218,6 +277,13 @@ Result<std::shared_ptr<MappedFilePageIoBackend>> MappedFilePageIoBackend::create
         StatusCode::NotFound, "Missing StreamingPagesBlob section");
 }
 
+ByteSpan MappedFilePageIoBackend::viewRange(u64 offset, std::size_t size) const noexcept {
+    if (offset > mappedSize_ || size > mappedSize_ - static_cast<std::size_t>(offset)) {
+        return {};
+    }
+    return {mappedData_ + static_cast<std::size_t>(offset), size};
+}
+
 Status MappedFilePageIoBackend::readRange(u64 offset, std::size_t size,
                                           MutableByteSpan dst) const {
     if (dst.size() < size) {
@@ -249,29 +315,58 @@ void AsyncPageLoader::initialize(std::shared_ptr<const IPageIoBackend> backend,
     completed_.clear();
     inFlightMask_.assign(pageTable_.size(), 0u);
     stopRequested_ = false;
+    ++generation_; // completions from a previous binding (e.g. pumpOne in flight) are dropped
 }
 
 void AsyncPageLoader::startWorker() {
+    startWorkers(1u);
+}
+
+void AsyncPageLoader::startWorkers(u32 workerCount) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (worker_.joinable()) {
+    if (!workers_.empty()) {
         return;
     }
+    if (workerCount == 0u) {
+        workerCount = std::max(1u, std::thread::hardware_concurrency());
+    }
     stopRequested_ = false;
-    worker_ = std::thread([this]() { workerLoop(); });
+    workers_.reserve(workerCount);
+    for (u32 i = 0; i < workerCount; ++i) {
+        workers_.emplace_back([this]() { workerLoop(); });
+    }
 }
 
 void AsyncPageLoader::stopWorker() {
+    std::vector<std::thread> joining;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!worker_.joinable()) {
+        if (workers_.empty()) {
             return;
         }
         stopRequested_ = true;
+        joining.swap(workers_); // a concurrent stop/start never sees a half-joined thread
     }
     cv_.notify_all();
-    if (worker_.joinable()) {
-        worker_.join();
+    for (auto& t : joining) {
+        if (t.joinable()) {
+            t.join();
+        }
     }
+}
+
+bool AsyncPageLoader::findSlot(u32 pageIndex, u32& slot) const noexcept {
+    if (pageIndex < pageTable_.size() && pageTable_[pageIndex].pageIndex == pageIndex) {
+        slot = pageIndex; // dense table (cooker layout): O(1)
+        return true;
+    }
+    for (std::size_t i = 0; i < pageTable_.size(); ++i) {
+        if (pageTable_[i].pageIndex == pageIndex) {
+            slot = static_cast<u32>(i);
+            return true;
+        }
+    }
+    return false;
 }
 
 bool AsyncPageLoader::enqueue(const PageLoadRequest& request) {
@@ -279,31 +374,28 @@ bool AsyncPageLoader::enqueue(const PageLoadRequest& request) {
     if (!backend_) {
         return false;
     }
-    const StreamingPageDesc* desc = nullptr;
-    for (const auto& d : pageTable_) {
-        if (d.pageIndex == request.pageIndex) {
-            desc = &d;
-            break;
-        }
-    }
-    if (!desc) {
+    u32 slot = 0;
+    if (!findSlot(request.pageIndex, slot)) {
         return false;
     }
-    if (request.pageIndex >= inFlightMask_.size()) {
-        inFlightMask_.resize(static_cast<std::size_t>(request.pageIndex) + 1u, 0u);
-    }
-    if (inFlightMask_[request.pageIndex] != 0u) {
+    if (inFlightMask_[slot] != 0u) {
         return false; // Already pending or in-flight
     }
+    inFlightMask_[slot] = 1u;
 
-    inFlightMask_[request.pageIndex] = 1u;
-    InternalJob job{request, *desc};
+    InternalJob job{};
+    job.req = request;
+    job.desc = pageTable_[slot];
+    job.slot = slot;
+    job.generation = generation_;
+    job.backend = backend_;
+    job.posMode = posMode_;
 
-    // Priority insert (higher priority closer to front)
-    auto it = std::find_if(pending_.begin(), pending_.end(), [&request](const InternalJob& j) {
-        return request.priority > j.req.priority;
-    });
-    pending_.insert(it, job);
+    // Priority insert (higher priority first, FIFO among equal priorities): binary search.
+    const auto it = std::partition_point(
+        pending_.begin(), pending_.end(),
+        [&request](const InternalJob& j) { return j.req.priority >= request.priority; });
+    pending_.insert(it, std::move(job));
     cv_.notify_one();
     return true;
 }
@@ -315,40 +407,73 @@ bool AsyncPageLoader::cancelPending(u32 pageIndex) {
     if (it == pending_.end()) {
         return false;
     }
+    const u32 slot = it->slot;
     pending_.erase(it);
-    if (pageIndex < inFlightMask_.size()) {
-        inFlightMask_[pageIndex] = 0u;
+    if (slot < inFlightMask_.size()) {
+        inFlightMask_[slot] = 0u;
     }
     return true;
 }
 
-PageLoadCompletion AsyncPageLoader::executeJob(const InternalJob& job) const {
+PageLoadCompletion AsyncPageLoader::executeJob(const InternalJob& job) {
     PageLoadCompletion comp{};
     comp.pageIndex = job.req.pageIndex;
 
-    if (!backend_) {
+    if (!job.backend) {
         comp.status = Status::error(StatusCode::InvalidArgument, "No I/O backend bound");
         return comp;
     }
 
-    std::vector<u8> rawBytes(job.desc.compressedSize);
-    const u64 absOffset = backend_->pagesBlobBaseOffset() + job.desc.blobOffset;
-    const Status ioStatus = backend_->readRange(absOffset, rawBytes.size(), rawBytes);
-    if (!ioStatus) {
-        comp.status = ioStatus;
-        return comp;
-    }
+    try {
+        const u64 base = job.backend->pagesBlobBaseOffset();
+        if (job.desc.blobOffset > ~0ull - base) {
+            comp.status = Status::error(StatusCode::CorruptData, "Page offset overflows");
+            return comp;
+        }
+        const u64 absOffset = base + job.desc.blobOffset;
 
-    auto decRes =
-        decodeCyprismePageBlob(rawBytes, job.desc, posMode_, job.req.skipShadingAttributes);
-    if (!decRes) {
-        comp.status = decRes.status();
-        return comp;
-    }
+        // Memory-resident backends: decode in place, no copy. Otherwise read into a per-thread
+        // staging buffer that is reused across jobs (no per-page allocation once warmed up).
+        ByteSpan pageBytes = job.backend->viewRange(absOffset, job.desc.compressedSize);
+        if (pageBytes.empty() && job.desc.compressedSize > 0u) {
+            thread_local std::vector<u8> staging;
+            if (staging.size() < job.desc.compressedSize) {
+                staging.resize(job.desc.compressedSize);
+            }
+            const MutableByteSpan dst(staging.data(), job.desc.compressedSize);
+            const Status ioStatus = job.backend->readRange(absOffset, dst.size(), dst);
+            if (!ioStatus) {
+                comp.status = ioStatus;
+                return comp;
+            }
+            pageBytes = dst;
+        }
 
-    comp.status = Status::ok();
-    comp.page = decRes.takeValue();
+        auto decRes =
+            decodeCyprismePageBlob(pageBytes, job.desc, job.posMode, job.req.skipShadingAttributes);
+        if (!decRes) {
+            comp.status = decRes.status();
+            return comp;
+        }
+        comp.status = Status::ok();
+        comp.page = decRes.takeValue();
+    } catch (const std::bad_alloc&) {
+        comp.status = Status::error(StatusCode::AllocationFailed, "Out of memory decoding page");
+    } catch (...) {
+        comp.status = Status::error(StatusCode::InternalError, "Exception while loading page");
+    }
     return comp;
+}
+
+void AsyncPageLoader::finishJob(const InternalJob& job, PageLoadCompletion&& comp) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (job.generation != generation_) {
+        return; // stale: the loader was re-initialized while this job ran
+    }
+    if (job.slot < inFlightMask_.size()) {
+        inFlightMask_[job.slot] = 0u;
+    }
+    completed_.push_back(std::move(comp));
 }
 
 bool AsyncPageLoader::pumpOne() {
@@ -358,19 +483,10 @@ bool AsyncPageLoader::pumpOne() {
         if (pending_.empty()) {
             return false;
         }
-        job = pending_.front();
+        job = std::move(pending_.front());
         pending_.pop_front();
     }
-
-    PageLoadCompletion comp = executeJob(job);
-
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (comp.pageIndex < inFlightMask_.size()) {
-            inFlightMask_[comp.pageIndex] = 0u;
-        }
-        completed_.push_back(std::move(comp));
-    }
+    finishJob(job, executeJob(job));
     return true;
 }
 
@@ -383,19 +499,10 @@ void AsyncPageLoader::workerLoop() {
             if (stopRequested_ && pending_.empty()) {
                 return;
             }
-            job = pending_.front();
+            job = std::move(pending_.front());
             pending_.pop_front();
         }
-
-        PageLoadCompletion comp = executeJob(job);
-
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            if (comp.pageIndex < inFlightMask_.size()) {
-                inFlightMask_[comp.pageIndex] = 0u;
-            }
-            completed_.push_back(std::move(comp));
-        }
+        finishJob(job, executeJob(job));
     }
 }
 
@@ -421,13 +528,8 @@ u32 AsyncPageLoader::applyCompletions(PageStreamer& streamer, CyprismeAsset& ass
         if (!comp.status.isOk()) {
             continue;
         }
-        u64 sz = 0;
-        for (const auto& d : asset.pageTable) {
-            if (d.pageIndex == comp.pageIndex) {
-                sz = d.uncompressedSize;
-                break;
-            }
-        }
+        const StreamingPageDesc* desc = asset.findPageDesc(comp.pageIndex);
+        const u64 sz = desc ? desc->uncompressedSize : 0u;
         if (asset.findResidentPage(comp.pageIndex) == nullptr) {
             asset.pages.push_back(std::move(comp.page));
         }

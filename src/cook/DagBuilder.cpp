@@ -1,17 +1,20 @@
 #include "cyprisme/cook/DagBuilder.h"
+#include "cyprisme/cook/ParallelFor.h"
 #include "meshoptimizer.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 namespace cyprisme {
 namespace {
 
+// Per-cluster DAG metadata. Geometry lives in a parallel `std::vector<BuiltCluster>` so it can be
+// handed to the page packer without a deep copy.
 struct DagClusterRecord {
-    BuiltCluster cluster;
     u32 globalClusterId = 0;
     u32 createdByGroup = kInvalidId; // group whose simplification produced this cluster (kInvalidId for LOD0)
     u32 parentGroup = kInvalidId;    // group containing this cluster as a child
@@ -35,7 +38,8 @@ struct DagGroupRecord {
 };
 
 [[nodiscard]] BoundingSphere computeStrictEnclosingSphere(
-    const std::vector<BoundingSphere>& spheres) noexcept {
+    const std::vector<BoundingSphere>& spheres, std::vector<float>& centers,
+    std::vector<float>& radii) noexcept {
     if (spheres.empty()) {
         return {};
     }
@@ -43,8 +47,8 @@ struct DagGroupRecord {
         return spheres[0];
     }
 
-    std::vector<float> centers(spheres.size() * 3u);
-    std::vector<float> radii(spheres.size());
+    centers.resize(spheres.size() * 3u);
+    radii.resize(spheres.size());
     for (std::size_t i = 0; i < spheres.size(); ++i) {
         centers[i * 3u + 0u] = spheres[i].center.x;
         centers[i * 3u + 1u] = spheres[i].center.y;
@@ -75,14 +79,174 @@ struct DagGroupRecord {
            c.meshletTriangles.size();
 }
 
-} // namespace
+/// Per-worker scratch reused across groups (no allocation proportional to the mesh vertex count).
+struct GroupScratch {
+    std::vector<BoundingSphere> childSpheres;
+    std::vector<float> sphereCenters;
+    std::vector<float> sphereRadii;
+    std::vector<u32> mergedIndices;
+    std::vector<u32> simplified;
+    std::vector<u32> localToGlobal;
+    std::vector<u32> localIndices;
+    std::vector<float> localPositions;
+    std::vector<meshopt_Meshlet> rawM;
+    std::vector<unsigned int> rawV;
+    std::vector<unsigned char> rawT;
+};
 
-Result<BuiltDagResult> buildClusterDag(
-    const CleanedMesh& cleaned, const BuiltMeshletSet& lod0Meshlets,
-    const QuantizationConfig& quantization, MeshFlags meshFlags,
-    const DagBuildSettings& settings) {
+/// Result of simplifying one group; committed serially in group order (deterministic).
+struct GroupResult {
+    BoundingSphere sphere{};
+    bool progress = false;
+    float groupError = 0.0f;
+    std::vector<BuiltCluster> parents;
+};
+
+struct SimplifyContext {
+    const RawMesh* mesh = nullptr;
+    const std::vector<BuiltCluster>* clusters = nullptr;
+    const std::vector<DagClusterRecord>* records = nullptr;
+    const float* attrFloats = nullptr;
+    const float* attrWeights = nullptr;
+    std::size_t attrFloatCount = 0;
+    const unsigned char* vertexLock = nullptr;
+    u32 maxVerts = 64;
+    u32 maxTris = 64;
+    float simplifyTargetRatio = 0.5f;
+    float coneWeight = 0.25f;
+    int meshletOptimizeLevel = 3;
+    u32 lod = 0;
+};
+
+void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupScratch& s,
+                   GroupResult& out) {
+    const RawMesh& mesh = *ctx.mesh;
+    const auto& clusters = *ctx.clusters;
+    const auto& records = *ctx.records;
+
+    // Strict enclosing sphere, max child error and merged global index list.
+    s.childSpheres.clear();
+    s.mergedIndices.clear();
+    float maxChildError = 0.0f;
+    std::size_t mergedReserve = 0;
+    for (u32 cid : grp.childClusters) {
+        mergedReserve += clusters[cid].meshletTriangles.size();
+    }
+    s.mergedIndices.reserve(mergedReserve);
+    for (u32 cid : grp.childClusters) {
+        const auto& rec = records[cid];
+        const auto& c = clusters[cid];
+        s.childSpheres.push_back(rec.creationSphere);
+        if (rec.creationError > maxChildError) {
+            maxChildError = rec.creationError;
+        }
+        for (const u8 lv : c.meshletTriangles) {
+            s.mergedIndices.push_back(c.meshletVertices[lv]);
+        }
+    }
+    out.sphere = computeStrictEnclosingSphere(s.childSpheres, s.sphereCenters, s.sphereRadii);
+
+    const std::size_t mergedCount = s.mergedIndices.size();
+    const std::size_t mergedTriCount = mergedCount / 3u;
+    const std::size_t targetTris = std::max<std::size_t>(
+        1u, static_cast<std::size_t>(std::floor(static_cast<float>(mergedTriCount) *
+                                                ctx.simplifyTargetRatio)));
+    const std::size_t targetIndexCount = targetTris * 3u;
+
+    s.simplified.resize(mergedCount);
+    float resultError = 0.0f;
+    const unsigned int simplifyOpts = meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute |
+                                      meshopt_SimplifySparse | meshopt_SimplifyRegularizeLight;
+    const std::size_t simplifiedCount = meshopt_simplifyWithAttributes(
+        s.simplified.data(), s.mergedIndices.data(), mergedCount, &mesh.positions[0].x,
+        mesh.positions.size(), sizeof(Vec3), ctx.attrFloatCount > 0u ? ctx.attrFloats : nullptr,
+        ctx.attrFloatCount * sizeof(float), ctx.attrFloatCount > 0u ? ctx.attrWeights : nullptr,
+        ctx.attrFloatCount, ctx.vertexLock, targetIndexCount, std::numeric_limits<float>::max(),
+        simplifyOpts, &resultError);
+
+    // Could not simplify this group (e.g. heavily locked seam); keep child clusters as roots
+    if (simplifiedCount == 0u || simplifiedCount >= mergedCount) {
+        return;
+    }
+
+    out.progress = true;
+    const float absErr = std::isfinite(resultError) ? std::max(0.0f, resultError) : 0.0f;
+    // Strictly monotonic error guarantee
+    const float eps = std::max(1e-6f, maxChildError * 1e-4f);
+    out.groupError = std::max(maxChildError + eps, maxChildError + absErr);
+
+    // Compact the simplified triangles into a dense local vertex space (sorted, so the mapping is
+    // monotonic) so meshopt temporaries scale with the group size instead of the mesh size.
+    s.localToGlobal.assign(s.simplified.begin(), s.simplified.begin() + simplifiedCount);
+    std::sort(s.localToGlobal.begin(), s.localToGlobal.end());
+    s.localToGlobal.erase(std::unique(s.localToGlobal.begin(), s.localToGlobal.end()),
+                          s.localToGlobal.end());
+    const std::size_t localVertexCount = s.localToGlobal.size();
+    s.localPositions.resize(localVertexCount * 3u);
+    for (std::size_t l = 0; l < localVertexCount; ++l) {
+        const Vec3& p = mesh.positions[s.localToGlobal[l]];
+        s.localPositions[l * 3u + 0u] = p.x;
+        s.localPositions[l * 3u + 1u] = p.y;
+        s.localPositions[l * 3u + 2u] = p.z;
+    }
+    s.localIndices.resize(simplifiedCount);
+    for (std::size_t i = 0; i < simplifiedCount; ++i) {
+        const auto it =
+            std::lower_bound(s.localToGlobal.begin(), s.localToGlobal.end(), s.simplified[i]);
+        s.localIndices[i] = static_cast<u32>(it - s.localToGlobal.begin());
+    }
+
+    // Re-split simplified triangles into LOD+1 parent clusters
+    const std::size_t mBound =
+        meshopt_buildMeshletsBound(simplifiedCount, ctx.maxVerts, ctx.maxTris);
+    s.rawM.resize(mBound);
+    s.rawV.resize(simplifiedCount);
+    s.rawT.resize(simplifiedCount);
+
+    const std::size_t mCount = meshopt_buildMeshlets(
+        s.rawM.data(), s.rawV.data(), s.rawT.data(), s.localIndices.data(), simplifiedCount,
+        s.localPositions.data(), localVertexCount, sizeof(float) * 3u, ctx.maxVerts, ctx.maxTris,
+        ctx.coneWeight);
+
+    out.parents.resize(mCount);
+    for (std::size_t m = 0; m < mCount; ++m) {
+        const auto& rm = s.rawM[m];
+        unsigned int* vPtr = s.rawV.data() + rm.vertex_offset;
+        unsigned char* tPtr = s.rawT.data() + rm.triangle_offset;
+        meshopt_optimizeMeshletLevel(vPtr, rm.vertex_count, tPtr, rm.triangle_count,
+                                     std::clamp(ctx.meshletOptimizeLevel, 0, 9));
+
+        const meshopt_Bounds mb =
+            meshopt_computeMeshletBounds(vPtr, tPtr, rm.triangle_count, s.localPositions.data(),
+                                         localVertexCount, sizeof(float) * 3u);
+
+        BuiltCluster& pc = out.parents[m];
+        pc.materialIndex = grp.materialIndex;
+        pc.lodLevel = ctx.lod + 1u;
+        pc.groupIndex = grp.groupIndex;
+        pc.surfaceFlags = grp.surfaceFlags;
+        pc.meshletVertices.resize(rm.vertex_count);
+        for (u32 i = 0; i < rm.vertex_count; ++i) {
+            pc.meshletVertices[i] = s.localToGlobal[vPtr[i]];
+        }
+        pc.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
+        pc.boundingSphere = {{mb.center[0], mb.center[1], mb.center[2]}, mb.radius};
+        pc.normalCone.apex = {mb.cone_apex[0], mb.cone_apex[1], mb.cone_apex[2]};
+        pc.normalCone.axis = {mb.cone_axis[0], mb.cone_axis[1], mb.cone_axis[2]};
+        pc.normalCone.cutoff = mb.cone_cutoff;
+        pc.geometricError = out.groupError;
+        for (u32 vi : pc.meshletVertices) {
+            pc.localAabb.expand(mesh.positions[vi]);
+        }
+    }
+}
+
+Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
+                                           std::vector<BuiltCluster> clusterData,
+                                           const QuantizationConfig& quantization,
+                                           MeshFlags meshFlags, const DagBuildSettings& settings) {
     const auto& mesh = cleaned.mesh;
-    if (mesh.positions.empty() || lod0Meshlets.clusters.empty()) {
+    if (mesh.positions.empty() || clusterData.empty()) {
         return Result<BuiltDagResult>::error(StatusCode::EmptyInput,
                                              "Cannot build Cluster DAG from empty meshlets");
     }
@@ -91,11 +255,12 @@ Result<BuiltDagResult> buildClusterDag(
     const u32 maxTris = std::clamp(settings.meshlet.maxTriangles, 1u, 512u);
     const u32 targetGroupSize = std::max(2u, settings.targetGroupSize);
     const u32 maxLodLevels = std::max(1u, settings.maxLodLevels);
+    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+    const std::size_t vertexCount = mesh.positions.size();
 
     // Position-only remap so seam vertices sharing the exact same 3D coordinate are treated as shared.
-    std::vector<unsigned int> posRemap(mesh.positions.size());
-    meshopt_generatePositionRemap(posRemap.data(), &mesh.positions[0].x, mesh.positions.size(),
-                                  sizeof(Vec3));
+    std::vector<unsigned int> posRemap(vertexCount);
+    meshopt_generatePositionRemap(posRemap.data(), &mesh.positions[0].x, vertexCount, sizeof(Vec3));
 
     // Optional attribute buffer for attribute-aware simplification (normals + uv0)
     const bool hasNormals = !mesh.normals.empty();
@@ -104,8 +269,8 @@ Result<BuiltDagResult> buildClusterDag(
     std::vector<float> attrFloats;
     std::vector<float> attrWeights;
     if (attrFloatCount > 0u) {
-        attrFloats.resize(mesh.positions.size() * attrFloatCount);
-        for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
+        attrFloats.resize(vertexCount * attrFloatCount);
+        for (std::size_t v = 0; v < vertexCount; ++v) {
             std::size_t off = v * attrFloatCount;
             if (hasNormals) {
                 attrFloats[off++] = mesh.normals[v].x;
@@ -128,79 +293,112 @@ Result<BuiltDagResult> buildClusterDag(
         }
     }
 
-    std::vector<DagClusterRecord> allClusters;
+    // Geometric series bound (~0.5 reduction per level) to avoid repeated reallocation.
+    std::vector<DagClusterRecord> records;
+    records.reserve(clusterData.size() * 2u + 16u);
+    clusterData.reserve(clusterData.size() * 2u + 16u);
     std::vector<DagGroupRecord> allGroups;
+    allGroups.reserve(clusterData.size() / 2u + 16u);
 
     // Seed LOD 0 clusters
     std::vector<u32> currentLevelIds;
-    currentLevelIds.reserve(lod0Meshlets.clusters.size());
-    for (const auto& c : lod0Meshlets.clusters) {
+    currentLevelIds.reserve(clusterData.size());
+    for (std::size_t i = 0; i < clusterData.size(); ++i) {
+        auto& c = clusterData[i];
+        c.lodLevel = 0u;
         DagClusterRecord rec{};
-        rec.cluster = c;
-        rec.cluster.lodLevel = 0u;
-        rec.globalClusterId = static_cast<u32>(allClusters.size());
+        rec.globalClusterId = static_cast<u32>(i);
         rec.creationSphere = c.boundingSphere;
         rec.creationError = 0.0f;
         rec.parentSphere = c.boundingSphere;
         rec.parentError = std::numeric_limits<float>::max();
         currentLevelIds.push_back(rec.globalClusterId);
-        allClusters.push_back(std::move(rec));
+        records.push_back(rec);
     }
 
     u32 maxLodReached = 0u;
 
     // Reusable deterministic tables for boundary-locking
-    std::vector<u32> posOwnerGroup(mesh.positions.size(), kInvalidId);
-    std::vector<u8> posIsSharedAcrossGroups(mesh.positions.size(), 0u);
-    std::vector<u8> vertexLock(mesh.positions.size(), 0u);
+    std::vector<u32> posOwnerGroup(vertexCount, kInvalidId);
+    std::vector<u8> posIsSharedAcrossGroups(vertexCount, 0u);
+    std::vector<u8> vertexLock(vertexCount, 0u);
+    // Reusable dense-remap table for per-material partitioning (always restored to kInvalidId).
+    std::vector<u32> partLocal(vertexCount, kInvalidId);
+    std::vector<u8> clusterGrouped;
+
+    std::vector<u32> levelSorted;
+    std::vector<unsigned int> clusterPosIndices;
+    std::vector<unsigned int> clusterIndexCounts;
+    std::vector<float> partPositions;
+    std::vector<u32> partTouched;
+    std::vector<unsigned int> partIds;
+    std::vector<GroupScratch> scratch;
+    std::vector<GroupResult> groupResults;
 
     for (u32 lod = 0; lod < maxLodLevels; ++lod) {
         if (currentLevelIds.size() <= 1u) {
             break;
         }
 
-        // Partition clusters per material so materials & surface flags never mix across groups.
-        std::vector<u32> materialIds;
-        for (u32 cid : currentLevelIds) {
-            const u32 m = allClusters[cid].cluster.materialIndex;
-            if (std::find(materialIds.begin(), materialIds.end(), m) == materialIds.end()) {
-                materialIds.push_back(m);
-            }
-        }
-        std::sort(materialIds.begin(), materialIds.end());
+        // Step 1: Partition each material's clusters into groups of ~targetGroupSize.
+        // Materials (and therefore surface flags) never mix across groups. Clusters are bucketed by
+        // material once (stable, so per-material order matches the level order), ascending.
+        levelSorted = currentLevelIds;
+        std::stable_sort(levelSorted.begin(), levelSorted.end(), [&clusterData](u32 a, u32 b) {
+            return clusterData[a].materialIndex < clusterData[b].materialIndex;
+        });
 
-        // Step 1: Partition each material's clusters into groups of ~targetGroupSize
         const std::size_t levelGroupStart = allGroups.size();
-        for (u32 matId : materialIds) {
-            std::vector<u32> matClusters;
-            for (u32 cid : currentLevelIds) {
-                if (allClusters[cid].cluster.materialIndex == matId) {
-                    matClusters.push_back(cid);
-                }
+        for (std::size_t runBegin = 0; runBegin < levelSorted.size();) {
+            const u32 matId = clusterData[levelSorted[runBegin]].materialIndex;
+            std::size_t runEnd = runBegin + 1u;
+            while (runEnd < levelSorted.size() &&
+                   clusterData[levelSorted[runEnd]].materialIndex == matId) {
+                ++runEnd;
             }
-            if (matClusters.size() <= 1u) {
+            const u32* matClusters = levelSorted.data() + runBegin;
+            const std::size_t matCount = runEnd - runBegin;
+            runBegin = runEnd;
+            if (matCount <= 1u) {
                 continue;
             }
 
-            std::vector<unsigned int> clusterPosIndices;
-            std::vector<unsigned int> clusterIndexCounts;
-            clusterIndexCounts.reserve(matClusters.size());
-            for (u32 cid : matClusters) {
-                const auto& c = allClusters[cid].cluster;
+            // Compact referenced position-canonical vertices into a dense local space so
+            // meshopt_partitionClusters does O(material) instead of O(mesh) work per call.
+            clusterPosIndices.clear();
+            clusterIndexCounts.clear();
+            clusterIndexCounts.reserve(matCount);
+            partPositions.clear();
+            partTouched.clear();
+            for (std::size_t k = 0; k < matCount; ++k) {
+                const auto& c = clusterData[matClusters[k]];
                 clusterIndexCounts.push_back(static_cast<unsigned int>(c.meshletVertices.size()));
                 for (u32 vi : c.meshletVertices) {
-                    clusterPosIndices.push_back(posRemap[vi]);
+                    const u32 pv = posRemap[vi];
+                    u32 local = partLocal[pv];
+                    if (local == kInvalidId) {
+                        local = static_cast<u32>(partTouched.size());
+                        partLocal[pv] = local;
+                        partTouched.push_back(pv);
+                        partPositions.push_back(mesh.positions[pv].x);
+                        partPositions.push_back(mesh.positions[pv].y);
+                        partPositions.push_back(mesh.positions[pv].z);
+                    }
+                    clusterPosIndices.push_back(local);
                 }
             }
+            for (u32 pv : partTouched) {
+                partLocal[pv] = kInvalidId;
+            }
 
-            std::vector<unsigned int> partIds(matClusters.size(), 0u);
+            partIds.assign(matCount, 0u);
             const std::size_t partCount = meshopt_partitionClusters(
                 partIds.data(), clusterPosIndices.data(), clusterPosIndices.size(),
-                clusterIndexCounts.data(), matClusters.size(), &mesh.positions[0].x,
-                mesh.positions.size(), sizeof(Vec3), targetGroupSize);
+                clusterIndexCounts.data(), matCount, partPositions.data(), partTouched.size(),
+                sizeof(float) * 3u, targetGroupSize);
 
             std::vector<std::vector<u32>> buckets(partCount);
-            for (std::size_t i = 0; i < matClusters.size(); ++i) {
+            for (std::size_t i = 0; i < matCount; ++i) {
                 buckets[partIds[i]].push_back(matClusters[i]);
             }
 
@@ -212,7 +410,7 @@ Result<BuiltDagResult> buildClusterDag(
                 grp.groupIndex = static_cast<u32>(allGroups.size());
                 grp.lodLevel = lod;
                 grp.materialIndex = matId;
-                grp.surfaceFlags = allClusters[bucket[0]].cluster.surfaceFlags;
+                grp.surfaceFlags = clusterData[bucket[0]].surfaceFlags;
                 grp.childClusters = std::move(bucket);
                 allGroups.push_back(std::move(grp));
             }
@@ -227,12 +425,14 @@ Result<BuiltDagResult> buildClusterDag(
         // Every such vertex MUST be locked during simplification so group boundaries stay 100% crack-free!
         std::fill(posOwnerGroup.begin(), posOwnerGroup.end(), kInvalidId);
         std::fill(posIsSharedAcrossGroups.begin(), posIsSharedAcrossGroups.end(), static_cast<u8>(0u));
+        clusterGrouped.assign(clusterData.size(), 0u);
 
         // Mark group membership on currentLevelIds
         for (std::size_t gi = levelGroupStart; gi < levelGroupEnd; ++gi) {
             const u32 groupId = allGroups[gi].groupIndex;
             for (u32 cid : allGroups[gi].childClusters) {
-                for (u32 vi : allClusters[cid].cluster.meshletVertices) {
+                clusterGrouped[cid] = 1u;
+                for (u32 vi : clusterData[cid].meshletVertices) {
                     const u32 pv = posRemap[vi];
                     if (posOwnerGroup[pv] == kInvalidId) {
                         posOwnerGroup[pv] = groupId;
@@ -244,17 +444,9 @@ Result<BuiltDagResult> buildClusterDag(
         }
         // Also check any singleton ungrouped clusters at this LOD (e.g. a material with only 1 cluster)
         for (u32 cid : currentLevelIds) {
-            bool inGroup = false;
-            for (std::size_t gi = levelGroupStart; gi < levelGroupEnd; ++gi) {
-                const auto& ch = allGroups[gi].childClusters;
-                if (std::find(ch.begin(), ch.end(), cid) != ch.end()) {
-                    inGroup = true;
-                    break;
-                }
-            }
-            if (!inGroup) {
+            if (clusterGrouped[cid] == 0u) {
                 const u32 sentinel = 0xFFFFFFFEu - cid;
-                for (u32 vi : allClusters[cid].cluster.meshletVertices) {
+                for (u32 vi : clusterData[cid].meshletVertices) {
                     const u32 pv = posRemap[vi];
                     if (posOwnerGroup[pv] == kInvalidId) {
                         posOwnerGroup[pv] = sentinel;
@@ -266,130 +458,64 @@ Result<BuiltDagResult> buildClusterDag(
         }
 
         // Populate per-vertex lock mask for meshopt_simplifyWithAttributes
-        for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
+        for (std::size_t v = 0; v < vertexCount; ++v) {
             vertexLock[v] = posIsSharedAcrossGroups[posRemap[v]] ? meshopt_SimplifyVertex_Lock : 0u;
         }
 
-        // Step 3: Simplify each group with locked outer boundaries & split into LOD+1 parent clusters
+        // Step 3a (parallel): simplify each group with locked outer boundaries and split the result
+        // into LOD+1 parent clusters. Groups only read shared state and write their own slot.
+        const std::size_t levelGroupCount = levelGroupEnd - levelGroupStart;
+        SimplifyContext ctx{};
+        ctx.mesh = &mesh;
+        ctx.clusters = &clusterData;
+        ctx.records = &records;
+        ctx.attrFloats = attrFloats.data();
+        ctx.attrWeights = attrWeights.data();
+        ctx.attrFloatCount = attrFloatCount;
+        ctx.vertexLock = vertexLock.data();
+        ctx.maxVerts = maxVerts;
+        ctx.maxTris = maxTris;
+        ctx.simplifyTargetRatio = settings.simplifyTargetRatio;
+        ctx.coneWeight = settings.meshlet.coneWeight;
+        ctx.meshletOptimizeLevel = settings.meshlet.meshletOptimizeLevel;
+        ctx.lod = lod;
+
+        groupResults.clear();
+        groupResults.resize(levelGroupCount);
+        const u32 slots = cookdetail::parallelSlotCount(levelGroupCount, workers);
+        if (scratch.size() < slots) {
+            scratch.resize(slots);
+        }
+        cookdetail::parallelFor(levelGroupCount, workers, [&](std::size_t k, u32 worker) {
+            simplifyGroup(ctx, allGroups[levelGroupStart + k], scratch[worker], groupResults[k]);
+        });
+
+        // Step 3b (serial, group order): commit results so cluster ids are thread-count independent.
         std::vector<u32> nextLevelIds;
         bool anyProgress = false;
-
-        for (std::size_t gi = levelGroupStart; gi < levelGroupEnd; ++gi) {
-            auto& grp = allGroups[gi];
-
-            // Compute strict enclosing sphere and max child error
-            std::vector<BoundingSphere> childSpheres;
-            childSpheres.reserve(grp.childClusters.size());
-            float maxChildError = 0.0f;
-            std::vector<u32> mergedIndices;
-
-            for (u32 cid : grp.childClusters) {
-                const auto& rec = allClusters[cid];
-                childSpheres.push_back(rec.creationSphere);
-                if (rec.creationError > maxChildError) {
-                    maxChildError = rec.creationError;
-                }
-                for (std::size_t t = 0; t < rec.cluster.meshletTriangles.size(); ++t) {
-                    const u8 lv = rec.cluster.meshletTriangles[t];
-                    mergedIndices.push_back(rec.cluster.meshletVertices[lv]);
-                }
-            }
-
-            grp.boundingSphere = computeStrictEnclosingSphere(childSpheres);
-
-            const std::size_t mergedTriCount = mergedIndices.size() / 3u;
-            const std::size_t targetTris =
-                std::max<std::size_t>(1u, static_cast<std::size_t>(
-                                              std::floor(static_cast<float>(mergedTriCount) *
-                                                         settings.simplifyTargetRatio)));
-            const std::size_t targetIndexCount = targetTris * 3u;
-
-            std::vector<u32> simplified(mergedIndices.size());
-            float resultError = 0.0f;
-            const unsigned int simplifyOpts =
-                meshopt_SimplifyLockBorder | meshopt_SimplifyErrorAbsolute |
-                meshopt_SimplifySparse | meshopt_SimplifyRegularizeLight;
-
-            std::size_t simplifiedCount = 0;
-            if (attrFloatCount > 0u) {
-                simplifiedCount = meshopt_simplifyWithAttributes(
-                    simplified.data(), mergedIndices.data(), mergedIndices.size(),
-                    &mesh.positions[0].x, mesh.positions.size(), sizeof(Vec3),
-                    attrFloats.data(), attrFloatCount * sizeof(float), attrWeights.data(),
-                    attrFloatCount, vertexLock.data(), targetIndexCount,
-                    std::numeric_limits<float>::max(), simplifyOpts, &resultError);
-            } else {
-                simplifiedCount = meshopt_simplifyWithAttributes(
-                    simplified.data(), mergedIndices.data(), mergedIndices.size(),
-                    &mesh.positions[0].x, mesh.positions.size(), sizeof(Vec3), nullptr, 0, nullptr,
-                    0, vertexLock.data(), targetIndexCount, std::numeric_limits<float>::max(),
-                    simplifyOpts, &resultError);
-            }
-            simplified.resize(simplifiedCount);
-
-            // Check if simplification actually reduced geometry (and kept non-empty valid mesh)
-            if (simplifiedCount == 0u || simplifiedCount >= mergedIndices.size()) {
-                // Could not simplify this group (e.g. heavily locked seam); keep child clusters as roots
+        for (std::size_t k = 0; k < levelGroupCount; ++k) {
+            auto& grp = allGroups[levelGroupStart + k];
+            GroupResult& res = groupResults[k];
+            grp.boundingSphere = res.sphere;
+            if (!res.progress) {
                 continue;
             }
 
             anyProgress = true;
-            const float absErr = std::isfinite(resultError) ? std::max(0.0f, resultError) : 0.0f;
-            // Strictly monotonic error guarantee
-            const float eps = std::max(1e-6f, maxChildError * 1e-4f);
-            grp.groupError = std::max(maxChildError + eps, maxChildError + absErr);
+            grp.groupError = res.groupError;
 
             // Update child clusters to point to this parent group
             for (u32 cid : grp.childClusters) {
-                allClusters[cid].parentGroup = grp.groupIndex;
-                allClusters[cid].parentSphere = grp.boundingSphere;
-                allClusters[cid].parentError = grp.groupError;
+                records[cid].parentGroup = grp.groupIndex;
+                records[cid].parentSphere = grp.boundingSphere;
+                records[cid].parentError = grp.groupError;
             }
 
-            // Re-split simplified triangles into LOD+1 parent clusters
-            const std::size_t mBound = meshopt_buildMeshletsBound(simplifiedCount, maxVerts, maxTris);
-            std::vector<meshopt_Meshlet> rawM(mBound);
-            std::vector<unsigned int> rawV(simplifiedCount);
-            std::vector<unsigned char> rawT(simplifiedCount);
-
-            const std::size_t mCount = meshopt_buildMeshlets(
-                rawM.data(), rawV.data(), rawT.data(), simplified.data(), simplifiedCount,
-                &mesh.positions[0].x, mesh.positions.size(), sizeof(Vec3), maxVerts, maxTris,
-                settings.meshlet.coneWeight);
-
-            for (std::size_t m = 0; m < mCount; ++m) {
-                const auto& rm = rawM[m];
-                unsigned int* vPtr = rawV.data() + rm.vertex_offset;
-                unsigned char* tPtr = rawT.data() + rm.triangle_offset;
-                meshopt_optimizeMeshletLevel(
-                    vPtr, rm.vertex_count, tPtr, rm.triangle_count,
-                    std::clamp(settings.meshlet.meshletOptimizeLevel, 0, 9));
-
-                const meshopt_Bounds mb = meshopt_computeMeshletBounds(
-                    vPtr, tPtr, rm.triangle_count, &mesh.positions[0].x, mesh.positions.size(),
-                    sizeof(Vec3));
-
+            grp.parentClusters.reserve(res.parents.size());
+            for (auto& pc : res.parents) {
                 DagClusterRecord parentRec{};
-                parentRec.globalClusterId = static_cast<u32>(allClusters.size());
+                parentRec.globalClusterId = static_cast<u32>(records.size());
                 parentRec.createdByGroup = grp.groupIndex;
-                parentRec.cluster.materialIndex = grp.materialIndex;
-                parentRec.cluster.lodLevel = lod + 1u;
-                parentRec.cluster.groupIndex = grp.groupIndex;
-                parentRec.cluster.surfaceFlags = grp.surfaceFlags;
-                parentRec.cluster.meshletVertices.assign(vPtr, vPtr + rm.vertex_count);
-                parentRec.cluster.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
-                parentRec.cluster.boundingSphere = {{mb.center[0], mb.center[1], mb.center[2]},
-                                                    mb.radius};
-                parentRec.cluster.normalCone.apex = {mb.cone_apex[0], mb.cone_apex[1],
-                                                     mb.cone_apex[2]};
-                parentRec.cluster.normalCone.axis = {mb.cone_axis[0], mb.cone_axis[1],
-                                                     mb.cone_axis[2]};
-                parentRec.cluster.normalCone.cutoff = mb.cone_cutoff;
-                parentRec.cluster.geometricError = grp.groupError;
-                for (u32 vi : parentRec.cluster.meshletVertices) {
-                    parentRec.cluster.localAabb.expand(mesh.positions[vi]);
-                }
-
                 // Crucial crack-free invariant: creationSphere & creationError are the group's exact values
                 // so that EVERY sibling produced by `grp` evaluates identically against `grp`'s children!
                 parentRec.creationSphere = grp.boundingSphere;
@@ -399,8 +525,10 @@ Result<BuiltDagResult> buildClusterDag(
 
                 grp.parentClusters.push_back(parentRec.globalClusterId);
                 nextLevelIds.push_back(parentRec.globalClusterId);
-                allClusters.push_back(std::move(parentRec));
+                records.push_back(parentRec);
+                clusterData.push_back(std::move(pc));
             }
+            res.parents.clear();
         }
 
         if (!anyProgress || nextLevelIds.empty()) {
@@ -409,6 +537,15 @@ Result<BuiltDagResult> buildClusterDag(
         maxLodReached = lod + 1u;
         currentLevelIds = std::move(nextLevelIds);
     }
+
+    // Release LOD-loop scratch before page packing.
+    groupResults = {};
+    scratch = {};
+    posOwnerGroup = {};
+    posIsSharedAcrossGroups = {};
+    vertexLock = {};
+    partLocal = {};
+    attrFloats = {};
 
     // Step 4: Paginate clusters into streaming pages.
     // Page 0 (Root Page) holds the coarsest clusters (all root clusters where parentGroup == kInvalidId,
@@ -422,10 +559,10 @@ Result<BuiltDagResult> buildClusterDag(
 
     std::vector<u32> rootClusterIds;
     std::vector<u32> streamClusterIds;
-    rootClusterIds.reserve(allClusters.size());
-    streamClusterIds.reserve(allClusters.size());
+    rootClusterIds.reserve(records.size());
+    streamClusterIds.reserve(records.size());
 
-    for (const auto& rec : allClusters) {
+    for (const auto& rec : records) {
         if (rec.parentGroup == kInvalidId) {
             rootClusterIds.push_back(rec.globalClusterId);
         } else {
@@ -435,16 +572,18 @@ Result<BuiltDagResult> buildClusterDag(
 
     // Sort streaming clusters from coarsest LOD to finest LOD, then by groupIndex for spatial locality
     std::stable_sort(streamClusterIds.begin(), streamClusterIds.end(),
-                     [&allClusters](u32 a, u32 b) {
-                         const auto& ca = allClusters[a];
-                         const auto& cb = allClusters[b];
-                         if (ca.cluster.lodLevel != cb.cluster.lodLevel) {
-                             return ca.cluster.lodLevel > cb.cluster.lodLevel;
+                     [&records, &clusterData](u32 a, u32 b) {
+                         const auto& ca = clusterData[a];
+                         const auto& cb = clusterData[b];
+                         if (ca.lodLevel != cb.lodLevel) {
+                             return ca.lodLevel > cb.lodLevel;
                          }
-                         if (ca.parentGroup != cb.parentGroup) {
-                             return ca.parentGroup < cb.parentGroup;
+                         const auto& ra = records[a];
+                         const auto& rb = records[b];
+                         if (ra.parentGroup != rb.parentGroup) {
+                             return ra.parentGroup < rb.parentGroup;
                          }
-                         return ca.globalClusterId < cb.globalClusterId;
+                         return ra.globalClusterId < rb.globalClusterId;
                      });
 
     std::vector<std::vector<u32>> pageBuckets;
@@ -454,8 +593,8 @@ Result<BuiltDagResult> buildClusterDag(
     std::vector<u32> curBucket;
     std::size_t curBytes = 0;
     for (u32 cid : streamClusterIds) {
-        const std::size_t est = estimateClusterBytes(
-            allClusters[cid].cluster, quantization.positionMode, hasAttr, hasExtra, hasSkin);
+        const std::size_t est = estimateClusterBytes(clusterData[cid], quantization.positionMode,
+                                                     hasAttr, hasExtra, hasSkin);
         if (!curBucket.empty() && curBytes + est > targetPageBytes) {
             pageBuckets.push_back(std::move(curBucket));
             curBucket.clear();
@@ -468,33 +607,25 @@ Result<BuiltDagResult> buildClusterDag(
         pageBuckets.push_back(std::move(curBucket));
     }
 
-    // Build flat vector of BuiltCluster for packClustersIntoPage
-    std::vector<BuiltCluster> flatBuilt;
-    flatBuilt.reserve(allClusters.size());
-    for (const auto& rec : allClusters) {
-        flatBuilt.push_back(rec.cluster);
-    }
-
+    const std::size_t pageCount = pageBuckets.size();
     BuiltDagResult out{};
     out.maxLodLevel = maxLodReached;
-    out.pages.reserve(pageBuckets.size());
-    out.pageTable.reserve(pageBuckets.size());
+    out.pages.resize(pageCount);
+    out.pageTable.resize(pageCount);
 
-    for (u32 pIdx = 0; pIdx < static_cast<u32>(pageBuckets.size()); ++pIdx) {
-        const auto& bucket = pageBuckets[pIdx];
+    // Pages are independent: pack in parallel into per-page slots.
+    std::vector<Status> pageStatus(pageCount, Status::ok());
+    cookdetail::parallelFor(pageCount, workers, [&](std::size_t p, u32) {
+        const u32 pIdx = static_cast<u32>(p);
         const u32 pFlags = (pIdx == 0u) ? static_cast<u32>(StreamingPageFlags::RootPage) : 0u;
-
-        auto pageRes = packClustersIntoPage(mesh, flatBuilt, bucket, quantization, meshFlags, pIdx,
-                                            pFlags);
+        auto pageRes = packClustersIntoPage(mesh, clusterData, pageBuckets[p], quantization,
+                                            meshFlags, pIdx, pFlags);
         if (!pageRes) {
-            return pageRes.status();
+            pageStatus[p] = pageRes.status();
+            return;
         }
-        MeshletPageData pageData = pageRes.takeValue();
-
-        for (u32 localM = 0; localM < static_cast<u32>(bucket.size()); ++localM) {
-            allClusters[bucket[localM]].pageIndex = pIdx;
-            allClusters[bucket[localM]].localMeshletIndex = localM;
-        }
+        MeshletPageData& pageData = out.pages[p];
+        pageData = pageRes.takeValue();
 
         StreamingPageDesc desc{};
         desc.pageIndex = pIdx;
@@ -505,8 +636,19 @@ Result<BuiltDagResult> buildClusterDag(
         desc.vertexCount = pageData.vertexCount;
         desc.meshletVertexRefCount = static_cast<u32>(pageData.meshletVertices.size());
         desc.meshletTriangleByteCount = static_cast<u32>(pageData.meshletTriangles.size());
-        out.pageTable.push_back(desc);
-        out.pages.push_back(std::move(pageData));
+        out.pageTable[p] = desc;
+    }, /*minItemsPerWorker=*/4u);
+    for (std::size_t p = 0; p < pageCount; ++p) {
+        if (!pageStatus[p]) {
+            return pageStatus[p];
+        }
+    }
+    for (u32 pIdx = 0; pIdx < static_cast<u32>(pageCount); ++pIdx) {
+        const auto& bucket = pageBuckets[pIdx];
+        for (u32 localM = 0; localM < static_cast<u32>(bucket.size()); ++localM) {
+            records[bucket[localM]].pageIndex = pIdx;
+            records[bucket[localM]].localMeshletIndex = localM;
+        }
     }
 
     // Emit GPU cluster groups & DAG nodes
@@ -521,15 +663,15 @@ Result<BuiltDagResult> buildClusterDag(
         gg.clusterStart = grp.childClusters.empty() ? 0u : grp.childClusters.front();
         gg.clusterCount = static_cast<u32>(grp.childClusters.size());
         gg.parentGroupIndex = kInvalidId;
-        gg.pageIndex =
-            grp.childClusters.empty() ? 0u : allClusters[grp.childClusters[0]].pageIndex;
+        gg.pageIndex = grp.childClusters.empty() ? 0u : records[grp.childClusters[0]].pageIndex;
         gg.flags = static_cast<u32>(grp.surfaceFlags);
         gg.aabbMinPad = {0.0f, 0.0f, 0.0f, 0.0f};
         out.groups.push_back(gg);
     }
 
-    out.nodes.reserve(allClusters.size());
-    for (const auto& rec : allClusters) {
+    out.nodes.reserve(records.size());
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const auto& rec = records[i];
         gpu::GpuDagNode node{};
         node.boundingSphere = {rec.creationSphere.center.x, rec.creationSphere.center.y,
                                rec.creationSphere.center.z, rec.creationSphere.radius};
@@ -541,12 +683,29 @@ Result<BuiltDagResult> buildClusterDag(
         node.childCount = 1u;
         node.groupIndex = rec.parentGroup;
         node.pageIndex = rec.pageIndex;
-        node.lodLevel = rec.cluster.lodLevel;
-        node.flags = static_cast<u32>(rec.cluster.surfaceFlags);
+        node.lodLevel = clusterData[i].lodLevel;
+        node.flags = static_cast<u32>(clusterData[i].surfaceFlags);
         out.nodes.push_back(node);
     }
 
     return out;
+}
+
+} // namespace
+
+Result<BuiltDagResult> buildClusterDag(
+    const CleanedMesh& cleaned, const BuiltMeshletSet& lod0Meshlets,
+    const QuantizationConfig& quantization, MeshFlags meshFlags,
+    const DagBuildSettings& settings) {
+    return buildClusterDagImpl(cleaned, lod0Meshlets.clusters, quantization, meshFlags, settings);
+}
+
+Result<BuiltDagResult> buildClusterDag(
+    const CleanedMesh& cleaned, BuiltMeshletSet&& lod0Meshlets,
+    const QuantizationConfig& quantization, MeshFlags meshFlags,
+    const DagBuildSettings& settings) {
+    return buildClusterDagImpl(cleaned, std::move(lod0Meshlets.clusters), quantization, meshFlags,
+                               settings);
 }
 
 } // namespace cyprisme

@@ -9,6 +9,7 @@
 #include "cyprisme/shared/GpuVertex.h"
 
 #include <array>
+#include <span>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -196,12 +197,24 @@ struct CyprismeAsset {
     std::vector<UserChunk> userChunks;
 
     [[nodiscard]] Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    /// Batch version of `decodePosition` for vertices [0, out.size()) of `page` (bit-identical
+    /// results, mode dispatch hoisted out of the loop). Missing vertices decode to zero.
+    void decodePositions(const MeshletPageData& page, std::span<Vec3> out) const noexcept;
     [[nodiscard]] Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     [[nodiscard]] Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     [[nodiscard]] const MeshletPageData* findResidentPage(u32 pageIndex) const noexcept;
     [[nodiscard]] const UserChunk* findUserChunk(u32 fourCC) const noexcept;
     [[nodiscard]] u64 totalResidentTriangles() const noexcept;
     [[nodiscard]] u64 totalResidentMeshlets() const noexcept;
+    /// Returns the page table entry for `pageIndex` (O(1) when the table is dense, the cooker's layout).
+    [[nodiscard]] const StreamingPageDesc* findPageDesc(u32 pageIndex) const noexcept;
 };
+
+/// Fills `out` (sized `pageTable.size()`) with a dense `pageIndex -> resident page` table
+/// (nullptr when not resident).
+/// O(pages); use it instead of repeated `findResidentPage` calls in per-frame loops.
+/// Pointers are invalidated by any later insertion/removal in `asset.pages`.
+void buildResidentPageLookup(const CyprismeAsset& asset,
+                             std::vector<const MeshletPageData*>& out);
 
 } // namespace cyprisme

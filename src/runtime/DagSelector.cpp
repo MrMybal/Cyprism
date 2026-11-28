@@ -57,9 +57,13 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     }
 
     const bool useMask = (view.residentPageMask != nullptr && view.residentPageMaskSize > 0u);
-    if (useMask && scratch.requestedPageSeen.capacity() >= asset.pageTable.size()) {
+    if (useMask) {
+        // Sized every call (allocation-free once reserved) so page requests are never dropped.
         scratch.requestedPageSeen.assign(asset.pageTable.size(), 0u);
     }
+    buildResidentPageLookup(asset, scratch.pageLookup);
+    const auto* const* pageLut = scratch.pageLookup.data();
+    const u32 pageLutSize = static_cast<u32>(scratch.pageLookup.size());
 
     const auto recordPageRequest = [&](u32 pageIdx) noexcept {
         if (!useMask) {
@@ -80,25 +84,27 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
         return pageIdx < view.residentPageMaskSize && view.residentPageMask[pageIdx] != 0u;
     };
 
+    const float tau = view.maxErrorPixels;
     const u32 nodeCount = static_cast<u32>(asset.dagNodes.size());
+    const gpu::GpuDagNode* nodes = asset.dagNodes.data();
     for (u32 ni = 0; ni < nodeCount; ++ni) {
-        const auto& node = asset.dagNodes[ni];
+        const auto& node = nodes[ni];
+
+        // Exact crack-free Nanite cut predicate:
+        // Select cluster iff its own error is acceptable (<= tau) AND its parent's error is too high (> tau).
+        // Evaluated lazily: most nodes fail the first test, so the parent sphere is rarely touched.
         const BoundingSphere selfSphere{
             {node.boundingSphere.x, node.boundingSphere.y, node.boundingSphere.z},
             node.boundingSphere.w,
         };
+        if (!(computeProjectedErrorPixels(selfSphere, node.error, view) <= tau)) {
+            continue;
+        }
         const BoundingSphere parentSphere{
             {node.parentBoundingSphere.x, node.parentBoundingSphere.y, node.parentBoundingSphere.z},
             node.parentBoundingSphere.w,
         };
-
-        const float selfProjErr = computeProjectedErrorPixels(selfSphere, node.error, view);
-        const float parentProjErr =
-            computeProjectedErrorPixels(parentSphere, node.parentError, view);
-
-        // Exact crack-free Nanite cut predicate:
-        // Select cluster iff its own error is acceptable (<= tau) AND its parent's error is too high (> tau).
-        if (!(selfProjErr <= view.maxErrorPixels && parentProjErr > view.maxErrorPixels)) {
+        if (!(computeProjectedErrorPixels(parentSphere, node.parentError, view) > tau)) {
             continue;
         }
 
@@ -109,7 +115,9 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
         }
 
         // Optional visibility culling (only applied to resident selected clusters)
-        const MeshletPageData* page = asset.findResidentPage(node.pageIndex);
+        const MeshletPageData* page = node.pageIndex < pageLutSize
+                                          ? pageLut[node.pageIndex]
+                                          : asset.findResidentPage(node.pageIndex);
         if (page && node.childOffset < page->meshlets.size()) {
             const auto& m = page->meshlets[node.childOffset];
             if (view.enableFrustumCull) {

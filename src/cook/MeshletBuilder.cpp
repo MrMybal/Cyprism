@@ -1,4 +1,5 @@
 #include "cyprisme/cook/MeshletBuilder.h"
+#include "cyprisme/cook/ParallelFor.h"
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -30,6 +31,8 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
     const u32 maxVerts = std::clamp(settings.maxVertices, 3u, 256u);
     const u32 maxTris = std::clamp(settings.maxTriangles, 1u, 512u);
     const u32 minTris = std::max(1u, maxTris / 2u);
+
+    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
 
     BuiltMeshletSet out{};
     out.submeshes.reserve(mesh.submeshes.size());
@@ -69,21 +72,23 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
                 settings.coneWeight);
         }
 
-        out.clusters.reserve(out.clusters.size() + count);
-
-        for (std::size_t m = 0; m < count; ++m) {
+        // Per-meshlet post-processing is independent: run it in parallel into pre-sized slots,
+        // then accumulate submesh bounds/triangle counts serially in meshlet order.
+        out.clusters.resize(static_cast<std::size_t>(firstMeshlet) + count);
+        const int optimizeLevel = std::clamp(settings.meshletOptimizeLevel, 0, 9);
+        cookdetail::parallelFor(count, workers, [&](std::size_t m, u32) {
             const auto& rm = rawMeshlets[m];
             unsigned int* vPtr = rawVerts.data() + rm.vertex_offset;
             unsigned char* tPtr = rawTris.data() + rm.triangle_offset;
 
             meshopt_optimizeMeshletLevel(vPtr, rm.vertex_count, tPtr, rm.triangle_count,
-                                         std::clamp(settings.meshletOptimizeLevel, 0, 9));
+                                         optimizeLevel);
 
             const meshopt_Bounds bounds = meshopt_computeMeshletBounds(
                 vPtr, tPtr, rm.triangle_count, &mesh.positions[0].x, mesh.positions.size(),
                 sizeof(Vec3));
 
-            BuiltCluster cluster{};
+            BuiltCluster& cluster = out.clusters[firstMeshlet + m];
             cluster.materialIndex = matIdx;
             cluster.lodLevel = 0u;
             cluster.groupIndex = 0u;
@@ -102,10 +107,10 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
             for (u32 vi : cluster.meshletVertices) {
                 cluster.localAabb.expand(mesh.positions[vi]);
             }
-            smAabb.expandBox(cluster.localAabb);
-            runningTriangle += rm.triangle_count;
-
-            out.clusters.push_back(std::move(cluster));
+        }, /*minItemsPerWorker=*/64u);
+        for (std::size_t m = 0; m < count; ++m) {
+            smAabb.expandBox(out.clusters[firstMeshlet + m].localAabb);
+            runningTriangle += rawMeshlets[m].triangle_count;
         }
 
         SubmeshRange range{};
@@ -144,17 +149,36 @@ Result<MeshletPageData> packClustersIntoPage(
     page.hasExtraAttributes = hasUv1 || hasTangents;
     page.hasSkinning = hasSkin;
 
-    // Deterministic O(1) lookup table from source vertex index to page-local vertex index.
-    std::vector<u32> globalToLocal(sourceMesh.positions.size(), kInvalidId);
-    std::vector<u32> localToGlobal;
-
-    page.meshlets.reserve(clusterIndices.size());
-
+    // Validate and size everything first so the page streams are allocated once.
+    std::size_t totalRefs = 0;
+    std::size_t totalTriBytes = 0;
     for (u32 ci : clusterIndices) {
         if (ci >= clusters.size()) {
             return Result<MeshletPageData>::error(StatusCode::OutOfBounds,
                                                   "Cluster index out of bounds during page packing");
         }
+        totalRefs += clusters[ci].meshletVertices.size();
+        totalTriBytes += clusters[ci].meshletTriangles.size();
+    }
+
+    // Deterministic first-occurrence mapping from source vertex index to page-local vertex index.
+    // Open-addressing hash sized by the page's references (not by the mesh vertex count).
+    std::size_t tableSize = 16u;
+    while (tableSize < totalRefs * 2u) {
+        tableSize <<= 1u;
+    }
+    const std::size_t tableMask = tableSize - 1u;
+    std::vector<u32> tableKeys(tableSize, kInvalidId);
+    std::vector<u32> tableValues(tableSize);
+    std::vector<u32> localToGlobal;
+    localToGlobal.reserve(totalRefs);
+
+    page.meshlets.reserve(clusterIndices.size());
+    page.meshletVertices.reserve(totalRefs);
+    page.meshletTriangles.reserve(totalTriBytes);
+
+    const std::size_t sourceVertexCount = sourceMesh.positions.size();
+    for (u32 ci : clusterIndices) {
         const auto& c = clusters[ci];
         page.lodMin = std::min(page.lodMin, c.lodLevel);
         page.lodMax = std::max(page.lodMax, c.lodLevel);
@@ -174,15 +198,22 @@ Result<MeshletPageData> packClustersIntoPage(
         gm.pageIndex = pageIndex;
 
         for (u32 gIdx : c.meshletVertices) {
-            if (gIdx >= sourceMesh.positions.size()) {
+            if (gIdx >= sourceVertexCount) {
                 return Result<MeshletPageData>::error(StatusCode::OutOfBounds,
                                                       "Cluster vertex index out of bounds");
             }
-            u32 lIdx = globalToLocal[gIdx];
-            if (lIdx == kInvalidId) {
+            std::size_t slot = (static_cast<std::size_t>(gIdx) * 2654435761u) & tableMask;
+            while (tableKeys[slot] != kInvalidId && tableKeys[slot] != gIdx) {
+                slot = (slot + 1u) & tableMask;
+            }
+            u32 lIdx;
+            if (tableKeys[slot] == kInvalidId) {
                 lIdx = static_cast<u32>(localToGlobal.size());
-                globalToLocal[gIdx] = lIdx;
+                tableKeys[slot] = gIdx;
+                tableValues[slot] = lIdx;
                 localToGlobal.push_back(gIdx);
+            } else {
+                lIdx = tableValues[slot];
             }
             page.meshletVertices.push_back(lIdx);
         }

@@ -5,6 +5,7 @@
 #include "cyprisme/runtime/Asset.h"
 
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -67,6 +68,49 @@ struct ReadOptions {
 /// Reads a `.cyprisme` asset from disk with selective section/page loading.
 [[nodiscard]] Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath,
                                                          const ReadOptions& options = {});
+
+/// Stream sizes of one page blob, read from its header only (no decoding, no allocation).
+struct PageBlobLayout {
+    u32 pageIndex = 0;
+    u32 flags = 0;
+    u32 lodMin = 0;
+    u32 lodMax = 0;
+    u32 vertexCount = 0;
+    u32 meshletCount = 0;
+    /// Number of `u32` entries in the meshlet vertex reference stream.
+    u32 meshletVertexCount = 0;
+    /// Number of bytes in the meshlet local triangle stream.
+    u32 meshletTriangleByteCount = 0;
+    PositionQuantizationMode positionMode = PositionQuantizationMode::Unorm16;
+    bool hasAttributes = false;
+    bool hasExtraAttributes = false;
+    bool hasSkinning = false;
+};
+
+/// Caller-owned decode destinations, e.g. persistently mapped GPU upload memory, so a streamed
+/// page is decoded exactly once with no intermediate allocation or copy. Each non-empty span must
+/// hold at least the count reported by `PageBlobLayout`; an empty span skips that stream.
+/// `positions` receives `vertexCount` elements of the page position format (GpuPositionFloat4,
+/// GpuPositionQuantized or GpuPositionQuantized21), as raw bytes.
+struct PageDecodeTargets {
+    std::span<gpu::GpuMeshlet> meshlets;
+    std::span<u32> meshletVertices;
+    std::span<u8> meshletTriangles;
+    MutableByteSpan positions;
+    std::span<gpu::GpuVertexAttribQuantized> attributes;
+    std::span<gpu::GpuVertexAttribExtra> attributesExtra;
+    std::span<gpu::GpuSkinWeights> skinWeights;
+};
+
+/// Reads a page blob header to size `PageDecodeTargets` (no hash check, no decoding).
+[[nodiscard]] Result<PageBlobLayout> inspectCyprismePageBlob(ByteSpan compressedPageBytes);
+
+/// Zero-allocation page decode into caller-owned memory. Validates the page hash, the header
+/// against `desc`, and every meshlet slice against the decoded stream sizes.
+[[nodiscard]] Status decodeCyprismePageBlobInto(ByteSpan compressedPageBytes,
+                                                const StreamingPageDesc& desc,
+                                                PositionQuantizationMode expectedPosMode,
+                                                const PageDecodeTargets& targets);
 
 /// Decodes a single streaming page from its raw compressed page blob bytes (useful for custom async I/O backends).
 [[nodiscard]] Result<MeshletPageData> decodeCyprismePageBlob(

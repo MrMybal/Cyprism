@@ -15,6 +15,9 @@ struct DagBuildSettings {
     u32 maxLodLevels = 12;
     u32 targetPageSizeBytes = 128u * 1024u;
     float simplifyTargetRatio = 0.5f;
+    /// Worker threads for per-group simplification and page packing (0 = hardware concurrency).
+    /// Output is bit-identical for any value.
+    u32 workerThreadCount = 0;
 };
 
 struct BuiltDagResult {
@@ -28,6 +31,12 @@ struct BuiltDagResult {
 /// Builds a deterministic, crack-free virtualized Cluster DAG and partitions it into streaming pages.
 [[nodiscard]] Result<BuiltDagResult> buildClusterDag(
     const CleanedMesh& cleaned, const BuiltMeshletSet& lod0Meshlets,
+    const QuantizationConfig& quantization, MeshFlags meshFlags,
+    const DagBuildSettings& settings = {});
+
+/// Same as above, but consumes the LOD 0 meshlets instead of deep-copying them.
+[[nodiscard]] Result<BuiltDagResult> buildClusterDag(
+    const CleanedMesh& cleaned, BuiltMeshletSet&& lod0Meshlets,
     const QuantizationConfig& quantization, MeshFlags meshFlags,
     const DagBuildSettings& settings = {});
 

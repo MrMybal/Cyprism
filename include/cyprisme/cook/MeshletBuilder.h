@@ -17,6 +17,9 @@ struct MeshletBuildSettings {
     bool spatialSplitForRt = false;
     float spatialFillWeight = 0.5f;
     int meshletOptimizeLevel = 3;
+    /// Worker threads for per-meshlet post-processing (0 = hardware concurrency). Output is
+    /// bit-identical for any value.
+    u32 workerThreadCount = 0;
 };
 
 struct BuiltCluster {

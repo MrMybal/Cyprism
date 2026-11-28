@@ -4,6 +4,7 @@
 #include "cyprisme/cook/Writer.h"
 
 #include <chrono>
+#include <cstring>
 #include <cstdio>
 #include <filesystem>
 #include <thread>
@@ -125,11 +126,167 @@ void testDeterministicParallelBatchCooking() {
     }
 }
 
+
+void testZeroCopyPageDecodeAndStreaming() {
+    const auto torus = cyprisme::testutil::makeTorus(96, 48, 3.0f, 0.8f);
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 8u * 1024u;
+    auto cookRes = cyprisme::cookMesh(torus, settings);
+    CYPRISME_CHECK(cookRes.hasValue());
+    if (!cookRes) return;
+    auto bin = cyprisme::writeCyprismeToMemory(cookRes.value().asset);
+    CYPRISME_CHECK(bin.hasValue());
+    if (!bin) return;
+    const auto& bytes = bin.value();
+    auto readRes = cyprisme::readCyprismeFromMemory(bytes);
+    CYPRISME_CHECK(readRes.hasValue());
+    if (!readRes) return;
+    const auto& asset = readRes.value();
+    CYPRISME_CHECK(asset.pageTable.size() > 4u);
+
+    auto hdr = cyprisme::inspectCyprismeHeader(bytes);
+    CYPRISME_CHECK(hdr.hasValue());
+    if (!hdr) return;
+    const cyprisme::SectionDirectoryEntry* blob = nullptr;
+    for (const auto& sec : hdr.value().sections) {
+        if (sec.type == cyprisme::SectionType::StreamingPagesBlob) blob = &sec;
+    }
+    CYPRISME_CHECK(blob != nullptr);
+    if (!blob) return;
+
+    for (const auto& desc : asset.pageTable) {
+        const cyprisme::ByteSpan pageBytes(bytes.data() + blob->offset + desc.blobOffset,
+                                           desc.compressedSize);
+        auto layoutRes = cyprisme::inspectCyprismePageBlob(pageBytes);
+        CYPRISME_CHECK(layoutRes.hasValue());
+        if (!layoutRes) continue;
+        const auto& L = layoutRes.value();
+        const auto* ref = asset.findResidentPage(desc.pageIndex);
+        CYPRISME_CHECK(ref != nullptr);
+        if (!ref) continue;
+
+        std::vector<cyprisme::gpu::GpuMeshlet> meshlets(L.meshletCount);
+        std::vector<cyprisme::u32> mv(L.meshletVertexCount);
+        std::vector<cyprisme::u8> mt(L.meshletTriangleByteCount);
+        std::vector<cyprisme::gpu::GpuPositionQuantized> pos(L.vertexCount);
+        std::vector<cyprisme::gpu::GpuVertexAttribQuantized> attr(L.hasAttributes ? L.vertexCount : 0u);
+        cyprisme::PageDecodeTargets t{};
+        t.meshlets = meshlets;
+        t.meshletVertices = mv;
+        t.meshletTriangles = mt;
+        t.positions = {reinterpret_cast<cyprisme::u8*>(pos.data()), pos.size() * sizeof(pos[0])};
+        t.attributes = attr;
+        const auto st = cyprisme::decodeCyprismePageBlobInto(pageBytes, desc,
+                                                             asset.quantization.positionMode, t);
+        CYPRISME_CHECK(st.isOk());
+        CYPRISME_CHECK(std::memcmp(meshlets.data(), ref->meshlets.data(),
+                                   meshlets.size() * sizeof(meshlets[0])) == 0);
+        CYPRISME_CHECK(mv == ref->meshletVertices);
+        CYPRISME_CHECK(mt == ref->meshletTriangles);
+        CYPRISME_CHECK(std::memcmp(pos.data(), ref->positionsQ16.data(), pos.size() * sizeof(pos[0])) == 0);
+        CYPRISME_CHECK(std::memcmp(attr.data(), ref->attributes.data(), attr.size() * sizeof(attr[0])) == 0);
+
+        // Too-small target is rejected instead of overflowing.
+        if (L.meshletCount > 1u) { // an empty span means "skip this stream"
+            cyprisme::PageDecodeTargets small{};
+            small.meshlets = {meshlets.data(), L.meshletCount - 1u};
+            CYPRISME_CHECK(!cyprisme::decodeCyprismePageBlobInto(pageBytes, desc,
+                                                                 asset.quantization.positionMode, small)
+                                .isOk());
+        }
+
+        // Batch position decode is bit-identical to the per-vertex path.
+        std::vector<cyprisme::Vec3> batch(ref->vertexCount);
+        asset.decodePositions(*ref, batch);
+        for (cyprisme::u32 v = 0; v < ref->vertexCount; ++v) {
+            const cyprisme::Vec3 one = asset.decodePosition(*ref, v);
+            CYPRISME_CHECK(std::memcmp(&one, &batch[v], sizeof(one)) == 0);
+        }
+    }
+
+    // Streaming planner never evicts pages for a load that cannot fit the budget.
+    {
+        cyprisme::CyprismeAsset empty{};
+        empty.pageTable = asset.pageTable;
+        cyprisme::u64 total = 0;
+        cyprisme::u64 largest = 0;
+        cyprisme::u32 largestIdx = 0;
+        for (const auto& d : asset.pageTable) {
+            total += d.uncompressedSize;
+            if (d.uncompressedSize > largest && !d.isRootPage() && d.pageIndex != 0u) {
+                largest = d.uncompressedSize;
+                largestIdx = d.pageIndex;
+            }
+        }
+        cyprisme::PageStreamerConfig pc{};
+        pc.budgetBytes = total / 3u;
+        pc.maxLoadsPerFrame = 1000u;
+        cyprisme::PageStreamer ps;
+        ps.configure(empty, pc);
+        std::vector<cyprisme::u32> all;
+        for (const auto& d : asset.pageTable) all.push_back(d.pageIndex);
+        for (cyprisme::u64 frame = 1; frame <= 6; ++frame) {
+            const auto plan = ps.planFrame(empty, all, frame);
+            for (auto e : plan.pagesToEvict) ps.markPageEvicted(e);
+            for (auto l : plan.pagesToLoad) ps.markPageLoaded(l, 0u, frame);
+            CYPRISME_CHECK(ps.residentBytes() <= pc.budgetBytes + largest);
+            std::vector<cyprisme::u8> seen(asset.pageTable.size(), 0u);
+            for (auto l : plan.pagesToLoad) {
+                CYPRISME_CHECK(seen[l] == 0u);
+                seen[l] = 1u;
+            }
+        }
+        // A tiny budget that cannot hold `largestIdx`: requesting it alone must not evict anything.
+        cyprisme::PageStreamerConfig tiny{};
+        tiny.budgetBytes = largest / 2u;
+        cyprisme::PageStreamer ps2;
+        ps2.configure(empty, tiny);
+        const auto plan = ps2.planFrame(empty, {largestIdx}, 1u);
+        CYPRISME_CHECK(plan.pagesToEvict.empty());
+        for (auto l : plan.pagesToLoad) {
+            CYPRISME_CHECK(l != largestIdx); // only pinned root pages may load
+        }
+    }
+
+    // Multi-worker async loading with the zero-copy memory backend installs every page once.
+    {
+        auto backendRes = cyprisme::MemoryPageIoBackend::create(bytes);
+        CYPRISME_CHECK(backendRes.hasValue());
+        if (!backendRes) return;
+        cyprisme::CyprismeAsset target = asset;
+        target.pages.clear();
+        cyprisme::AsyncPageLoader loader;
+        loader.initialize(backendRes.value(), target);
+        cyprisme::PageStreamer streamer;
+        streamer.configure(target, {});
+        loader.startWorkers(4u);
+        for (const auto& d : target.pageTable) {
+            CYPRISME_CHECK(loader.enqueue({d.pageIndex, d.pageIndex % 3u, false}));
+        }
+        std::size_t installed = 0;
+        for (int spin = 0; spin < 2000 && installed < target.pageTable.size(); ++spin) {
+            installed += loader.applyCompletions(streamer, target, 1u);
+            if (installed < target.pageTable.size()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+        loader.stopWorker();
+        CYPRISME_CHECK(installed == target.pageTable.size());
+        CYPRISME_CHECK(target.pages.size() == target.pageTable.size());
+        for (const auto& p : target.pages) {
+            const auto* ref = asset.findResidentPage(p.pageIndex);
+            CYPRISME_CHECK(ref != nullptr && ref->meshletVertices == p.meshletVertices);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     testMappedFilePageIoBackend();
     testDeterministicParallelBatchCooking();
+    testZeroCopyPageDecodeAndStreaming();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);

@@ -22,6 +22,9 @@ struct CookSettings {
     bool buildVisibilityProxy = false;
     float visibilityProxyTargetRatio = 0.5f;
     float visibilityProxyTargetError = 0.01f;
+    /// Worker threads used inside one cook (0 = hardware concurrency, 1 = single-threaded).
+    /// The cooked asset is bit-identical for any value.
+    u32 workerThreadCount = 0;
 };
 
 struct CookedResult {

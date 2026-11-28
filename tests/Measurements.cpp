@@ -115,7 +115,14 @@ int main() {
     std::printf("    Position-only      : %.3f ms\n\n", avgPosMs);
 
     // 4. SIMD vs Scalar Refit & Batch Culling benchmark
-    const auto& page0 = loadedAsset.pages[0];
+    // Refit the page with the most meshlets (page 0 is the DAG root page and holds very few).
+    const cyprisme::MeshletPageData* refitPage = &loadedAsset.pages[0];
+    for (const auto& p : loadedAsset.pages) {
+        if (p.meshlets.size() > refitPage->meshlets.size()) {
+            refitPage = &p;
+        }
+    }
+    const auto& page0 = *refitPage;
     std::vector<cyprisme::Vec3> deformed(page0.vertexCount);
     for (cyprisme::u32 v = 0; v < page0.vertexCount; ++v) {
         deformed[v] = loadedAsset.decodePosition(page0, v);

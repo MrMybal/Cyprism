@@ -105,15 +105,25 @@ CompiledBackends compiledBackends() noexcept {
     return built;
 }
 
+namespace {
+
+const CpuFeatures& cachedCpuFeatures() noexcept {
+    static const CpuFeatures features = detectCpuFeatures();
+    return features;
+}
+
+} // namespace
+
 bool isBackendAvailable(CpuBackend backend) noexcept {
     if (backend == CpuBackend::automatic) {
         return true;
     }
-    return detail::backendAvailable(backend, detectCpuFeatures(), compiledBackends());
+    return detail::backendAvailable(backend, cachedCpuFeatures(), compiledBackends());
 }
 
 CpuBackend resolveBackend(CpuBackend requested) noexcept {
-    const CpuFeatures features = detectCpuFeatures();
+    // CPUID/XGETBV are serializing (and trap under virtualization): detect once per process.
+    const CpuFeatures& features = cachedCpuFeatures();
     const CompiledBackends built = compiledBackends();
     if (requested == CpuBackend::automatic) {
         return detail::chooseBackend(features, built);

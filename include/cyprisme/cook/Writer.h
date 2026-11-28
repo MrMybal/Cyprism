@@ -12,6 +12,9 @@ namespace cyprisme {
 struct WriteOptions {
     /// Vertex compression level passed to meshoptimizer [0..3], default 2.
     int vertexCompressionLevel = 2;
+    /// Worker threads for per-page stream encoding (0 = hardware concurrency). The written bytes
+    /// are identical for any value.
+    u32 workerThreadCount = 0;
 };
 
 /// Deterministically serializes a `CyprismeAsset` into the binary `.cyprisme` v1 format.

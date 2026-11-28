@@ -2,6 +2,7 @@
 #include "detail/CpuPolicy.h"
 #include "simd/SimdDispatch.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -183,6 +184,7 @@ void testCpuDetectionAndSimdParity() {
         cyprisme::CpuBackend::avx2,
         cyprisme::CpuBackend::avx512,
         cyprisme::CpuBackend::neon,
+        cyprisme::CpuBackend::sve,
     };
 
     for (const auto backend : candidates) {
@@ -205,6 +207,86 @@ void testCpuDetectionAndSimdParity() {
                 static_cast<int>(built.avx512), static_cast<int>(built.neon));
 }
 
+
+void testCullKernelParity() {
+    // Every SIMD cull kernel must agree bit-for-bit with the scalar reference, including NaN /
+    // infinite bounds, degenerate cones and counts that exercise every tail length.
+    constexpr std::size_t kCount = 1031;
+    std::vector<cyprisme::gpu::GpuMeshletBounds> bounds(kCount);
+    for (std::size_t i = 0; i < kCount; ++i) {
+        const float t = static_cast<float>(i) * 0.731f;
+        auto& b = bounds[i];
+        b.boundingSphere = {std::sin(t) * 30.0f, std::cos(t * 1.7f) * 20.0f,
+                            -15.0f + std::sin(t * 0.3f) * 25.0f, 0.5f + 2.0f * std::fabs(std::sin(t * 2.1f))};
+        const float ax = std::sin(t * 0.9f), ay = std::cos(t * 1.1f), az = std::sin(t * 1.3f + 1.0f);
+        const float len = std::sqrt(ax * ax + ay * ay + az * az) + 1e-6f;
+        b.normalCone = {ax / len, ay / len, az / len, std::sin(t * 0.4f)};
+        if (i % 97 == 3) b.boundingSphere.x = std::nanf("");
+        if (i % 89 == 5) b.boundingSphere.w = std::nanf("");
+        if (i % 83 == 7) b.normalCone.w = std::nanf("");
+        if (i % 79 == 11) b.boundingSphere.z = INFINITY;
+        if (i % 73 == 13) b.normalCone.w = 1.0f;
+    }
+    cyprisme::FrustumPlanes f{};
+    f.planes[0] = {0.9f, 0.0f, -0.43f, 4.0f};
+    f.planes[1] = {-0.9f, 0.0f, -0.43f, 4.0f};
+    f.planes[2] = {0.0f, 0.9f, -0.43f, 3.0f};
+    f.planes[3] = {0.0f, -0.9f, -0.43f, 3.0f};
+    f.planes[4] = {0.0f, 0.0f, -1.0f, -0.1f};
+    f.planes[5] = {0.0f, 0.0f, 1.0f, 60.0f};
+    const cyprisme::Vec3 cam{0.5f, -0.25f, 1.0f};
+
+    const cyprisme::CpuBackend candidates[] = {
+        cyprisme::CpuBackend::sse2, cyprisme::CpuBackend::avx2, cyprisme::CpuBackend::avx512,
+        cyprisme::CpuBackend::neon, cyprisme::CpuBackend::sve,
+    };
+    for (const bool cone : {false, true}) {
+        for (std::size_t n : {std::size_t{0}, std::size_t{1}, std::size_t{3}, std::size_t{7},
+                              std::size_t{15}, std::size_t{17}, kCount}) {
+            std::vector<cyprisme::u8> ref(n, 0xCDu);
+            cyprisme::cullMeshletsBatch({bounds.data(), n}, f, cam, cone, ref,
+                                        cyprisme::CpuBackend::scalar);
+            std::vector<cyprisme::u32> refIdx;
+            for (std::size_t i = 0; i < n; ++i) {
+                CYPRISME_CHECK(ref[i] == 0u || ref[i] == 1u);
+                if (ref[i] != 0u) refIdx.push_back(static_cast<cyprisme::u32>(i));
+            }
+            for (const auto backend : candidates) {
+                if (!cyprisme::isBackendAvailable(backend)) continue;
+                std::vector<cyprisme::u8> got(n, 0xCDu);
+                cyprisme::cullMeshletsBatch({bounds.data(), n}, f, cam, cone, got, backend);
+                CYPRISME_CHECK(got == ref);
+            }
+            std::vector<cyprisme::u32> idx(n + 1u, 0xFFFFFFFFu);
+            const std::size_t visible = cyprisme::cullMeshletsBatchCompact(
+                {bounds.data(), n}, f, cam, cone, {idx.data(), n});
+            CYPRISME_CHECK(visible == refIdx.size());
+            CYPRISME_CHECK(std::equal(refIdx.begin(), refIdx.end(), idx.begin()));
+        }
+    }
+
+    // NaN-ignoring bounds kernels: one NaN lane must not erase previously accumulated extrema.
+    std::vector<float> xs(64), ys(64), zs(64);
+    for (std::size_t i = 0; i < 64; ++i) {
+        xs[i] = static_cast<float>(i);
+        ys[i] = -static_cast<float>(i);
+        zs[i] = 0.5f;
+    }
+    xs[40] = std::nanf("");
+    float refMin[3]{}, refMax[3]{};
+    cyprisme::simd::pointBoundsSoaScalar(xs.data(), ys.data(), zs.data(), 64, refMin, refMax);
+    const float refD = cyprisme::simd::maxDistSqSoaScalar(xs.data(), ys.data(), zs.data(), 64, 0, 0, 0);
+    for (const auto backend : candidates) {
+        if (!cyprisme::isBackendAvailable(backend)) continue;
+        const auto table = cyprisme::simd::getKernelTable(backend);
+        float bMin[3]{}, bMax[3]{};
+        table.pointBoundsSoa(xs.data(), ys.data(), zs.data(), 64, bMin, bMax);
+        CYPRISME_CHECK(bMax[0] == refMax[0]);
+        CYPRISME_CHECK(bMin[1] == refMin[1]);
+        CYPRISME_CHECK(table.maxDistSqSoa(xs.data(), ys.data(), zs.data(), 64, 0, 0, 0) == refD);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -213,6 +295,7 @@ int main() {
     testDeterministicHash();
     testMemoryArena();
     testCpuDetectionAndSimdParity();
+    testCullKernelParity();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "Contracts FAILED (%d failures)\n", gFailures);

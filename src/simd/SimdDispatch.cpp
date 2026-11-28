@@ -2,8 +2,9 @@
 
 namespace cyprisme::simd {
 
-KernelTable getKernelTable(CpuBackend requested) noexcept {
-    const CpuBackend active = resolveBackend(requested);
+namespace {
+
+KernelTable buildKernelTable(CpuBackend active) noexcept {
     KernelTable table{};
     table.pointBoundsSoa = &pointBoundsSoaScalar;
     table.maxDistSqSoa = &maxDistSqSoaScalar;
@@ -51,6 +52,26 @@ KernelTable getKernelTable(CpuBackend requested) noexcept {
     }
 
     return table;
+}
+
+constexpr std::size_t kBackendSlots = static_cast<std::size_t>(CpuBackend::sve) + 1u;
+
+struct KernelTableCache {
+    KernelTable tables[kBackendSlots]{};
+    KernelTableCache() noexcept {
+        for (std::size_t i = 0; i < kBackendSlots; ++i) {
+            tables[i] = buildKernelTable(resolveBackend(static_cast<CpuBackend>(i)));
+        }
+    }
+};
+
+} // namespace
+
+KernelTable getKernelTable(CpuBackend requested) noexcept {
+    // Resolved once per process; hot paths (refit/cull per page) only pay an array lookup.
+    static const KernelTableCache cache;
+    const auto slot = static_cast<std::size_t>(requested);
+    return slot < kBackendSlots ? cache.tables[slot] : cache.tables[0];
 }
 
 } // namespace cyprisme::simd

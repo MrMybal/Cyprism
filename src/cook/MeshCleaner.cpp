@@ -315,17 +315,20 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
 
     // Optimize vertex cache, overdraw, and fetch locality
     if (settings.optimizeCacheAndFetch) {
-        for (const auto& sm : work.submeshes) {
-            std::vector<u32> subIdx(work.indices.begin() + sm.firstIndex,
-                                    work.indices.begin() + sm.firstIndex + sm.indexCount);
-            std::vector<u32> vcache(subIdx.size());
-            meshopt_optimizeVertexCache(vcache.data(), subIdx.data(), subIdx.size(),
-                                        work.positions.size());
-            std::vector<u32> overdraw(subIdx.size());
-            meshopt_optimizeOverdraw(overdraw.data(), vcache.data(), vcache.size(),
-                                     &work.positions[0].x, work.positions.size(), sizeof(Vec3),
-                                     1.05f);
-            std::copy(overdraw.begin(), overdraw.end(), work.indices.begin() + sm.firstIndex);
+        // Triangle reordering is skipped by cookMesh: meshlet building reorders triangles anyway.
+        if (settings.optimizeTriangleOrder) {
+            for (const auto& sm : work.submeshes) {
+                std::vector<u32> subIdx(work.indices.begin() + sm.firstIndex,
+                                        work.indices.begin() + sm.firstIndex + sm.indexCount);
+                std::vector<u32> vcache(subIdx.size());
+                meshopt_optimizeVertexCache(vcache.data(), subIdx.data(), subIdx.size(),
+                                            work.positions.size());
+                std::vector<u32> overdraw(subIdx.size());
+                meshopt_optimizeOverdraw(overdraw.data(), vcache.data(), vcache.size(),
+                                         &work.positions[0].x, work.positions.size(),
+                                         sizeof(Vec3), 1.05f);
+                std::copy(overdraw.begin(), overdraw.end(), work.indices.begin() + sm.firstIndex);
+            }
         }
 
         std::vector<unsigned int> fetchRemap(work.positions.size());

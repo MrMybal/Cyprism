@@ -30,9 +30,20 @@ public:
     /// Must be thread-safe if used with `AsyncPageLoader::startWorker()`.
     [[nodiscard]] virtual Status readRange(u64 offset, std::size_t size,
                                            MutableByteSpan dst) const = 0;
+
+    /// Optional zero-copy access for memory-resident backends (memory buffer, mmap): returns the
+    /// bytes of [offset, offset + size) if they stay valid for the backend lifetime, else empty.
+    /// When non-empty, the loader decodes straight from it and skips `readRange`'s copy.
+    [[nodiscard]] virtual ByteSpan viewRange(u64 offset, std::size_t size) const noexcept {
+        (void)offset;
+        (void)size;
+        return {};
+    }
 };
 
 /// Built-in zero-copy memory backend for in-memory `.cyprisme` buffers.
+/// The backend does NOT own `fileBytes`: the buffer must outlive the backend and every loader
+/// (and worker) using it.
 class MemoryPageIoBackend final : public IPageIoBackend {
 public:
     [[nodiscard]] static Result<std::shared_ptr<MemoryPageIoBackend>> create(ByteSpan fileBytes);
@@ -43,6 +54,7 @@ public:
 
     [[nodiscard]] Status readRange(u64 offset, std::size_t size,
                                    MutableByteSpan dst) const override;
+    [[nodiscard]] ByteSpan viewRange(u64 offset, std::size_t size) const noexcept override;
 
 private:
     MemoryPageIoBackend(ByteSpan bytes, u64 blobBase) noexcept
@@ -52,9 +64,15 @@ private:
     u64 blobBaseOffset_ = 0;
 };
 
-/// Built-in disk backend opening per-read file streams safely for background worker threads.
+/// Built-in disk backend. Keeps one OS file handle open and issues positional reads
+/// (`ReadFile` + OVERLAPPED offset on Windows, `pread` on POSIX): thread-safe, no per-read open.
 class FilePageIoBackend final : public IPageIoBackend {
 public:
+    ~FilePageIoBackend() override;
+
+    FilePageIoBackend(const FilePageIoBackend&) = delete;
+    FilePageIoBackend& operator=(const FilePageIoBackend&) = delete;
+
     [[nodiscard]] static Result<std::shared_ptr<FilePageIoBackend>> create(
         std::string_view filePath);
 
@@ -66,10 +84,10 @@ public:
                                    MutableByteSpan dst) const override;
 
 private:
-    FilePageIoBackend(std::string path, u64 blobBase)
-        : filePath_(std::move(path)), blobBaseOffset_(blobBase) {}
+    struct Impl;
+    FilePageIoBackend(std::unique_ptr<Impl> impl, u64 blobBase) noexcept;
 
-    std::string filePath_;
+    std::unique_ptr<Impl> impl_;
     u64 blobBaseOffset_ = 0;
 };
 
@@ -91,6 +109,7 @@ public:
 
     [[nodiscard]] Status readRange(u64 offset, std::size_t size,
                                    MutableByteSpan dst) const override;
+    [[nodiscard]] ByteSpan viewRange(u64 offset, std::size_t size) const noexcept override;
 
     /// Direct read-only view of the mapped `.cyprisme` file bytes.
     [[nodiscard]] ByteSpan mappedBytes() const noexcept {
@@ -133,10 +152,14 @@ public:
     /// Binds an I/O backend and asset page table metadata. Stops any running worker before rebinding.
     void initialize(std::shared_ptr<const IPageIoBackend> backend, const CyprismeAsset& asset);
 
-    /// Starts the background decode worker thread (idempotent).
+    /// Starts one background decode worker thread (idempotent). Same as `startWorkers(1)`.
     void startWorker();
 
-    /// Cleanly drains/stops the background worker thread.
+    /// Starts `workerCount` background decode threads (0 = hardware concurrency). Decoding is
+    /// CPU-bound, so several workers raise streaming throughput. Idempotent while running.
+    void startWorkers(u32 workerCount);
+
+    /// Cleanly drains/stops the background worker threads.
     void stopWorker();
 
     /// Enqueues a page load request (deduplicates already pending/in-flight requests).
@@ -162,9 +185,17 @@ private:
     struct InternalJob {
         PageLoadRequest req;
         StreamingPageDesc desc;
+        /// Dense slot of the page in `pageTable_` (indexes `inFlightMask_`).
+        u32 slot = 0;
+        /// Binding generation, so completions of a previous `initialize()` are dropped.
+        u64 generation = 0;
+        std::shared_ptr<const IPageIoBackend> backend;
+        PositionQuantizationMode posMode = PositionQuantizationMode::Unorm16;
     };
 
-    [[nodiscard]] PageLoadCompletion executeJob(const InternalJob& job) const;
+    [[nodiscard]] static PageLoadCompletion executeJob(const InternalJob& job);
+    void finishJob(const InternalJob& job, PageLoadCompletion&& comp);
+    [[nodiscard]] bool findSlot(u32 pageIndex, u32& slot) const noexcept;
     void workerLoop();
 
     std::shared_ptr<const IPageIoBackend> backend_;
@@ -177,7 +208,8 @@ private:
     std::vector<u8> inFlightMask_;
     std::vector<PageLoadCompletion> completed_;
     bool stopRequested_ = false;
-    std::thread worker_;
+    u64 generation_ = 0;
+    std::vector<std::thread> workers_;
 };
 
 } // namespace cyprisme

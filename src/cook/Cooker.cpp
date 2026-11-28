@@ -1,24 +1,73 @@
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/DagBuilder.h"
+#include "cyprisme/cook/ParallelFor.h"
 #include "cyprisme/cook/ProxyBuilder.h"
 #include "cyprisme/cook/RtPreparer.h"
 #include "cyprisme/cook/SkeletalCooker.h"
 #include "cyprisme/cook/Writer.h"
 #include "cyprisme/core/Hash.h"
 
+#include <future>
 #include <numeric>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace cyprisme {
+namespace {
+
+struct ProxyResults {
+    std::optional<Result<ProxyMeshData>> collision;
+    std::optional<Result<ProxyMeshData>> visibility;
+};
+
+[[nodiscard]] ProxyResults buildProxies(const CleanedMesh& cleaned, const CookSettings& settings) {
+    ProxyResults out{};
+    if (settings.buildCollisionProxy) {
+        ProxyBuildSettings pCfg{};
+        pCfg.targetTriangleRatio = settings.collisionProxyTargetRatio;
+        pCfg.targetError = settings.collisionProxyTargetError;
+        pCfg.preserveAlphaTestUvs = false;
+        out.collision.emplace(buildCollisionProxy(cleaned, pCfg));
+    }
+    if (settings.buildVisibilityProxy) {
+        ProxyBuildSettings pCfg{};
+        pCfg.targetTriangleRatio = settings.visibilityProxyTargetRatio;
+        pCfg.targetError = settings.visibilityProxyTargetError;
+        pCfg.preserveAlphaTestUvs = true;
+        out.visibility.emplace(buildVisibilityProxy(cleaned, pCfg));
+    }
+    return out;
+}
+
+} // namespace
 
 Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings) {
-    auto cleanedRes = cleanMesh(input, settings.clean);
+    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+
+    // Triangle reordering for the post-transform vertex cache is pointless here: meshlet building
+    // reorders triangles and page packing reindexes vertices per page.
+    CleanSettings cleanCfg = settings.clean;
+    cleanCfg.optimizeTriangleOrder = false;
+    auto cleanedRes = cleanMesh(input, cleanCfg);
     if (!cleanedRes) {
         return cleanedRes.status();
     }
     CleanedMesh cleaned = cleanedRes.takeValue();
 
-    auto builtRes = buildMeshlets(cleaned, settings.meshlet);
+    // Proxies only depend on the cleaned mesh: build them concurrently with meshlets/DAG.
+    const bool wantProxies = settings.buildCollisionProxy || settings.buildVisibilityProxy;
+    std::future<ProxyResults> proxyFuture;
+    ProxyResults proxies{};
+    if (wantProxies && workers > 1u) {
+        proxyFuture = std::async(std::launch::async,
+                                 [&cleaned, &settings]() { return buildProxies(cleaned, settings); });
+    }
+    // Any early return below waits for the proxy task in the future's destructor.
+
+    MeshletBuildSettings meshletCfg = settings.meshlet;
+    meshletCfg.workerThreadCount = workers;
+    auto builtRes = buildMeshlets(cleaned, meshletCfg);
     if (!builtRes) {
         return builtRes.status();
     }
@@ -35,7 +84,6 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     asset.maxLodLevel = 0u;
     asset.materials = cleaned.mesh.materials;
     asset.submeshes = std::move(built.submeshes);
-    asset.userChunks = cleaned.mesh.userChunks;
 
     MeshFlags flags = MeshFlags::None;
     if (!cleaned.mesh.normals.empty()) flags |= MeshFlags::HasNormals;
@@ -51,8 +99,9 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
         DagBuildSettings dagCfg{};
         dagCfg.meshlet = settings.meshlet;
         dagCfg.targetPageSizeBytes = settings.targetPageSizeBytes;
+        dagCfg.workerThreadCount = workers;
         auto dagRes =
-            buildClusterDag(cleaned, built, asset.quantization, flags, dagCfg);
+            buildClusterDag(cleaned, std::move(built), asset.quantization, flags, dagCfg);
         if (!dagRes) {
             return dagRes.status();
         }
@@ -73,6 +122,7 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
         if (!pageRes) {
             return pageRes.status();
         }
+        built.clusters = {};
         asset.pages.push_back(pageRes.takeValue());
 
         StreamingPageDesc desc{};
@@ -104,35 +154,30 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
         }
     }
 
-    if (settings.buildCollisionProxy) {
-        ProxyBuildSettings pCfg{};
-        pCfg.targetTriangleRatio = settings.collisionProxyTargetRatio;
-        pCfg.targetError = settings.collisionProxyTargetError;
-        pCfg.preserveAlphaTestUvs = false;
-        auto colRes = buildCollisionProxy(cleaned, pCfg);
-        if (!colRes) {
-            return colRes.status();
+    if (wantProxies) {
+        proxies = proxyFuture.valid() ? proxyFuture.get() : buildProxies(cleaned, settings);
+    }
+    if (proxies.collision) {
+        if (!*proxies.collision) {
+            return proxies.collision->status();
         }
-        asset.collisionProxy = colRes.takeValue();
+        asset.collisionProxy = proxies.collision->takeValue();
         if (!asset.collisionProxy.empty()) {
             asset.meshFlags |= MeshFlags::HasCollisionProxy;
         }
     }
-
-    if (settings.buildVisibilityProxy) {
-        ProxyBuildSettings pCfg{};
-        pCfg.targetTriangleRatio = settings.visibilityProxyTargetRatio;
-        pCfg.targetError = settings.visibilityProxyTargetError;
-        pCfg.preserveAlphaTestUvs = true;
-        auto visRes = buildVisibilityProxy(cleaned, pCfg);
-        if (!visRes) {
-            return visRes.status();
+    if (proxies.visibility) {
+        if (!*proxies.visibility) {
+            return proxies.visibility->status();
         }
-        asset.visibilityProxy = visRes.takeValue();
+        asset.visibilityProxy = proxies.visibility->takeValue();
         if (!asset.visibilityProxy.empty()) {
             asset.meshFlags |= MeshFlags::HasVisibilityProxy;
         }
     }
+
+    // Nothing reads the cleaned mesh any more: move instead of copying user payloads.
+    asset.userChunks = std::move(cleaned.mesh.userChunks);
 
     CookedResult result{};
     result.asset = std::move(asset);

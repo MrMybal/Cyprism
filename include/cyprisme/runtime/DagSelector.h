@@ -41,17 +41,21 @@ struct DagSelectionScratch {
     std::vector<SelectedClusterRef> selectedClusters;
     std::vector<u32> requestedPages;
     std::vector<u8> requestedPageSeen;
+    /// Dense `pageIndex -> resident page` table rebuilt per call (O(pages), replaces linear lookups).
+    std::vector<const MeshletPageData*> pageLookup;
 
     void reserveForAsset(const CyprismeAsset& asset) {
         selectedClusters.reserve(asset.dagNodes.size());
         requestedPages.reserve(asset.pageTable.size());
         requestedPageSeen.reserve(asset.pageTable.size());
+        pageLookup.reserve(asset.pageTable.size());
     }
 
     void clear() noexcept {
         selectedClusters.clear();
         requestedPages.clear();
         requestedPageSeen.clear();
+        pageLookup.clear();
     }
 };
 

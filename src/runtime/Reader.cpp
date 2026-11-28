@@ -4,12 +4,18 @@
 #include "detail/BinaryCodec.h"
 #include "meshoptimizer.h"
 
+#include <bit>
 #include <cstring>
 #include <fstream>
 #include <string>
 
 namespace cyprisme {
 namespace {
+
+/// True when [offset, offset + size) lies inside [0, limit) without u64 wrap-around.
+[[nodiscard]] constexpr bool rangeFits(u64 offset, u64 size, u64 limit) noexcept {
+    return offset <= limit && size <= limit - offset;
+}
 
 [[nodiscard]] const SectionDirectoryEntry* findSection(
     const std::vector<SectionDirectoryEntry>& sections, SectionType type) noexcept {
@@ -69,23 +75,25 @@ namespace {
     return Status::ok();
 }
 
-[[nodiscard]] Result<MeshletPageData> decodePageBlob(ByteSpan blob,
-                                                     const StreamingPageDesc& desc,
-                                                     PositionQuantizationMode expectedPosMode,
-                                                     bool skipShadingAttributes) {
-    if (desc.pageHash64 != 0u) {
-        const u64 computed = hash64(blob);
-        if (computed != desc.pageHash64) {
-            return Result<MeshletPageData>::error(StatusCode::ChecksumMismatch,
-                                                  "Streaming page hash mismatch");
-        }
-    }
+[[nodiscard]] constexpr bool hostIsLittleEndian() noexcept {
+    return std::endian::native == std::endian::little;
+}
 
+/// Page header plus the byte ranges of every encoded stream (no decoding, no allocation).
+struct ParsedPageBlob {
+    PageBlobLayout layout{};
+    ByteSpan meshletBytes;
+    ByteSpan positions;
+    ByteSpan attributes;
+    ByteSpan extraAttributes;
+    ByteSpan skinWeights;
+    ByteSpan meshletVertices;
+    ByteSpan meshletTriangles;
+};
+
+[[nodiscard]] Status parsePageBlob(ByteSpan blob, ParsedPageBlob& out) {
     detail::ByteReader r(blob);
-    MeshletPageData page{};
-    u32 meshletCount = 0;
-    u32 meshletVertexRefCount = 0;
-    u32 meshletTriByteCount = 0;
+    auto& L = out.layout;
     u8 streamMask = 0;
     u8 posModeRaw = 0;
     u16 reserved = 0;
@@ -96,139 +104,242 @@ namespace {
     u32 mVertEncSize = 0;
     u32 mTriSize = 0;
 
-    if (!r.readU32(page.pageIndex) || !r.readU32(page.flags) || !r.readU32(page.lodMin) ||
-        !r.readU32(page.lodMax) || !r.readU32(page.vertexCount) || !r.readU32(meshletCount) ||
-        !r.readU32(meshletVertexRefCount) || !r.readU32(meshletTriByteCount) ||
+    if (!r.readU32(L.pageIndex) || !r.readU32(L.flags) || !r.readU32(L.lodMin) ||
+        !r.readU32(L.lodMax) || !r.readU32(L.vertexCount) || !r.readU32(L.meshletCount) ||
+        !r.readU32(L.meshletVertexCount) || !r.readU32(L.meshletTriangleByteCount) ||
         !r.readU8(streamMask) || !r.readU8(posModeRaw) || !r.readU16(reserved) ||
         !r.readU32(posEncSize) || !r.readU32(attrEncSize) || !r.readU32(extraEncSize) ||
         !r.readU32(skinEncSize) || !r.readU32(mVertEncSize) || !r.readU32(mTriSize)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated page header");
+        return Status::error(StatusCode::CorruptData, "Truncated page header");
     }
+    L.positionMode = static_cast<PositionQuantizationMode>(posModeRaw);
+    L.hasAttributes = (streamMask & 1u) != 0u;
+    L.hasExtraAttributes = (streamMask & 2u) != 0u;
+    L.hasSkinning = (streamMask & 4u) != 0u;
 
-    if (static_cast<PositionQuantizationMode>(posModeRaw) != expectedPosMode) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                              "Page position quantization mode mismatch");
+    const u64 meshletBytes = static_cast<u64>(L.meshletCount) * sizeof(gpu::GpuMeshlet);
+    if (meshletBytes > r.remaining() ||
+        !r.readSpan(static_cast<std::size_t>(meshletBytes), out.meshletBytes)) {
+        return Status::error(StatusCode::CorruptData, "Truncated page meshlets");
     }
+    if (!r.readSpan(posEncSize, out.positions)) {
+        return Status::error(StatusCode::CorruptData, "Truncated position stream");
+    }
+    if (!r.readSpan(attrEncSize, out.attributes)) {
+        return Status::error(StatusCode::CorruptData, "Truncated attribute stream");
+    }
+    if (!r.readSpan(extraEncSize, out.extraAttributes)) {
+        return Status::error(StatusCode::CorruptData, "Truncated extra attribute stream");
+    }
+    if (!r.readSpan(skinEncSize, out.skinWeights)) {
+        return Status::error(StatusCode::CorruptData, "Truncated skin stream");
+    }
+    if (!r.readSpan(mVertEncSize, out.meshletVertices)) {
+        return Status::error(StatusCode::CorruptData, "Truncated meshlet vertex refs");
+    }
+    if (!r.readSpan(mTriSize, out.meshletTriangles) || mTriSize != L.meshletTriangleByteCount) {
+        return Status::error(StatusCode::CorruptData, "Truncated meshlet triangles");
+    }
+    return Status::ok();
+}
 
-    page.hasAttributes = (streamMask & 1u) != 0u;
-    page.hasExtraAttributes = (streamMask & 2u) != 0u;
-    page.hasSkinning = (streamMask & 4u) != 0u;
+[[nodiscard]] std::size_t positionStride(PositionQuantizationMode mode) noexcept {
+    switch (mode) {
+    case PositionQuantizationMode::Float32:
+        return sizeof(gpu::GpuPositionFloat4);
+    case PositionQuantizationMode::Unorm16:
+        return sizeof(gpu::GpuPositionQuantized);
+    case PositionQuantizationMode::Unorm21:
+        return sizeof(gpu::GpuPositionQuantized21);
+    }
+    return 0;
+}
 
-    page.meshlets.resize(meshletCount);
-    for (u32 i = 0; i < meshletCount; ++i) {
-        if (!r.readGpuMeshlet(page.meshlets[i])) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Truncated page meshlets");
+/// Validates the hash and header/descriptor consistency, then parses the stream ranges.
+[[nodiscard]] Status preparePageBlob(ByteSpan blob, const StreamingPageDesc& desc,
+                                     PositionQuantizationMode expectedPosMode,
+                                     ParsedPageBlob& parsed) {
+    if (desc.pageHash64 != 0u) {
+        const u64 computed = hash64(blob);
+        if (computed != desc.pageHash64) {
+            return Status::error(StatusCode::ChecksumMismatch, "Streaming page hash mismatch");
+        }
+    }
+    if (Status st = parsePageBlob(blob, parsed); !st) {
+        return st;
+    }
+    if (parsed.layout.positionMode != expectedPosMode) {
+        return Status::error(StatusCode::CorruptData, "Page position quantization mode mismatch");
+    }
+    if (parsed.layout.pageIndex != desc.pageIndex) {
+        return Status::error(StatusCode::CorruptData,
+                             "Page header index does not match its descriptor");
+    }
+    return Status::ok();
+}
+
+template <typename Elem>
+[[nodiscard]] Status decodeVertexStream(std::span<Elem> target, ByteSpan src, bool present,
+                                        u32 vertexCount, const char* what) {
+    if (target.empty() || !present || vertexCount == 0u) {
+        return Status::ok();
+    }
+    if (target.size() < vertexCount) {
+        return Status::error(StatusCode::InvalidArgument, what);
+    }
+    if (meshopt_decodeVertexBuffer(target.data(), vertexCount, sizeof(Elem), src.data(),
+                                   src.size()) != 0) {
+        return Status::error(StatusCode::CorruptData, what);
+    }
+    return Status::ok();
+}
+
+/// Decodes every requested stream of `parsed` into caller-owned memory. Empty targets are skipped.
+[[nodiscard]] Status decodeParsedPage(const ParsedPageBlob& parsed, const PageDecodeTargets& t) {
+    const auto& L = parsed.layout;
+
+    if (!t.meshlets.empty()) {
+        if (t.meshlets.size() < L.meshletCount) {
+            return Status::error(StatusCode::InvalidArgument, "Meshlet target too small");
+        }
+        if constexpr (hostIsLittleEndian()) {
+            // The on-disk meshlet record is the little-endian image of `GpuMeshlet` (64 bytes).
+            if (L.meshletCount > 0u) {
+                std::memcpy(t.meshlets.data(), parsed.meshletBytes.data(),
+                            parsed.meshletBytes.size());
+            }
+        } else {
+            detail::ByteReader mr(parsed.meshletBytes);
+            for (u32 i = 0; i < L.meshletCount; ++i) {
+                if (!mr.readGpuMeshlet(t.meshlets[i])) {
+                    return Status::error(StatusCode::CorruptData, "Truncated page meshlets");
+                }
+            }
+        }
+        // Bounds-check meshlet slices once here so consumers can index them without checks.
+        for (u32 i = 0; i < L.meshletCount; ++i) {
+            const auto& m = t.meshlets[i];
+            if (static_cast<u64>(m.vertexOffset) + m.vertexCount > L.meshletVertexCount ||
+                static_cast<u64>(m.triangleOffset) + static_cast<u64>(m.triangleCount) * 3u >
+                    L.meshletTriangleByteCount) {
+                return Status::error(StatusCode::CorruptData, "Meshlet slice out of bounds");
+            }
         }
     }
 
-    // 1. Decode positions
-    ByteSpan posSpan;
-    if (!r.readSpan(posEncSize, posSpan)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated position stream");
+    if (!t.positions.empty() && L.vertexCount > 0u) {
+        const std::size_t stride = positionStride(L.positionMode);
+        if (stride == 0u || t.positions.size() < static_cast<u64>(L.vertexCount) * stride) {
+            return Status::error(StatusCode::InvalidArgument, "Position target too small");
+        }
+        if (meshopt_decodeVertexBuffer(t.positions.data(), L.vertexCount, stride,
+                                       parsed.positions.data(), parsed.positions.size()) != 0) {
+            return Status::error(StatusCode::CorruptData, "Failed to decode position vertex stream");
+        }
     }
-    if (page.vertexCount > 0u) {
-        int rc = -1;
-        switch (expectedPosMode) {
+
+    if (Status st = decodeVertexStream(t.attributes, parsed.attributes, L.hasAttributes,
+                                       L.vertexCount, "Failed to decode attribute stream");
+        !st) {
+        return st;
+    }
+    if (Status st = decodeVertexStream(t.attributesExtra, parsed.extraAttributes,
+                                       L.hasExtraAttributes, L.vertexCount,
+                                       "Failed to decode extra attribute stream");
+        !st) {
+        return st;
+    }
+    if (Status st = decodeVertexStream(t.skinWeights, parsed.skinWeights, L.hasSkinning,
+                                       L.vertexCount, "Failed to decode skin stream");
+        !st) {
+        return st;
+    }
+
+    if (!t.meshletVertices.empty() && L.meshletVertexCount > 0u) {
+        if (t.meshletVertices.size() < L.meshletVertexCount) {
+            return Status::error(StatusCode::InvalidArgument, "Meshlet vertex target too small");
+        }
+        if (meshopt_decodeIndexSequence(t.meshletVertices.data(), L.meshletVertexCount,
+                                        sizeof(u32), parsed.meshletVertices.data(),
+                                        parsed.meshletVertices.size()) != 0) {
+            return Status::error(StatusCode::CorruptData, "Failed to decode meshlet vertex refs");
+        }
+    }
+
+    if (!t.meshletTriangles.empty() && L.meshletTriangleByteCount > 0u) {
+        if (t.meshletTriangles.size() < L.meshletTriangleByteCount) {
+            return Status::error(StatusCode::InvalidArgument, "Meshlet triangle target too small");
+        }
+        std::memcpy(t.meshletTriangles.data(), parsed.meshletTriangles.data(),
+                    L.meshletTriangleByteCount);
+    }
+    return Status::ok();
+}
+
+template <typename T>
+[[nodiscard]] MutableByteSpan asBytes(std::vector<T>& v) noexcept {
+    return {reinterpret_cast<u8*>(v.data()), v.size() * sizeof(T)};
+}
+
+[[nodiscard]] Result<MeshletPageData> decodePageBlob(ByteSpan blob,
+                                                     const StreamingPageDesc& desc,
+                                                     PositionQuantizationMode expectedPosMode,
+                                                     bool skipShadingAttributes) {
+    ParsedPageBlob parsed{};
+    if (Status st = preparePageBlob(blob, desc, expectedPosMode, parsed); !st) {
+        return st;
+    }
+    const auto& L = parsed.layout;
+
+    MeshletPageData page{};
+    page.pageIndex = L.pageIndex;
+    page.flags = L.flags;
+    page.lodMin = L.lodMin;
+    page.lodMax = L.lodMax;
+    page.vertexCount = L.vertexCount;
+    page.hasAttributes = L.hasAttributes && !skipShadingAttributes;
+    page.hasExtraAttributes = L.hasExtraAttributes && !skipShadingAttributes;
+    page.hasSkinning = L.hasSkinning;
+
+    PageDecodeTargets targets{};
+    page.meshlets.resize(L.meshletCount);
+    targets.meshlets = page.meshlets;
+    if (L.vertexCount > 0u) {
+        switch (L.positionMode) {
         case PositionQuantizationMode::Float32:
-            page.positionsFloat.resize(page.vertexCount);
-            rc = meshopt_decodeVertexBuffer(page.positionsFloat.data(), page.vertexCount,
-                                            sizeof(gpu::GpuPositionFloat4), posSpan.data(),
-                                            posSpan.size());
+            page.positionsFloat.resize(L.vertexCount);
+            targets.positions = asBytes(page.positionsFloat);
             break;
         case PositionQuantizationMode::Unorm16:
-            page.positionsQ16.resize(page.vertexCount);
-            rc = meshopt_decodeVertexBuffer(page.positionsQ16.data(), page.vertexCount,
-                                            sizeof(gpu::GpuPositionQuantized), posSpan.data(),
-                                            posSpan.size());
+            page.positionsQ16.resize(L.vertexCount);
+            targets.positions = asBytes(page.positionsQ16);
             break;
         case PositionQuantizationMode::Unorm21:
-            page.positionsQ21.resize(page.vertexCount);
-            rc = meshopt_decodeVertexBuffer(page.positionsQ21.data(), page.vertexCount,
-                                            sizeof(gpu::GpuPositionQuantized21), posSpan.data(),
-                                            posSpan.size());
+            page.positionsQ21.resize(L.vertexCount);
+            targets.positions = asBytes(page.positionsQ21);
             break;
         }
-        if (rc != 0) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Failed to decode position vertex stream");
+        if (page.hasAttributes) {
+            page.attributes.resize(L.vertexCount);
+            targets.attributes = page.attributes;
+        }
+        if (page.hasExtraAttributes) {
+            page.attributesExtra.resize(L.vertexCount);
+            targets.attributesExtra = page.attributesExtra;
+        }
+        if (page.hasSkinning) {
+            page.skinWeights.resize(L.vertexCount);
+            targets.skinWeights = page.skinWeights;
         }
     }
+    page.meshletVertices.resize(L.meshletVertexCount);
+    targets.meshletVertices = page.meshletVertices;
+    page.meshletTriangles.resize(L.meshletTriangleByteCount);
+    targets.meshletTriangles = page.meshletTriangles;
 
-    // 2. Decode attributes (or skip on position-only path)
-    ByteSpan attrSpan;
-    if (!r.readSpan(attrEncSize, attrSpan)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                              "Truncated attribute stream");
+    if (Status st = decodeParsedPage(parsed, targets); !st) {
+        return st;
     }
-    if (!skipShadingAttributes && page.hasAttributes && page.vertexCount > 0u) {
-        page.attributes.resize(page.vertexCount);
-        if (meshopt_decodeVertexBuffer(page.attributes.data(), page.vertexCount,
-                                       sizeof(gpu::GpuVertexAttribQuantized), attrSpan.data(),
-                                       attrSpan.size()) != 0) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Failed to decode attribute stream");
-        }
-    } else if (skipShadingAttributes) {
-        page.hasAttributes = false;
-    }
-
-    // 3. Decode extra attributes
-    ByteSpan extraSpan;
-    if (!r.readSpan(extraEncSize, extraSpan)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                              "Truncated extra attribute stream");
-    }
-    if (!skipShadingAttributes && page.hasExtraAttributes && page.vertexCount > 0u) {
-        page.attributesExtra.resize(page.vertexCount);
-        if (meshopt_decodeVertexBuffer(page.attributesExtra.data(), page.vertexCount,
-                                       sizeof(gpu::GpuVertexAttribExtra), extraSpan.data(),
-                                       extraSpan.size()) != 0) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Failed to decode extra attribute stream");
-        }
-    } else if (skipShadingAttributes) {
-        page.hasExtraAttributes = false;
-    }
-
-    // 4. Decode skinning stream
-    ByteSpan skinSpan;
-    if (!r.readSpan(skinEncSize, skinSpan)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Truncated skin stream");
-    }
-    if (page.hasSkinning && page.vertexCount > 0u) {
-        page.skinWeights.resize(page.vertexCount);
-        if (meshopt_decodeVertexBuffer(page.skinWeights.data(), page.vertexCount,
-                                       sizeof(gpu::GpuSkinWeights), skinSpan.data(),
-                                       skinSpan.size()) != 0) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Failed to decode skin stream");
-        }
-    }
-
-    // 5. Decode meshlet vertex references
-    ByteSpan mVertSpan;
-    if (!r.readSpan(mVertEncSize, mVertSpan)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                              "Truncated meshlet vertex refs");
-    }
-    if (meshletVertexRefCount > 0u) {
-        page.meshletVertices.resize(meshletVertexRefCount);
-        if (meshopt_decodeIndexSequence(page.meshletVertices.data(), meshletVertexRefCount,
-                                        sizeof(u32), mVertSpan.data(), mVertSpan.size()) != 0) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                                  "Failed to decode meshlet vertex refs");
-        }
-    }
-
-    // 6. Copy meshlet triangle local indices
-    ByteSpan mTriSpan;
-    if (!r.readSpan(mTriSize, mTriSpan) || mTriSize != meshletTriByteCount) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData,
-                                              "Truncated meshlet triangles");
-    }
-    page.meshletTriangles.assign(mTriSpan.begin(), mTriSpan.end());
-
     return page;
 }
 
@@ -281,7 +392,7 @@ Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
         return Result<FileHeaderInfo>::error(StatusCode::UnsupportedVersion,
                                              "Unsupported Cyprisme major format version");
     }
-    if (info.totalFileSize > bytes.size()) {
+    if (info.totalFileSize < kCyprismeHeaderSize || info.totalFileSize > bytes.size()) {
         return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
                                              "Buffer smaller than declared totalFileSize");
     }
@@ -303,7 +414,7 @@ Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
                                                  "Truncated section directory entry");
         }
         info.sections[i].type = static_cast<SectionType>(typeRaw);
-        if (info.sections[i].offset + info.sections[i].size > bytes.size()) {
+        if (!rangeFits(info.sections[i].offset, info.sections[i].size, info.totalFileSize)) {
             return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
                                                  "Section range exceeds file size");
         }
@@ -452,7 +563,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 if (options.loadRootPageOnly && !desc.isRootPage() && desc.pageIndex != 0u) {
                     continue;
                 }
-                if (desc.blobOffset + desc.compressedSize > blobSec->size) {
+                if (!rangeFits(desc.blobOffset, desc.compressedSize, blobSec->size)) {
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Page blob range out of bounds");
                 }
@@ -674,6 +785,24 @@ Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath, const Read
     return readCyprismeFromMemory(bytesRes.value(), options);
 }
 
+Result<PageBlobLayout> inspectCyprismePageBlob(ByteSpan compressedPageBytes) {
+    ParsedPageBlob parsed{};
+    if (Status st = parsePageBlob(compressedPageBytes, parsed); !st) {
+        return st;
+    }
+    return parsed.layout;
+}
+
+Status decodeCyprismePageBlobInto(ByteSpan compressedPageBytes, const StreamingPageDesc& desc,
+                                  PositionQuantizationMode expectedPosMode,
+                                  const PageDecodeTargets& targets) {
+    ParsedPageBlob parsed{};
+    if (Status st = preparePageBlob(compressedPageBytes, desc, expectedPosMode, parsed); !st) {
+        return st;
+    }
+    return decodeParsedPage(parsed, targets);
+}
+
 Result<MeshletPageData> decodeCyprismePageBlob(ByteSpan compressedPageBytes,
                                                const StreamingPageDesc& desc,
                                                PositionQuantizationMode expectedPosMode,
@@ -693,17 +822,11 @@ Result<MeshletPageData> readCyprismePageFromMemory(ByteSpan fileBytes, const Cyp
                                               "Missing StreamingPagesBlob section");
     }
 
-    const StreamingPageDesc* desc = nullptr;
-    for (const auto& entry : asset.pageTable) {
-        if (entry.pageIndex == pageIndex) {
-            desc = &entry;
-            break;
-        }
-    }
+    const StreamingPageDesc* desc = asset.findPageDesc(pageIndex);
     if (!desc) {
         return Result<MeshletPageData>::error(StatusCode::NotFound, "Page index not found");
     }
-    if (desc->blobOffset + desc->compressedSize > blobSec->size) {
+    if (!rangeFits(desc->blobOffset, desc->compressedSize, blobSec->size)) {
         return Result<MeshletPageData>::error(StatusCode::CorruptData,
                                               "Page offset exceeds StreamingPagesBlob");
     }
@@ -767,17 +890,11 @@ Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath,
         return Result<MeshletPageData>::error(StatusCode::NotFound, "No StreamingPagesBlob");
     }
 
-    const StreamingPageDesc* desc = nullptr;
-    for (const auto& entry : asset.pageTable) {
-        if (entry.pageIndex == pageIndex) {
-            desc = &entry;
-            break;
-        }
-    }
+    const StreamingPageDesc* desc = asset.findPageDesc(pageIndex);
     if (!desc) {
         return Result<MeshletPageData>::error(StatusCode::NotFound, "Page index not found");
     }
-    if (desc->blobOffset + desc->compressedSize > blobSectionSize) {
+    if (!rangeFits(desc->blobOffset, desc->compressedSize, blobSectionSize)) {
         return Result<MeshletPageData>::error(StatusCode::CorruptData, "Page range invalid");
     }
 

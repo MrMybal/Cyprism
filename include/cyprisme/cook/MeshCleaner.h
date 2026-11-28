@@ -43,6 +43,10 @@ struct CleanSettings {
     bool generateMissingTangents = true;
     bool weldVertices = true;
     bool optimizeCacheAndFetch = true;
+    /// When `optimizeCacheAndFetch` is set, also reorder triangles for post-transform vertex cache
+    /// and overdraw. Useless when the mesh is clusterized afterwards (meshlet building reorders
+    /// triangles), so `cookMesh` disables it; keep it for direct index-buffer rendering.
+    bool optimizeTriangleOrder = true;
     float degenerateAreaEpsilon = 1e-12f;
     float normalCreaseAngleRadians = 1.04719755f; // 60 degrees
 };

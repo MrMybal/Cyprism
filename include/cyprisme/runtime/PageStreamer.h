@@ -59,6 +59,13 @@ private:
     std::vector<u64> pageSizes_;
     std::vector<u64> lastUsedFrame_;
     u64 residentBytes_ = 0;
+
+    // Per-frame scratch reused across `planFrame` calls (no per-frame O(P) scans or allocations
+    // beyond the returned plan).
+    std::vector<u32> pinnedList_;
+    std::vector<u8> mark_;
+    std::vector<u32> missing_;
+    std::vector<u32> candidates_;
 };
 
 } // namespace cyprisme

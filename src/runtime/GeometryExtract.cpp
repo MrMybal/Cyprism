@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <map>
-#include <tuple>
 #include <vector>
 
 namespace cyprisme {
@@ -15,17 +13,108 @@ struct WeldKey {
     i64 y = 0;
     i64 z = 0;
 
-    bool operator<(const WeldKey& o) const noexcept {
-        return std::tie(x, y, z) < std::tie(o.x, o.y, o.z);
+    bool operator==(const WeldKey& o) const noexcept {
+        return x == o.x && y == o.y && z == o.z;
     }
 };
 
+/// Open-addressing weld table (linear probing, power-of-two capacity). Ids are assigned in
+/// first-insertion order, exactly like the previous ordered map, at O(1) per lookup.
+class WeldTable {
+public:
+    void reserve(std::size_t expectedKeys) {
+        std::size_t cap = 64u;
+        while (cap < expectedKeys * 2u) {
+            cap <<= 1u;
+        }
+        if (cap > slots_.size()) {
+            rehash(cap);
+        }
+    }
+
+    /// Returns the id stored for `key`, inserting `newId` if absent (`inserted` reports which).
+    u32 findOrInsert(const WeldKey& key, u32 newId, bool& inserted) {
+        if ((count_ + 1u) * 2u > slots_.size()) {
+            rehash(slots_.empty() ? 64u : slots_.size() * 2u);
+        }
+        const std::size_t mask = slots_.size() - 1u;
+        std::size_t i = hashKey(key) & mask;
+        while (true) {
+            Slot& slot = slots_[i];
+            if (slot.id == kEmpty) {
+                slot.key = key;
+                slot.id = newId;
+                ++count_;
+                inserted = true;
+                return newId;
+            }
+            if (slot.key == key) {
+                inserted = false;
+                return slot.id;
+            }
+            i = (i + 1u) & mask;
+        }
+    }
+
+private:
+    static constexpr u32 kEmpty = 0xFFFFFFFFu;
+    struct Slot {
+        WeldKey key{};
+        u32 id = kEmpty;
+    };
+
+    static std::size_t hashKey(const WeldKey& k) noexcept {
+        u64 h = static_cast<u64>(k.x) * 0x9E3779B97F4A7C15ull;
+        h ^= static_cast<u64>(k.y) * 0xC2B2AE3D27D4EB4Full + (h << 6u) + (h >> 2u);
+        h ^= static_cast<u64>(k.z) * 0x165667B19E3779F9ull + (h << 6u) + (h >> 2u);
+        h ^= h >> 29u;
+        return static_cast<std::size_t>(h);
+    }
+
+    void rehash(std::size_t newCap) {
+        std::vector<Slot> old = std::move(slots_);
+        slots_.assign(newCap, Slot{});
+        count_ = 0;
+        for (const Slot& s : old) {
+            if (s.id != kEmpty) {
+                bool ins = false;
+                (void)findOrInsert(s.key, s.id, ins);
+            }
+        }
+    }
+
+    std::vector<Slot> slots_;
+    std::size_t count_ = 0;
+};
+
+/// Exactly `std::llround` (round half away from zero) for |x| < 2^63, without the library call
+/// (this runs 3x per triangle corner). `x - trunc(x)` is exact in double, so ties match bit-for-bit.
+[[nodiscard]] inline i64 roundHalfAwayFromZero(double x) noexcept {
+    if (!(std::fabs(x) < 9.2e18)) {
+        return static_cast<i64>(std::llround(x)); // NaN / out of range: keep library behavior
+    }
+    i64 i = static_cast<i64>(x); // truncates toward zero
+    const double frac = x - static_cast<double>(i);
+    if (frac >= 0.5) {
+        ++i;
+    } else if (frac <= -0.5) {
+        --i;
+    }
+    return i;
+}
+
 [[nodiscard]] WeldKey makeWeldKey(const Vec3& p, double invEps) noexcept {
     return {
-        static_cast<i64>(std::llround(static_cast<double>(p.x) * invEps)),
-        static_cast<i64>(std::llround(static_cast<double>(p.y) * invEps)),
-        static_cast<i64>(std::llround(static_cast<double>(p.z) * invEps)),
+        roundHalfAwayFromZero(static_cast<double>(p.x) * invEps),
+        roundHalfAwayFromZero(static_cast<double>(p.y) * invEps),
+        roundHalfAwayFromZero(static_cast<double>(p.z) * invEps),
     };
+}
+
+[[nodiscard]] const MeshletPageData* residentPage(const CyprismeAsset& asset,
+                                                 const std::vector<const MeshletPageData*>& lut,
+                                                 u32 pageIndex) noexcept {
+    return pageIndex < lut.size() ? lut[pageIndex] : asset.findResidentPage(pageIndex);
 }
 
 struct ClusterSelectionItem {
@@ -38,11 +127,13 @@ struct ClusterSelectionItem {
     std::vector<ClusterSelectionItem> items;
     const u32 clampedLod = std::min(targetLod, asset.maxLodLevel);
     if (!asset.dagNodes.empty()) {
+        std::vector<const MeshletPageData*> lut;
+        buildResidentPageLookup(asset, lut);
         for (const auto& node : asset.dagNodes) {
             if (node.lodLevel != clampedLod) {
                 continue;
             }
-            const auto* page = asset.findResidentPage(node.pageIndex);
+            const auto* page = residentPage(asset, lut, node.pageIndex);
             if (!page || node.childOffset >= page->meshlets.size()) {
                 continue;
             }
@@ -64,10 +155,12 @@ struct ClusterSelectionItem {
         return collectClustersAtLod(asset, 0u);
     }
     std::vector<ClusterSelectionItem> items;
+    std::vector<const MeshletPageData*> lut;
+    buildResidentPageLookup(asset, lut);
     const float tau = std::max(0.0f, maxGeometricError);
     for (const auto& node : asset.dagNodes) {
         if (node.error <= tau && node.parentError > tau) {
-            const auto* page = asset.findResidentPage(node.pageIndex);
+            const auto* page = residentPage(asset, lut, node.pageIndex);
             if (page && node.childOffset < page->meshlets.size()) {
                 items.push_back({page, node.childOffset});
             }
@@ -93,19 +186,33 @@ struct ClusterSelectionItem {
     candidateErrors.erase(std::unique(candidateErrors.begin(), candidateErrors.end()),
                           candidateErrors.end());
 
-    std::vector<ClusterSelectionItem> best;
-    for (float err : candidateErrors) {
-        auto cut = collectClustersByDagError(asset, err);
+    // Cut triangle count is non-increasing in the error threshold, so binary-search the finest
+    // threshold that fits instead of rebuilding a full cut for every candidate (O(N log N)).
+    std::vector<const MeshletPageData*> lut;
+    buildResidentPageLookup(asset, lut);
+    const auto cutTriangles = [&](float tau) noexcept {
         u64 tris = 0;
-        for (const auto& item : cut) {
-            tris += item.page->meshlets[item.localMeshletIndex].triangleCount;
+        for (const auto& node : asset.dagNodes) {
+            if (node.error <= tau && node.parentError > tau) {
+                const auto* page = residentPage(asset, lut, node.pageIndex);
+                if (page && node.childOffset < page->meshlets.size()) {
+                    tris += page->meshlets[node.childOffset].triangleCount;
+                }
+            }
         }
-        best = std::move(cut);
-        if (tris <= maxTriangles) {
-            break;
+        return tris;
+    };
+    std::size_t lo = 0;
+    std::size_t hi = candidateErrors.size() - 1u; // coarsest cut is the fallback
+    while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2u;
+        if (cutTriangles(candidateErrors[mid]) <= maxTriangles) {
+            hi = mid;
+        } else {
+            lo = mid + 1u;
         }
     }
-    return best;
+    return collectClustersByDagError(asset, candidateErrors[lo]);
 }
 
 void buildSubmeshRanges(const std::vector<u16>& triMats, const std::vector<SurfaceFlags>& triFlags,
@@ -142,7 +249,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
 
     const double invEps = (options.weldEpsilon > 0.0f) ? (1.0 / static_cast<double>(options.weldEpsilon))
                                                        : 1e4;
-    std::map<WeldKey, u32> weldTable;
+    WeldTable weldTable;
 
     auto emitVertex = [&](const Vec3& p) -> u32 {
         if (!options.weldClusterSeams) {
@@ -152,14 +259,13 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
             return id;
         }
         const WeldKey key = makeWeldKey(p, invEps);
-        auto it = weldTable.find(key);
-        if (it != weldTable.end()) {
-            return it->second;
+        bool inserted = false;
+        const u32 id =
+            weldTable.findOrInsert(key, static_cast<u32>(out.positions.size()), inserted);
+        if (inserted) {
+            out.positions.push_back(p);
+            out.localAabb.expand(p);
         }
-        const u32 id = static_cast<u32>(out.positions.size());
-        weldTable.emplace(key, id);
-        out.positions.push_back(p);
-        out.localAabb.expand(p);
         return id;
     };
 
@@ -226,6 +332,22 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
                              return ma.flags < mb.flags;
                          });
 
+        u64 totalTris = 0;
+        for (const auto& item : items) {
+            totalTris += item.page->meshlets[item.localMeshletIndex].triangleCount;
+        }
+        out.indices.reserve(static_cast<std::size_t>(totalTris) * 3u);
+        out.triangleMaterialIds.reserve(static_cast<std::size_t>(totalTris));
+        out.triangleFlags.reserve(static_cast<std::size_t>(totalTris));
+        if (options.weldClusterSeams) {
+            weldTable.reserve(static_cast<std::size_t>(totalTris / 2u) + 64u); // closed mesh: V ~ T/2
+        }
+
+        // Per-meshlet cache of welded ids: a local vertex is decoded and hashed once per meshlet
+        // instead of once per triangle corner. Same local vertex => same position => same weld key,
+        // and ids are still assigned at first use, so the output is identical to per-corner welding.
+        constexpr u32 kNoId = 0xFFFFFFFFu;
+        u32 localIds[256];
         for (const auto& item : items) {
             const auto& page = *item.page;
             const auto& m = page.meshlets[item.localMeshletIndex];
@@ -234,15 +356,41 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
                 !hasFlag(sf, SurfaceFlags::BlocksCollision)) {
                 continue;
             }
+            const u16 matId = static_cast<u16>(m.materialIndex);
+            if (!options.weldClusterSeams) {
+                for (u32 t = 0; t < m.triangleCount; ++t) {
+                    const u8 l0 = page.meshletTriangles[m.triangleOffset + t * 3u + 0u];
+                    const u8 l1 = page.meshletTriangles[m.triangleOffset + t * 3u + 1u];
+                    const u8 l2 = page.meshletTriangles[m.triangleOffset + t * 3u + 2u];
+                    const u32 v0 = page.meshletVertices[m.vertexOffset + l0];
+                    const u32 v1 = page.meshletVertices[m.vertexOffset + l1];
+                    const u32 v2 = page.meshletVertices[m.vertexOffset + l2];
+                    emitTriangle(asset.decodePosition(page, v0), asset.decodePosition(page, v1),
+                                 asset.decodePosition(page, v2), matId, sf);
+                }
+                continue;
+            }
+            std::fill(std::begin(localIds), std::end(localIds), kNoId);
+            const auto weldLocal = [&](u8 l) -> u32 {
+                u32& id = localIds[l];
+                if (id == kNoId) {
+                    id = emitVertex(asset.decodePosition(page, page.meshletVertices[m.vertexOffset + l]));
+                }
+                return id;
+            };
             for (u32 t = 0; t < m.triangleCount; ++t) {
-                const u8 l0 = page.meshletTriangles[m.triangleOffset + t * 3u + 0u];
-                const u8 l1 = page.meshletTriangles[m.triangleOffset + t * 3u + 1u];
-                const u8 l2 = page.meshletTriangles[m.triangleOffset + t * 3u + 2u];
-                const u32 v0 = page.meshletVertices[m.vertexOffset + l0];
-                const u32 v1 = page.meshletVertices[m.vertexOffset + l1];
-                const u32 v2 = page.meshletVertices[m.vertexOffset + l2];
-                emitTriangle(asset.decodePosition(page, v0), asset.decodePosition(page, v1),
-                             asset.decodePosition(page, v2), static_cast<u16>(m.materialIndex), sf);
+                const u8* tri = &page.meshletTriangles[m.triangleOffset + t * 3u];
+                const u32 i0 = weldLocal(tri[0]);
+                const u32 i1 = weldLocal(tri[1]);
+                const u32 i2 = weldLocal(tri[2]);
+                if (i0 == i1 || i1 == i2 || i2 == i0) {
+                    continue;
+                }
+                out.indices.push_back(i0);
+                out.indices.push_back(i1);
+                out.indices.push_back(i2);
+                out.triangleMaterialIds.push_back(matId);
+                out.triangleFlags.push_back(sf);
             }
         }
     }
@@ -275,7 +423,7 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
 
     const double invEps = (options.weldEpsilon > 0.0f) ? (1.0 / static_cast<double>(options.weldEpsilon))
                                                        : 1e4;
-    std::map<WeldKey, u32> weldTable;
+    WeldTable weldTable;
 
     auto emitVertex = [&](const Vec3& p) -> u32 {
         if (!options.weldClusterSeams) {
@@ -285,14 +433,13 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
             return id;
         }
         const WeldKey key = makeWeldKey(p, invEps);
-        auto it = weldTable.find(key);
-        if (it != weldTable.end()) {
-            return it->second;
+        bool inserted = false;
+        const u32 id =
+            weldTable.findOrInsert(key, static_cast<u32>(out.positions.size()), inserted);
+        if (inserted) {
+            out.positions.push_back(p);
+            out.localAabb.expand(p);
         }
-        const u32 id = static_cast<u32>(out.positions.size());
-        weldTable.emplace(key, id);
-        out.positions.push_back(p);
-        out.localAabb.expand(p);
         return id;
     };
 

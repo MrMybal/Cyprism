@@ -1,5 +1,7 @@
 #include "cyprisme/runtime/Asset.h"
 
+#include <algorithm>
+
 namespace cyprisme {
 
 Vec3 CyprismeAsset::decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept {
@@ -29,6 +31,65 @@ Vec3 CyprismeAsset::decodePosition(const MeshletPageData& page, u32 vertexIndex)
         return {};
     }
     return {};
+}
+
+namespace {
+
+// Same arithmetic as `dequantizeAxis` in Quantize.cpp (kept bit-identical), inlined for batching.
+[[nodiscard]] inline float dequantizeAxisInline(u32 code, double origin, double scale,
+                                                double maxCode) noexcept {
+    const double t = static_cast<double>(code) / maxCode;
+    return static_cast<float>(origin + t * scale);
+}
+
+} // namespace
+
+void CyprismeAsset::decodePositions(const MeshletPageData& page,
+                                    std::span<Vec3> out) const noexcept {
+    const std::size_t n = out.size();
+    const double ox = quantization.origin.x;
+    const double oy = quantization.origin.y;
+    const double oz = quantization.origin.z;
+    const double sx = quantization.scale.x;
+    const double sy = quantization.scale.y;
+    const double sz = quantization.scale.z;
+    std::size_t avail = 0;
+    switch (quantization.positionMode) {
+    case PositionQuantizationMode::Float32: {
+        avail = std::min(n, page.positionsFloat.size());
+        const auto* src = page.positionsFloat.data();
+        for (std::size_t i = 0; i < avail; ++i) {
+            out[i] = {src[i].x, src[i].y, src[i].z};
+        }
+        break;
+    }
+    case PositionQuantizationMode::Unorm16: {
+        avail = std::min(n, page.positionsQ16.size());
+        const auto* src = page.positionsQ16.data();
+        constexpr double kMax = 65535.0;
+        for (std::size_t i = 0; i < avail; ++i) {
+            out[i] = {dequantizeAxisInline(src[i].xyPacked & 0xFFFFu, ox, sx, kMax),
+                      dequantizeAxisInline((src[i].xyPacked >> 16u) & 0xFFFFu, oy, sy, kMax),
+                      dequantizeAxisInline(src[i].zFlagsPacked & 0xFFFFu, oz, sz, kMax)};
+        }
+        break;
+    }
+    case PositionQuantizationMode::Unorm21: {
+        avail = std::min(n, page.positionsQ21.size());
+        const auto* src = page.positionsQ21.data();
+        constexpr double kMax = static_cast<double>((1u << 21u) - 1u);
+        for (std::size_t i = 0; i < avail; ++i) {
+            const u64 packed = static_cast<u64>(src[i].lo) | (static_cast<u64>(src[i].hi) << 32u);
+            out[i] = {dequantizeAxisInline(static_cast<u32>(packed & 0x1FFFFFull), ox, sx, kMax),
+                      dequantizeAxisInline(static_cast<u32>((packed >> 21u) & 0x1FFFFFull), oy, sy, kMax),
+                      dequantizeAxisInline(static_cast<u32>((packed >> 42u) & 0x1FFFFFull), oz, sz, kMax)};
+        }
+        break;
+    }
+    }
+    for (std::size_t i = avail; i < n; ++i) {
+        out[i] = {};
+    }
 }
 
 Vec3 CyprismeAsset::decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept {
@@ -62,6 +123,30 @@ const MeshletPageData* CyprismeAsset::findResidentPage(u32 pageIndex) const noex
         }
     }
     return nullptr;
+}
+
+const StreamingPageDesc* CyprismeAsset::findPageDesc(u32 pageIndex) const noexcept {
+    if (pageIndex < pageTable.size() && pageTable[pageIndex].pageIndex == pageIndex) {
+        return &pageTable[pageIndex];
+    }
+    for (const auto& d : pageTable) {
+        if (d.pageIndex == pageIndex) {
+            return &d;
+        }
+    }
+    return nullptr;
+}
+
+void buildResidentPageLookup(const CyprismeAsset& asset,
+                             std::vector<const MeshletPageData*>& out) {
+    // Sized by the page table: resident pages always come from it. Out-of-table indices are left
+    // to `findResidentPage` so a corrupt index can never trigger a huge allocation here.
+    out.assign(asset.pageTable.size(), nullptr);
+    for (const auto& page : asset.pages) {
+        if (page.pageIndex < out.size() && out[page.pageIndex] == nullptr) {
+            out[page.pageIndex] = &page;
+        }
+    }
 }
 
 const UserChunk* CyprismeAsset::findUserChunk(u32 fourCC) const noexcept {
