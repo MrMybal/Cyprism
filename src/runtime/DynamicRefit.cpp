@@ -90,11 +90,17 @@ namespace {
 
 /// Backface cone of a deformed meshlet, in the cooker's convention (meshoptimizer): culled when
 /// `dot(center - camera, axis) >= cutoff * |center - camera| + radius`. `{0,0,1,1}` = disabled.
+///
+/// `x/y/z` are the meshlet's gathered vertex positions (local order). The axis is the normalized
+/// sum of the face cross products (area weighted); the half-angle comes from the smallest
+/// cos(normal, axis) = d / |c|, tracked as d^2 / |c|^2 so the loop has no square root. Any axis
+/// gives a conservative cone as long as every face normal is inside it.
 gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::GpuMeshlet& m,
-                                      std::span<const Vec3> positions,
+                                      const float* x, const float* y, const float* z,
                                       DynamicRefitScratch& scratch) noexcept {
     constexpr gpu::Float4 kDisabled{0.0f, 0.0f, 1.0f, 1.0f};
     const std::size_t tc = m.triangleCount;
+    const u32 vc = m.vertexCount;
     if (tc == 0u || hasFlag(static_cast<SurfaceFlags>(m.flags), SurfaceFlags::DoubleSided) ||
         m.triangleOffset + tc * 3u > page.meshletTriangles.size()) {
         return kDisabled;
@@ -102,52 +108,60 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
     if (scratch.tmpN.size() < tc * 3u) {
         scratch.tmpN.resize(tc * 3u);
     }
-    float* const n = scratch.tmpN.data();
+    float* const nx = scratch.tmpN.data();
+    float* const ny = nx + tc;
+    float* const nz = ny + tc;
     const u8* const tri = page.meshletTriangles.data() + m.triangleOffset;
-    const u32* const verts = page.meshletVertices.data() + m.vertexOffset;
-    const std::size_t pc = positions.size();
     float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-    std::size_t valid = 0;
     for (std::size_t t = 0; t < tc; ++t) {
         const u32 l0 = tri[t * 3u + 0u];
         const u32 l1 = tri[t * 3u + 1u];
         const u32 l2 = tri[t * 3u + 2u];
-        if (l0 >= m.vertexCount || l1 >= m.vertexCount || l2 >= m.vertexCount) {
+        if (l0 >= vc || l1 >= vc || l2 >= vc) {
             return kDisabled;
         }
-        const u32 i0 = verts[l0], i1 = verts[l1], i2 = verts[l2];
-        if (i0 >= pc || i1 >= pc || i2 >= pc) {
-            return kDisabled;
-        }
-        const Vec3 e1 = positions[i1] - positions[i0];
-        const Vec3 e2 = positions[i2] - positions[i0];
-        const float cx = e1.y * e2.z - e1.z * e2.y;
-        const float cy = e1.z * e2.x - e1.x * e2.z;
-        const float cz = e1.x * e2.y - e1.y * e2.x;
-        const float len = std::sqrt(cx * cx + cy * cy + cz * cz);
-        if (!(len > 0.0f)) {
-            continue; // degenerate (or NaN) triangle: invisible, does not constrain the cone
-        }
-        const float inv = 1.0f / len;
-        n[valid * 3u + 0u] = cx * inv;
-        n[valid * 3u + 1u] = cy * inv;
-        n[valid * 3u + 2u] = cz * inv;
-        sx += cx * inv;
-        sy += cy * inv;
-        sz += cz * inv;
-        ++valid;
+        const float e1x = x[l1] - x[l0], e1y = y[l1] - y[l0], e1z = z[l1] - z[l0];
+        const float e2x = x[l2] - x[l0], e2y = y[l2] - y[l0], e2z = z[l2] - z[l0];
+        const float cx = e1y * e2z - e1z * e2y;
+        const float cy = e1z * e2x - e1x * e2z;
+        const float cz = e1x * e2y - e1y * e2x;
+        nx[t] = cx;
+        ny[t] = cy;
+        nz[t] = cz;
+        sx += cx;
+        sy += cy;
+        sz += cz;
     }
-    const float slen = std::sqrt(sx * sx + sy * sy + sz * sz);
-    if (valid == 0u || !(slen > 1e-6f)) {
+    const float slen2 = sx * sx + sy * sy + sz * sz;
+    if (!(slen2 > 0.0f) || !std::isfinite(slen2)) {
         return kDisabled;
     }
-    const float ax = sx / slen, ay = sy / slen, az = sz / slen;
-    float mindp = 1.0f;
-    for (std::size_t t = 0; t < valid; ++t) {
-        mindp = std::min(mindp, n[t * 3u] * ax + n[t * 3u + 1u] * ay + n[t * 3u + 2u] * az);
+    const float inv = 1.0f / std::sqrt(slen2);
+    const float ax = sx * inv, ay = sy * inv, az = sz * inv;
+    // min over faces of cos^2(normal, axis) = d^2 / l2, kept as the fraction bestD2 / bestL2 and
+    // compared by cross-multiplication in double (no division, no overflow).
+    double bestD2 = 1.0;
+    double bestL2 = 1.0;
+    for (std::size_t t = 0; t < tc; ++t) {
+        const float l2 = nx[t] * nx[t] + ny[t] * ny[t] + nz[t] * nz[t];
+        if (!(l2 > 0.0f)) {
+            continue; // degenerate triangle: invisible, does not constrain the cone
+        }
+        const float d = nx[t] * ax + ny[t] * ay + nz[t] * az;
+        if (!(d > 0.0f)) {
+            return kDisabled; // a face at >= 90 degrees from the axis (or NaN)
+        }
+        const double d2 = static_cast<double>(d) * static_cast<double>(d);
+        if (d2 * bestL2 < bestD2 * static_cast<double>(l2)) {
+            bestD2 = d2;
+            bestL2 = static_cast<double>(l2);
+        }
+    }
+    if (!std::isfinite(bestD2) || !std::isfinite(bestL2)) {
+        return kDisabled;
     }
     // Same threshold as meshoptimizer: wider cones almost never cull; margin for rounding.
-    mindp -= 1e-4f;
+    const float mindp = static_cast<float>(std::sqrt(bestD2 / bestL2)) - 1e-4f;
     if (!(mindp > 0.1f)) {
         return kDisabled;
     }
@@ -210,10 +224,12 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
         }
         if (mi < outBounds.size()) {
             outBounds[mi].boundingSphere = {center.x, center.y, center.z, radius};
-            outBounds[mi].normalCone = recomputeNormalCones
-                                           ? computeDeformedNormalCone(page, m, deformedPositions,
-                                                                       scratch)
-                                           : gpu::Float4{0.0f, 0.0f, 1.0f, 1.0f};
+            // Cones need every vertex (local indices); otherwise disable cone culling.
+            outBounds[mi].normalCone =
+                (recomputeNormalCones && validCount == vc)
+                    ? computeDeformedNormalCone(page, m, scratch.tmpX.data(), scratch.tmpY.data(),
+                                                scratch.tmpZ.data(), scratch)
+                    : gpu::Float4{0.0f, 0.0f, 1.0f, 1.0f};
         }
     }
 }

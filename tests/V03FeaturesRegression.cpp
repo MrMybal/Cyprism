@@ -1,6 +1,7 @@
 #include "TestMeshes.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/BatchCooker.h"
+#include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/Writer.h"
 
 #include <chrono>
@@ -283,7 +284,59 @@ void testZeroCopyPageDecodeAndStreaming() {
 
 } // namespace
 
+// Parallel tangent generation (per independent component) must be bit-identical to one call.
+void testParallelTangentsAreBitIdentical() {
+    // Many UV islands: 48 separate tori merged into one mesh, plus a shared-vertex case where two
+    // islands touch (equal position/normal/uv on different vertex indices).
+    cyprisme::RawMesh merged{};
+    merged.materials.push_back(cyprisme::MaterialSlot{"m", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
+    for (cyprisme::u32 k = 0; k < 48u; ++k) {
+        auto t = cyprisme::testutil::makeTorus(32u + (k % 5u) * 4u, 16u, 1.0f, 0.3f);
+        const auto base = static_cast<cyprisme::u32>(merged.positions.size());
+        const float off = static_cast<float>(k % 8u) * 2.0f;
+        for (auto& p : t.positions) {
+            p.x += off;
+            p.z += static_cast<float>(k / 8u) * 2.0f;
+        }
+        merged.positions.insert(merged.positions.end(), t.positions.begin(), t.positions.end());
+        merged.normals.insert(merged.normals.end(), t.normals.begin(), t.normals.end());
+        merged.uv0.insert(merged.uv0.end(), t.uv0.begin(), t.uv0.end());
+        for (auto i : t.indices) {
+            merged.indices.push_back(base + i);
+        }
+    }
+    // Duplicate the first torus's first vertex at the end and use it in a triangle of torus 1, so
+    // two "index islands" are linked only through attribute equality.
+    merged.positions.push_back(merged.positions[0]);
+    merged.normals.push_back(merged.normals[0]);
+    merged.uv0.push_back(merged.uv0[0]);
+    merged.indices[merged.indices.size() / 48u + 1u] =
+        static_cast<cyprisme::u32>(merged.positions.size() - 1u);
+    merged.submeshes.push_back(cyprisme::RawSubmesh{0u, 0u, static_cast<cyprisme::u32>(merged.indices.size())});
+
+    const cyprisme::RawMesh singles[] = {merged, cyprisme::testutil::makeTorus(256, 128, 2.0f, 0.5f)};
+    for (const auto& mesh : singles) {
+        cyprisme::CleanSettings a{};
+        a.workerThreadCount = 1;
+        cyprisme::CleanSettings b = a;
+        b.workerThreadCount = 8;
+        auto ra = cyprisme::cleanMesh(mesh, a);
+        auto rb = cyprisme::cleanMesh(mesh, b);
+        CYPRISME_CHECK(ra.hasValue() && rb.hasValue());
+        if (!ra || !rb) {
+            continue;
+        }
+        const auto& ta = ra.value().mesh.tangents;
+        const auto& tb = rb.value().mesh.tangents;
+        CYPRISME_CHECK(!ta.empty() && ta.size() == tb.size());
+        CYPRISME_CHECK(ta.size() == tb.size() &&
+                       std::memcmp(ta.data(), tb.data(), ta.size() * sizeof(ta[0])) == 0);
+        CYPRISME_CHECK(ra.value().mesh.indices == rb.value().mesh.indices);
+    }
+}
+
 int main() {
+    testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
     testDeterministicParallelBatchCooking();
     testZeroCopyPageDecodeAndStreaming();

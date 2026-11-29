@@ -271,6 +271,57 @@ if(CYPRISME_BUILD_TESTS)
     if(CYPRISME_BUILD_GLTF)
         cyprisme_add_test(cyprisme_gltf_regression tests/GltfRegression.cpp)
     endif()
+
+    # Reference Slang shaders run on the CPU: slangc compiles them to C++ and the test checks them
+    # against the C++ runtime (DAG traversal, refit + normal cone). Optional: needs slangc.
+    find_program(CYPRISME_SLANGC NAMES slangc DOC "slangc used to validate the Slang shaders")
+    if(CYPRISME_SLANGC)
+        get_filename_component(_cyp_slang_bin "${CYPRISME_SLANGC}" DIRECTORY)
+        set(_cyp_slang_include "${_cyp_slang_bin}/../include")
+        set(_cyp_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/gpu_dag_sim")
+        set(_cyp_gen_files)
+        set(_cyp_shader_deps
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeDagTraversal.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeCulling.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeRefit.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeShared.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/CyprismeRefitSim.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/include/cyprisme/shared/GpuMeshlet.h")
+        foreach(_spec IN ITEMS
+                "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraversalBegin"
+                "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraverseRoots"
+                "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagPrepareNextPass"
+                "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraverseGroups"
+                "tests/shaders/CyprismeRefitSim.slang|cyprismeRefitSim")
+            string(REPLACE "|" ";" _spec_list "${_spec}")
+            list(GET _spec_list 0 _src)
+            list(GET _spec_list 1 _entry)
+            add_custom_command(
+                OUTPUT "${_cyp_gen_dir}/${_entry}.cpp"
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${_cyp_gen_dir}"
+                COMMAND "${CYPRISME_SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/${_src}"
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/include/cyprisme/shared"
+                        -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme"
+                        -entry ${_entry} -stage compute -target cpp
+                        -o "${_cyp_gen_dir}/${_entry}.cpp"
+                DEPENDS ${_cyp_shader_deps}
+                VERBATIM)
+            list(APPEND _cyp_gen_files "${_cyp_gen_dir}/${_entry}.cpp")
+        endforeach()
+        set_source_files_properties(${_cyp_gen_files} PROPERTIES HEADER_FILE_ONLY ON)
+        add_executable(cyprisme_gpu_shader_sim tests/GpuShaderSim.cpp ${_cyp_gen_files})
+        target_link_libraries(cyprisme_gpu_shader_sim PRIVATE Cyprisme::Cyprisme)
+        target_include_directories(cyprisme_gpu_shader_sim PRIVATE
+            src tests "${_cyp_gen_dir}" "${_cyp_slang_include}")
+        if(MSVC)
+            target_compile_options(cyprisme_gpu_shader_sim PRIVATE /bigobj /utf-8 /W0)
+        else()
+            target_compile_options(cyprisme_gpu_shader_sim PRIVATE -w)
+        endif()
+        add_test(NAME cyprisme_gpu_shader_sim COMMAND cyprisme_gpu_shader_sim)
+    else()
+        message(STATUS "Cyprisme: slangc not found, GPU shader simulation test disabled")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

@@ -47,10 +47,16 @@ def verify_slang_if_available() -> None:
     if not slangc:
         print("[SKIP] slangc not found on PATH; skipping optional Slang shader syntax check", flush=True)
         return
-    shader = ROOT / "shaders" / "cyprisme" / "CyprismeShared.slang"
+    shader_dir = ROOT / "shaders" / "cyprisme"
     inc_dir = ROOT / "include" / "cyprisme" / "shared"
-    run([slangc, str(shader), "-I", str(inc_dir), "-target", "spirv", "-o", os.devnull])
-    print("[OK] CyprismeShared.slang compiled cleanly with slangc", flush=True)
+    # CyprismeDagTraversal.slang includes CyprismeCulling.slang and CyprismeShared.slang; compiling
+    # each entry point to SPIR-V checks the whole library.
+    shader = shader_dir / "CyprismeDagTraversal.slang"
+    for entry in ("cyprismeDagTraversalBegin", "cyprismeDagTraverseRoots",
+                  "cyprismeDagPrepareNextPass", "cyprismeDagTraverseGroups"):
+        run([slangc, str(shader), "-I", str(inc_dir), "-I", str(shader_dir), "-entry", entry,
+             "-stage", "compute", "-target", "spirv", "-o", os.devnull])
+    print("[OK] Cyprisme Slang shaders compiled cleanly to SPIR-V with slangc", flush=True)
 
 
 def main() -> int:

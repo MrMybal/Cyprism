@@ -50,7 +50,10 @@ void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
 /// SIMD-accelerated refit of per-meshlet bounding spheres & AABBs after skeletal/cloth/morph deformation.
 /// Normal cones: with `recomputeNormalCones` they are rebuilt from the deformed triangles (exact,
 /// conservative backface cones, same convention as the cooker; double-sided meshlets stay
-/// disabled), otherwise cone culling is disabled (`cutoff = 1`), which is cheaper.
+/// disabled), otherwise cone culling is disabled (`cutoff = 1`). Off by default: the cone costs
+/// about +250 ns per 64-triangle meshlet (~x4 the refit) and typically backface-culls 30-40 % of
+/// the meshlets of a closed mesh; enable it when the GPU, not the CPU, is the bottleneck (or use
+/// the GPU refit `computeMeshletBoundsAndConeFromPositions`, where it is cheap).
 /// Performs ZERO dynamic allocations when `scratch` is preallocated (`reserveForMaxMeshletVertices`).
 void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,

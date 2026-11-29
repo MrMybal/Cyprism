@@ -20,6 +20,14 @@ Performance and correctness release (`.cyprisme` v1.2, v1.1/v1.0 files stay read
 - **Culling**: double-sided materials are never cone culled; refit can rebuild exact normal cones.
 - **Validation**: NEON tests run on ARM64 and ARMv7 hardware; `cyprisme_perf_guard` fails CI on
   algorithmic performance regressions.
+- **GPU DAG traversal**: `CyprismeDagTraversal.slang`, wavefront top-down traversal (one indirect
+  dispatch per LOD level, ping-pong group queues, subtree frustum culling, page requests).
+- **GPU refit cones**: `computeMeshletBoundsAndConeFromPositions` in `CyprismeRefit.slang`.
+- **Shader validation**: with slangc available, `cyprisme_gpu_shader_sim` compiles the shaders to
+  C++ and checks them against the CPU runtime; `validate.py` compiles them to SPIR-V.
+- **Parallel tangents**: tangent generation runs per independent component (UV islands) in
+  parallel, bit-identical to a single meshoptimizer call (2M triangles / 2048 islands: x2).
+- **Faster refit cones**: no square root or division per triangle (-48 % cost).
 
 ## 0.3.0 (2026-11-28)
 

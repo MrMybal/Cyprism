@@ -37,7 +37,7 @@ target_link_libraries(MyToolTarget PRIVATE Cyprisme::Cyprisme)
 | --- | --- | --- |
 | `Cyprisme_INCLUDE_DIR` | `<prefix>/include` | Public C++20 headers (`#include <cyprisme/...>`) |
 | `Cyprisme_SHARED_HEADERS_DIR` | `<prefix>/include/cyprisme/shared` | Shared C++20 ↔ Slang headers (`GpuCommon.h`, `GpuVertex.h`, `GpuMeshlet.h`, `GpuSkinning.h`) |
-| `Cyprisme_SHADERS_DIR` | `<prefix>/share/Cyprisme/shaders` | Slang modules: `CyprismeShared.slang`, `CyprismeCulling.slang`, `CyprismeSkinning.slang`, `CyprismeRefit.slang` |
+| `Cyprisme_SHADERS_DIR` | `<prefix>/share/Cyprisme/shaders` | Slang modules: `CyprismeShared.slang`, `CyprismeCulling.slang`, `CyprismeDagTraversal.slang`, `CyprismeSkinning.slang`, `CyprismeRefit.slang` |
 
 Example Slang compiler flags in **Cyveyl**:
 ```cmake
@@ -45,6 +45,30 @@ Example Slang compiler flags in **Cyveyl**:
 # Inside .slang shaders:
 #   #include "cyprisme/CyprismeShared.slang"
 ```
+
+### GPU cluster selection (`CyprismeDagTraversal.slang`)
+
+Top-down DAG traversal on the GPU, same selection as `selectDagCut` (verified by the
+`cyprisme_gpu_shader_sim` test, which runs this exact shader source compiled to C++). Upload
+`dagNodes`, `dagGroups`, `dagTraversal.nodeCreatedByGroup` and `dagTraversal.groupCullSpheres`
+(16-byte `BoundingSphere` = `float4`) verbatim, then record per view:
+
+1. `cyprismeDagTraversalBegin` (1 group), then `cyprismeDagTraverseRoots` (`ceil(rootCount / 64)`);
+2. for `pass = 0 .. maxLodLevel`: `cyprismeDagPrepareNextPass` (1 group) then
+   `cyprismeDagTraverseGroups` as `DispatchIndirect(indirectArgs)`, with `parity = pass & 1`.
+
+UAV barrier between dispatches. Outputs: `selected` (page, local meshlet, node, LOD) for the
+per-meshlet frustum/cone pass (`isMeshletBoundsVisible`) and `requestedPages` (deduplicated by
+`requestedPageBits`). `groupVisitStamp` is zero-initialized once; `frameStamp` must be non-zero
+and change every traversal.
+
+### GPU refit with normal cones (`CyprismeRefit.slang`)
+
+`computeMeshletBoundsAndConeFromPositions` rebuilds the bounding sphere and the backface cone of
+a deformed meshlet (same algorithm as the CPU `refitMeshletBounds(..., recomputeNormalCones =
+true)`; `meshletTriangles` = the page's 8-bit indices packed 4 per `uint`). On the CPU the cone is
+opt-in: it costs about +250 ns per 64-triangle meshlet (x4 the refit) for ~40 % of meshlets
+backface-culled on a closed mesh; on the GPU it is cheap and recommended for skinned meshes.
 
 ---
 

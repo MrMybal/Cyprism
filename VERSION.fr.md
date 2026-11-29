@@ -26,6 +26,15 @@ et 1.0 restent lisibles) :
   recalculer des cônes de normales exacts.
 - **Validation :** les tests NEON tournent sur du matériel ARM64 et ARMv7 ;
   `cyprisme_perf_guard` fait échouer la CI en cas de régression algorithmique de performance.
+- **Parcours du DAG sur GPU :** `CyprismeDagTraversal.slang`, parcours de haut en bas par vagues
+  (une dispatch indirecte par niveau de LOD, files de groupes en ping-pong, culling frustum des
+  sous-arbres, demandes de pages).
+- **Cônes au refit GPU :** `computeMeshletBoundsAndConeFromPositions` dans `CyprismeRefit.slang`.
+- **Validation des shaders :** si slangc est présent, `cyprisme_gpu_shader_sim` compile les shaders
+  en C++ et les compare au runtime CPU ; `validate.py` les compile en SPIR-V.
+- **Tangentes en parallèle :** génération par composante indépendante (îlots UV), identique au bit
+  près à un seul appel meshoptimizer (2M triangles / 2048 îlots : ×2).
+- **Cônes de refit plus rapides :** plus de racine ni de division par triangle (coût -48 %).
 
 ## 0.3.0 (2026-11-28)
 

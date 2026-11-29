@@ -51,6 +51,257 @@ void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
     }
 }
 
+/// Canonical bits of a float for exact value equality (-0 == +0); inputs are finite here.
+[[nodiscard]] inline u32 canonicalBits(float f) noexcept {
+    u32 b = 0;
+    std::memcpy(&b, &f, sizeof(b));
+    return b == 0x80000000u ? 0u : b;
+}
+
+/// Per-vertex sums of the corner tangents of `meshopt_generateTangents` (meshopt_TangentCompatible):
+/// `accumT[v]` / `accumSign[v]` add the xyz / w of every corner of `v`, in corner order.
+///
+/// Parallel path, bit-identical to one call: meshoptimizer only couples corners through vertices
+/// that compare equal on position, normal and UV (`buildVertexRemap`), so triangles linked by such
+/// vertices form independent components. Components are balanced over batches; each batch runs in
+/// a local vertex space numbered in global vertex order, with its triangles in global order, so
+/// every union and float accumulation happens in the same relative order as in a single call.
+/// A vertex belongs to one batch, so batches accumulate into disjoint entries.
+void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<Vec3>& accumT,
+                              std::vector<float>& accumSign) {
+    const std::size_t indexCount = m.indices.size();
+    const std::size_t vertexCount = m.positions.size();
+    const std::size_t triCount = indexCount / 3u;
+    const auto single = [&] {
+        std::vector<float> corner(indexCount * 4u, 0.0f);
+        meshopt_generateTangents(corner.data(), m.indices.data(), indexCount, &m.positions[0].x,
+                                 vertexCount, sizeof(Vec3), &m.normals[0].x, sizeof(Vec3),
+                                 &m.uv0[0].x, sizeof(Vec2), meshopt_TangentCompatible);
+        for (std::size_t c = 0; c < indexCount; ++c) {
+            const u32 v = m.indices[c];
+            accumT[v].x += corner[c * 4u + 0u];
+            accumT[v].y += corner[c * 4u + 1u];
+            accumT[v].z += corner[c * 4u + 2u];
+            accumSign[v] += corner[c * 4u + 3u];
+        }
+    };
+    constexpr std::size_t kMinParallelTriangles = 32768u;
+    if (workers <= 1u || triCount < kMinParallelTriangles) {
+        single();
+        return;
+    }
+
+    // 0. Cheap early out: components linked by shared indices only are FINER than meshopt's
+    //    (attribute equality can only merge more), so one dominant index component means one
+    //    dominant meshopt component.
+    std::vector<u32> parent(vertexCount);
+    for (u32 v = 0; v < static_cast<u32>(vertexCount); ++v) {
+        parent[v] = v;
+    }
+    const auto find = [&](u32 x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    const auto unite = [&](u32 x, u32 y) {
+        x = find(x);
+        y = find(y);
+        if (x != y) {
+            parent[std::max(x, y)] = std::min(x, y);
+        }
+    };
+    for (std::size_t t = 0; t < triCount; ++t) {
+        unite(m.indices[t * 3u + 0u], m.indices[t * 3u + 1u]);
+        unite(m.indices[t * 3u + 0u], m.indices[t * 3u + 2u]);
+    }
+    {
+        std::vector<u32> sizes(vertexCount, 0u);
+        u32 largestIndexComponent = 0;
+        for (std::size_t t = 0; t < triCount; ++t) {
+            largestIndexComponent =
+                std::max(largestIndexComponent, ++sizes[find(m.indices[t * 3u])]);
+        }
+        if (static_cast<std::size_t>(largestIndexComponent) * 4u >= triCount * 3u) {
+            single();
+            return;
+        }
+    }
+
+    // 1. Vertex identity exactly as meshoptimizer (value equality of position, normal, uv): the
+    //    representative of a vertex is the first equal vertex. Hashes in parallel, then one table
+    //    per hash shard, filled in ascending vertex order (same representative as one table).
+    const auto key = [&](u32 v, u32 out[8]) {
+        out[0] = canonicalBits(m.positions[v].x);
+        out[1] = canonicalBits(m.positions[v].y);
+        out[2] = canonicalBits(m.positions[v].z);
+        out[3] = canonicalBits(m.normals[v].x);
+        out[4] = canonicalBits(m.normals[v].y);
+        out[5] = canonicalBits(m.normals[v].z);
+        out[6] = canonicalBits(m.uv0[v].x);
+        out[7] = canonicalBits(m.uv0[v].y);
+    };
+    constexpr std::size_t kChunk = 16384u;
+    const std::size_t chunks = (vertexCount + kChunk - 1u) / kChunk;
+    std::vector<u64> hashes(vertexCount);
+    cookdetail::parallelFor(chunks, workers, [&](std::size_t c, u32) {
+        const std::size_t end = std::min(vertexCount, (c + 1u) * kChunk);
+        for (std::size_t v = c * kChunk; v < end; ++v) {
+            u32 k[8];
+            key(static_cast<u32>(v), k);
+            u64 h = 1469598103934665603ull;
+            for (u32 w : k) {
+                h = (h ^ w) * 1099511628211ull;
+            }
+            hashes[v] = h ^ (h >> 31);
+        }
+    });
+    constexpr u32 kShardBits = 6u;
+    constexpr std::size_t kShards = std::size_t{1} << kShardBits;
+    std::vector<u32> shardStart(kShards + 1u, 0u);
+    for (std::size_t v = 0; v < vertexCount; ++v) {
+        ++shardStart[(hashes[v] >> (64u - kShardBits)) + 1u];
+    }
+    for (std::size_t sh = 0; sh < kShards; ++sh) {
+        shardStart[sh + 1u] += shardStart[sh];
+    }
+    std::vector<u32> shardVerts(vertexCount);
+    {
+        std::vector<u32> cursor(shardStart.begin(), shardStart.end() - 1);
+        for (u32 v = 0; v < static_cast<u32>(vertexCount); ++v) {
+            shardVerts[cursor[hashes[v] >> (64u - kShardBits)]++] = v;
+        }
+    }
+    std::vector<u32> rep(vertexCount);
+    cookdetail::parallelFor(kShards, workers, [&](std::size_t sh, u32) {
+        const u32 begin = shardStart[sh];
+        const u32 count = shardStart[sh + 1u] - begin;
+        std::size_t tableSize = 16u;
+        while (tableSize < static_cast<std::size_t>(count) * 2u) {
+            tableSize <<= 1u;
+        }
+        const std::size_t mask = tableSize - 1u;
+        std::vector<u32> table(tableSize, kInvalidId);
+        for (u32 i = 0; i < count; ++i) {
+            const u32 v = shardVerts[begin + i];
+            u32 k[8];
+            key(v, k);
+            std::size_t slot = static_cast<std::size_t>(hashes[v]) & mask;
+            for (;;) {
+                const u32 e = table[slot];
+                if (e == kInvalidId) {
+                    table[slot] = v;
+                    rep[v] = v;
+                    break;
+                }
+                if (hashes[e] == hashes[v]) {
+                    u32 ke[8];
+                    key(e, ke);
+                    if (std::memcmp(k, ke, sizeof(k)) == 0) {
+                        rep[v] = e;
+                        break;
+                    }
+                }
+                slot = (slot + 1u) & mask;
+            }
+        }
+    });
+    hashes = {};
+    shardVerts = {};
+
+    // 2. Add the attribute-equality links to the index components, then component sizes.
+    for (u32 v = 0; v < static_cast<u32>(vertexCount); ++v) {
+        if (rep[v] != v) {
+            unite(v, rep[v]);
+        }
+    }
+    std::vector<u32> triComp(triCount);
+    std::vector<u32> compSize(vertexCount, 0u); // indexed by root vertex
+    for (std::size_t t = 0; t < triCount; ++t) {
+        const u32 r = find(m.indices[t * 3u]);
+        triComp[t] = r;
+        ++compSize[r];
+    }
+    std::vector<u32> roots;
+    std::size_t largest = 0;
+    for (u32 v = 0; v < static_cast<u32>(vertexCount); ++v) {
+        if (compSize[v] != 0u) {
+            roots.push_back(v);
+            largest = std::max<std::size_t>(largest, compSize[v]);
+        }
+    }
+    if (roots.size() < 2u || largest * 4u >= triCount * 3u) {
+        single(); // one dominant component: nothing to gain
+        return;
+    }
+
+    // 3. Balance components over batches (largest first, least loaded batch), then give every
+    //    referenced vertex its batch and a local index in ascending global order.
+    const std::size_t batchCount = std::min<std::size_t>(roots.size(), workers * 2u);
+    std::stable_sort(roots.begin(), roots.end(),
+                     [&](u32 x, u32 y) { return compSize[x] > compSize[y]; });
+    std::vector<u32> compBatch(vertexCount, 0u);
+    std::vector<std::size_t> load(batchCount, 0u);
+    for (u32 r : roots) {
+        const std::size_t bt =
+            static_cast<std::size_t>(std::min_element(load.begin(), load.end()) - load.begin());
+        compBatch[r] = static_cast<u32>(bt);
+        load[bt] += compSize[r];
+    }
+    std::vector<std::vector<u32>> batchTris(batchCount);
+    for (std::size_t bt = 0; bt < batchCount; ++bt) {
+        batchTris[bt].reserve(load[bt]);
+    }
+    for (u32 t = 0; t < static_cast<u32>(triCount); ++t) {
+        batchTris[compBatch[triComp[t]]].push_back(t); // global triangle order within a batch
+    }
+    std::vector<u8> referenced(vertexCount, 0u);
+    for (u32 g : m.indices) {
+        referenced[g] = 1u;
+    }
+    std::vector<u32> localIndex(vertexCount, kInvalidId);
+    std::vector<std::vector<u32>> batchVerts(batchCount);
+    for (u32 v = 0; v < static_cast<u32>(vertexCount); ++v) {
+        if (referenced[v] != 0u) {
+            auto& list = batchVerts[compBatch[find(v)]];
+            localIndex[v] = static_cast<u32>(list.size());
+            list.push_back(v);
+        }
+    }
+
+    // 4. Each batch: tangents in its local space, accumulated into its own vertices.
+    cookdetail::parallelFor(batchCount, workers, [&](std::size_t bt, u32) {
+        const auto& tris = batchTris[bt];
+        const auto& verts = batchVerts[bt];
+        const std::size_t lv = verts.size();
+        std::vector<Vec3> pos(lv), nrm(lv);
+        std::vector<Vec2> uv(lv);
+        for (std::size_t l = 0; l < lv; ++l) {
+            pos[l] = m.positions[verts[l]];
+            nrm[l] = m.normals[verts[l]];
+            uv[l] = m.uv0[verts[l]];
+        }
+        std::vector<u32> idx(tris.size() * 3u);
+        for (std::size_t i = 0; i < tris.size(); ++i) {
+            for (u32 k = 0; k < 3u; ++k) {
+                idx[i * 3u + k] = localIndex[m.indices[tris[i] * 3u + k]];
+            }
+        }
+        std::vector<float> out(idx.size() * 4u);
+        meshopt_generateTangents(out.data(), idx.data(), idx.size(), &pos[0].x, lv, sizeof(Vec3),
+                                 &nrm[0].x, sizeof(Vec3), &uv[0].x, sizeof(Vec2),
+                                 meshopt_TangentCompatible);
+        for (std::size_t c = 0; c < idx.size(); ++c) {
+            const u32 v = verts[idx[c]];
+            accumT[v].x += out[c * 4u + 0u];
+            accumT[v].y += out[c * 4u + 1u];
+            accumT[v].z += out[c * 4u + 2u];
+            accumSign[v] += out[c * 4u + 3u];
+        }
+    });
+}
+
 } // namespace
 
 Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& settings) {
@@ -228,22 +479,17 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     // Generate MikkTSpace-compatible tangents if missing and UV0 + normals are present
     if (work.tangents.empty() && settings.generateMissingTangents && !work.normals.empty() &&
         !work.uv0.empty()) {
-        std::vector<float> cornerTangents(work.indices.size() * 4u, 0.0f);
-        meshopt_generateTangents(cornerTangents.data(), work.indices.data(), work.indices.size(),
-                                 &work.positions[0].x, work.positions.size(), sizeof(Vec3),
-                                 &work.normals[0].x, sizeof(Vec3), &work.uv0[0].x, sizeof(Vec2),
-                                 meshopt_TangentCompatible);
         std::vector<Vec3> accumT(work.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
         std::vector<float> accumSign(work.positions.size(), 0.0f);
-        for (std::size_t c = 0; c < work.indices.size(); ++c) {
-            const u32 v = work.indices[c];
-            accumT[v].x += cornerTangents[c * 4u + 0u];
-            accumT[v].y += cornerTangents[c * 4u + 1u];
-            accumT[v].z += cornerTangents[c * 4u + 2u];
-            accumSign[v] += cornerTangents[c * 4u + 3u];
-        }
+        accumulateVertexTangents(work, cookdetail::resolveWorkerCount(settings.workerThreadCount),
+                                 accumT, accumSign);
         work.tangents.resize(work.positions.size());
-        for (std::size_t v = 0; v < work.positions.size(); ++v) {
+        constexpr std::size_t kFinalizeChunk = 16384u;
+        const std::size_t finalizeChunks = (work.positions.size() + kFinalizeChunk - 1u) / kFinalizeChunk;
+        cookdetail::parallelFor(finalizeChunks, cookdetail::resolveWorkerCount(settings.workerThreadCount),
+                                [&](std::size_t chunk, u32) {
+        const std::size_t vEnd = std::min(work.positions.size(), (chunk + 1u) * kFinalizeChunk);
+        for (std::size_t v = chunk * kFinalizeChunk; v < vEnd; ++v) {
             const Vec3& n = work.normals[v];
             // Gram-Schmidt orthogonalize against normal
             const Vec3 tOrtho = accumT[v] - n * dot(n, accumT[v]);
@@ -254,6 +500,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             const float sign = (accumSign[v] < 0.0f) ? -1.0f : 1.0f;
             work.tangents[v] = {tUnit.x, tUnit.y, tUnit.z, sign};
         }
+        });
         stats.generatedTangents = true;
     }
 
