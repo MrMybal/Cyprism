@@ -100,7 +100,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
     }
 
     // 2. Clusterize every task in parallel, in a compact local vertex space (meshopt temporaries
-    //    then scale with the task, not with the mesh). 
+    //    then scale with the task, not with the mesh).
     // Local ids are the sorted unique global ids, so the mapping is monotonic (meshopt sees the
     //    same relative vertex order as with global ids) and no O(V) table is needed per worker.
     const u32 slots = cookdetail::parallelSlotCount(tasks.size(), workers);
