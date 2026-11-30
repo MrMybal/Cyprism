@@ -176,62 +176,82 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
 void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
-                        CpuBackend backend, bool recomputeNormalCones) noexcept {
-    const auto kernels = simd::getKernelTable(backend);
+                        CpuBackend /*backend*/, bool recomputeNormalCones) noexcept {
+    refitMeshletBounds(page, deformedPositions, outBounds, outAabbs, scratch, recomputeNormalCones);
+}
+
+void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
+                        std::span<gpu::GpuMeshletBounds> outBounds,
+                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
+                        bool recomputeNormalCones) noexcept {
     const std::size_t meshletCount = page.meshlets.size();
 
+    // 1. Gather the valid vertices of every meshlet into one page-wide structure of arrays:
+    //    range mi is meshlet mi (count 0: no valid vertex, nothing is written for it).
+    scratch.rangeOffsets.resize(meshletCount);
+    scratch.rangeCounts.resize(meshletCount);
+    std::size_t total = 0;
     for (std::size_t mi = 0; mi < meshletCount; ++mi) {
         const auto& m = page.meshlets[mi];
-        const std::size_t vc = m.vertexCount;
-        if (vc == 0u || m.vertexOffset + vc > page.meshletVertices.size()) {
-            continue;
-        }
-        if (scratch.tmpX.size() < vc) {
-            scratch.tmpX.resize(vc);
-            scratch.tmpY.resize(vc);
-            scratch.tmpZ.resize(vc);
-        }
-
-        std::size_t validCount = 0;
-        for (std::size_t v = 0; v < vc; ++v) {
-            const u32 pv = page.meshletVertices[m.vertexOffset + v];
+        const bool inRange =
+            static_cast<std::size_t>(m.vertexOffset) + m.vertexCount <= page.meshletVertices.size();
+        scratch.rangeOffsets[mi] = static_cast<u32>(total);
+        scratch.rangeCounts[mi] = inRange ? m.vertexCount : 0u;
+        total += scratch.rangeCounts[mi];
+    }
+    if (scratch.tmpX.size() < total) {
+        scratch.tmpX.resize(total);
+        scratch.tmpY.resize(total);
+        scratch.tmpZ.resize(total);
+    }
+    for (std::size_t mi = 0; mi < meshletCount; ++mi) {
+        const u32 first = page.meshlets[mi].vertexOffset;
+        const u32 base = scratch.rangeOffsets[mi];
+        u32 valid = 0;
+        for (u32 v = 0; v < scratch.rangeCounts[mi]; ++v) {
+            const u32 pv = page.meshletVertices[first + v];
             if (pv < deformedPositions.size()) {
                 const cyskalyr::Vec3& p = deformedPositions[pv];
-                scratch.tmpX[validCount] = p.x;
-                scratch.tmpY[validCount] = p.y;
-                scratch.tmpZ[validCount] = p.z;
-                ++validCount;
+                scratch.tmpX[base + valid] = p.x;
+                scratch.tmpY[base + valid] = p.y;
+                scratch.tmpZ[base + valid] = p.z;
+                ++valid;
             }
         }
+        scratch.rangeCounts[mi] = valid;
+    }
+
+    // 2. Every box and squared radius of the page in one call (CySkalyr's batch kernel).
+    scratch.rangeBoxes.resize(meshletCount);
+    scratch.rangeRadiiSquared.resize(meshletCount);
+    cyskalyr::boundsOfPointRanges(
+        cyskalyr::ConstVec3Soa{scratch.tmpX.data(), scratch.tmpY.data(), scratch.tmpZ.data()},
+        scratch.rangeOffsets.data(), scratch.rangeCounts.data(), meshletCount, scratch.rangeBoxes.data(),
+        scratch.rangeRadiiSquared.data());
+
+    // 3. Outputs.
+    for (std::size_t mi = 0; mi < meshletCount; ++mi) {
+        const u32 validCount = scratch.rangeCounts[mi];
         if (validCount == 0u) {
             continue;
         }
-
-        float bMin[3]{}, bMax[3]{};
-        kernels.pointBoundsSoa(scratch.tmpX.data(), scratch.tmpY.data(), scratch.tmpZ.data(),
-                               validCount, bMin, bMax);
-
-        const cyskalyr::Vec3 center{
-            (bMin[0] + bMax[0]) * 0.5f,
-            (bMin[1] + bMax[1]) * 0.5f,
-            (bMin[2] + bMax[2]) * 0.5f,
-        };
-        const float maxDistSq = kernels.maxDistSqSoa(
-            scratch.tmpX.data(), scratch.tmpY.data(), scratch.tmpZ.data(), validCount, center.x,
-            center.y, center.z);
-        const float radius = sk::sqrt(sk::max(maxDistSq, 0.0f)); // NaN gives 0, as std::max(0, NaN)
-
+        const auto& m = page.meshlets[mi];
+        const cyskalyr::Aabb& box = scratch.rangeBoxes[mi];
+        const cyskalyr::Vec3 center = box.center();
+        // NaN gives 0, as std::max(0, NaN) did.
+        const float radius = sk::sqrt(sk::max(scratch.rangeRadiiSquared[mi], 0.0f));
         if (mi < outAabbs.size()) {
-            outAabbs[mi].lower = {bMin[0], bMin[1], bMin[2]};
-            outAabbs[mi].upper = {bMax[0], bMax[1], bMax[2]};
+            outAabbs[mi] = box;
         }
         if (mi < outBounds.size()) {
             outBounds[mi].boundingSphere = {center.x, center.y, center.z, radius};
             // Cones need every vertex (local indices); otherwise disable cone culling.
+            const u32 base = scratch.rangeOffsets[mi];
             outBounds[mi].normalCone =
-                (recomputeNormalCones && validCount == vc)
-                    ? computeDeformedNormalCone(page, m, scratch.tmpX.data(), scratch.tmpY.data(),
-                                                scratch.tmpZ.data(), scratch)
+                (recomputeNormalCones && validCount == m.vertexCount)
+                    ? computeDeformedNormalCone(page, m, scratch.tmpX.data() + base,
+                                                scratch.tmpY.data() + base, scratch.tmpZ.data() + base,
+                                                scratch)
                     : gpu::Float4{0.0f, 0.0f, 1.0f, 1.0f};
         }
     }

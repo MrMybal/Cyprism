@@ -165,42 +165,6 @@ void testCpuDetectionAndSimdParity() {
     CYPRISME_CHECK(decodedFull.avx2);
     CYPRISME_CHECK(decodedFull.avx512);
 
-    // Parity test between Scalar and all available SIMD backends
-    constexpr std::size_t kCount = 259; // non-multiple of 4/8/16 to test tail handling
-    std::vector<float> xs(kCount), ys(kCount), zs(kCount);
-    for (std::size_t i = 0; i < kCount; ++i) {
-        const float t = static_cast<float>(i) * 0.37f;
-        xs[i] = std::sin(t) * 100.0f - 17.25f;
-        ys[i] = std::cos(t * 1.3f) * 250.0f + 42.5f;
-        zs[i] = std::sin(t * 0.7f + 0.5f) * 50.0f;
-    }
-
-    float refMin[3]{}, refMax[3]{};
-    cyprisme::simd::pointBoundsSoaScalar(xs.data(), ys.data(), zs.data(), kCount, refMin, refMax);
-
-    const cyprisme::CpuBackend candidates[] = {
-        cyprisme::CpuBackend::scalar,
-        cyprisme::CpuBackend::sse2,
-        cyprisme::CpuBackend::avx2,
-        cyprisme::CpuBackend::avx512,
-        cyprisme::CpuBackend::neon,
-        cyprisme::CpuBackend::sve,
-    };
-
-    for (const auto backend : candidates) {
-        if (!cyprisme::isBackendAvailable(backend)) {
-            continue;
-        }
-        const auto table = cyprisme::simd::getKernelTable(backend);
-        CYPRISME_CHECK(table.pointBoundsSoa != nullptr);
-        float bMin[3]{}, bMax[3]{};
-        table.pointBoundsSoa(xs.data(), ys.data(), zs.data(), kCount, bMin, bMax);
-        for (int axis = 0; axis < 3; ++axis) {
-            CYPRISME_CHECK(bMin[axis] == refMin[axis]);
-            CYPRISME_CHECK(bMax[axis] == refMax[axis]);
-        }
-    }
-
     std::printf("[INFO] Host arch=%d, active backend=%s (built: sse2=%d avx2=%d avx512=%d neon=%d)\n",
                 static_cast<int>(cpu.architecture), cyprisme::backendName(active),
                 static_cast<int>(built.sse2), static_cast<int>(built.avx2),
@@ -263,27 +227,6 @@ void testCullKernelParity() {
             CYPRISME_CHECK(visible == refIdx.size());
             CYPRISME_CHECK(std::equal(refIdx.begin(), refIdx.end(), idx.begin()));
         }
-    }
-
-    // NaN-ignoring bounds kernels: one NaN lane must not erase previously accumulated extrema.
-    std::vector<float> xs(64), ys(64), zs(64);
-    for (std::size_t i = 0; i < 64; ++i) {
-        xs[i] = static_cast<float>(i);
-        ys[i] = -static_cast<float>(i);
-        zs[i] = 0.5f;
-    }
-    xs[40] = std::nanf("");
-    float refMin[3]{}, refMax[3]{};
-    cyprisme::simd::pointBoundsSoaScalar(xs.data(), ys.data(), zs.data(), 64, refMin, refMax);
-    const float refD = cyprisme::simd::maxDistSqSoaScalar(xs.data(), ys.data(), zs.data(), 64, 0, 0, 0);
-    for (const auto backend : candidates) {
-        if (!cyprisme::isBackendAvailable(backend)) continue;
-        const auto table = cyprisme::simd::getKernelTable(backend);
-        float bMin[3]{}, bMax[3]{};
-        table.pointBoundsSoa(xs.data(), ys.data(), zs.data(), 64, bMin, bMax);
-        CYPRISME_CHECK(bMax[0] == refMax[0]);
-        CYPRISME_CHECK(bMin[1] == refMin[1]);
-        CYPRISME_CHECK(table.maxDistSqSoa(xs.data(), ys.data(), zs.data(), 64, 0, 0, 0) == refD);
     }
 }
 

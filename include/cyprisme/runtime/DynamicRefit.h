@@ -26,12 +26,27 @@ struct DynamicRefitScratch {
     std::vector<float> tmpZ;
     /// Face normals (xyz per triangle) used when recomputing normal cones.
     std::vector<float> tmpN;
+    /// One range of points per meshlet of the page (cyskalyr::boundsOfPointRanges).
+    std::vector<u32> rangeOffsets;
+    std::vector<u32> rangeCounts;
+    std::vector<cyskalyr::Aabb> rangeBoxes;
+    std::vector<float> rangeRadiiSquared;
 
     void reserveForMaxMeshletVertices(std::size_t maxVerts = 256, std::size_t maxTris = 512) {
         tmpX.reserve(maxVerts);
         tmpY.reserve(maxVerts);
         tmpZ.reserve(maxVerts);
         tmpN.reserve(maxTris * 3u);
+    }
+
+    /// Room for a whole page: its meshlet count and its meshlet vertex references
+    /// (`MeshletPageData::meshletVertices.size()`). Use the largest page of the asset.
+    void reserveForPage(std::size_t meshletCount, std::size_t vertexReferences, std::size_t maxTris = 512) {
+        reserveForMaxMeshletVertices(vertexReferences, maxTris);
+        rangeOffsets.reserve(meshletCount);
+        rangeCounts.reserve(meshletCount);
+        rangeBoxes.reserve(meshletCount);
+        rangeRadiiSquared.reserve(meshletCount);
     }
 };
 
@@ -54,19 +69,28 @@ void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
                            std::span<const float> weights, u32 pageIndex,
                            std::span<cyskalyr::Vec3> positions) noexcept;
 
-/// SIMD-accelerated refit of per-meshlet bounding spheres & AABBs after skeletal/cloth/morph deformation.
+/// Refit of per-meshlet bounding spheres & AABBs after skeletal/cloth/morph deformation, on
+/// CySkalyr's batch kernel (`boundsOfPointRanges`: every meshlet of the page in one call; the
+/// instruction set is CySkalyr's choice, capped by `cysokl::setMaxCpuBackend`). The results are the
+/// same bits on every machine and every instruction set.
 /// Normal cones: with `recomputeNormalCones` they are rebuilt from the deformed triangles (exact,
 /// conservative backface cones, same convention as the cooker; double-sided meshlets stay
 /// disabled), otherwise cone culling is disabled (`cutoff = 1`). Off by default: the cone costs
 /// about +250 ns per 64-triangle meshlet (~x4 the refit) and typically backface-culls 30-40 % of
 /// the meshlets of a closed mesh; enable it when the GPU, not the CPU, is the bottleneck (or use
 /// the GPU refit `computeMeshletBoundsAndConeFromPositions`, where it is cheap).
-/// Performs ZERO dynamic allocations when `scratch` is preallocated (`reserveForMaxMeshletVertices`).
+/// Performs ZERO dynamic allocations once `scratch` holds the largest page (`reserveForPage`).
 void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
-                        CpuBackend backend = CpuBackend::automatic,
                         bool recomputeNormalCones = false) noexcept;
+
+/// The former signature: `backend` is ignored (CySkalyr chooses the instruction set).
+[[deprecated("the backend is CySkalyr's choice: call refitMeshletBounds without CpuBackend; removed in 0.5")]]
+void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
+                        std::span<gpu::GpuMeshletBounds> outBounds,
+                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
+                        CpuBackend backend, bool recomputeNormalCones = false) noexcept;
 
 /// SIMD-accelerated batch frustum + normal-cone culling of meshlet bounds.
 /// Writes 1 (visible) or 0 (culled) into `outVisibleMask` (zero dynamic allocations).

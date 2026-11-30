@@ -166,7 +166,7 @@ static void testRefitShader() {
     std::vector<gpu::GpuMeshletBounds> cpu(mc);
     std::vector<cyskalyr::Aabb> aabbs(mc);
     DynamicRefitScratch scratch;
-    refitMeshletBounds(page, pos, cpu, aabbs, scratch, CpuBackend::scalar, true);
+    refitMeshletBounds(page, pos, cpu, aabbs, scratch, true);
 
     std::vector<gpu::GpuMeshlet> meshlets = page.meshlets;
     std::vector<u32> verts = page.meshletVertices;

@@ -4,8 +4,11 @@
 #include "cyprisme/cook/Writer.h"
 #include "cyprisme/runtime/DynamicRefit.h"
 #include "cyprisme/runtime/Reader.h"
+#include <cysokl/platform/Cpu.h>
+#include <cyskalyr/batch/Dispatch.h>
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <vector>
 
@@ -148,8 +151,7 @@ void testSkeletalCookingAndSimdRefitParity() {
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
-    cyprisme::refitMeshletBounds(page, deformed, refBounds, refAabbs, scratch,
-                                 cyprisme::CpuBackend::scalar);
+    cyprisme::refitMeshletBounds(page, deformed, refBounds, refAabbs, scratch);
 
     // Every deformed vertex must lie inside its refitted meshlet sphere and AABB!
     for (std::size_t mi = 0; mi < mCount; ++mi) {
@@ -211,15 +213,20 @@ void testSkeletalCookingAndSimdRefitParity() {
         if (!cyprisme::isBackendAvailable(backend)) {
             continue;
         }
+        // The refit runs on CySkalyr's kernels: capped to this instruction set, the same bits.
+        const cysokl::CpuBackend cap = backend == cyprisme::CpuBackend::sse2     ? cysokl::CpuBackend::Sse2
+                                       : backend == cyprisme::CpuBackend::avx2   ? cysokl::CpuBackend::Avx2
+                                       : backend == cyprisme::CpuBackend::avx512 ? cysokl::CpuBackend::Avx512
+                                                                                 : cysokl::CpuBackend::Neon;
+        cysokl::setMaxCpuBackend(cap);
+        cyskalyr::selectKernels();
         std::vector<cyprisme::gpu::GpuMeshletBounds> simdBounds(mCount);
         std::vector<cyskalyr::Aabb> simdAabbs(mCount);
-        cyprisme::refitMeshletBounds(page, deformed, simdBounds, simdAabbs, scratch, backend);
-        for (std::size_t mi = 0; mi < mCount; ++mi) {
-            CYPRISME_CHECK(std::fabs(simdBounds[mi].boundingSphere.x - refBounds[mi].boundingSphere.x) < 1e-5f);
-            CYPRISME_CHECK(std::fabs(simdBounds[mi].boundingSphere.y - refBounds[mi].boundingSphere.y) < 1e-5f);
-            CYPRISME_CHECK(std::fabs(simdBounds[mi].boundingSphere.z - refBounds[mi].boundingSphere.z) < 1e-5f);
-            CYPRISME_CHECK(std::fabs(simdBounds[mi].boundingSphere.w - refBounds[mi].boundingSphere.w) < 1e-5f);
-        }
+        cyprisme::refitMeshletBounds(page, deformed, simdBounds, simdAabbs, scratch);
+        CYPRISME_CHECK(std::memcmp(simdBounds.data(), refBounds.data(), mCount * sizeof(simdBounds[0])) == 0);
+        CYPRISME_CHECK(std::memcmp(simdAabbs.data(), refAabbs.data(), mCount * sizeof(simdAabbs[0])) == 0);
+        cysokl::resetMaxCpuBackend();
+        cyskalyr::selectKernels();
 
         std::vector<cyprisme::u8> simdMask(kCullBatch, 0u);
         cyprisme::cullMeshletsBatch(cullInput, frustum, camPos, true, simdMask, backend);
@@ -316,8 +323,7 @@ void testRefitNormalConesAreConservative() {
     std::vector<cyskalyr::Aabb> aabbs(mCount);
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
-    cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch,
-                                 cyprisme::CpuBackend::automatic, true);
+    cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch, true);
 
     const cyskalyr::Vec3 cams[] = {{0, 900, 0}, {700, 0, 200}, {-300, 300, 600}, {0, 50, -800}, {100, 0, 20}};
     std::size_t culled = 0;
@@ -359,7 +365,7 @@ void testRefitNormalConesAreConservative() {
         cooked2.value().asset.decodePositions(p2, pos);
         std::vector<cyprisme::gpu::GpuMeshletBounds> b2(p2.meshlets.size());
         std::vector<cyskalyr::Aabb> a2(p2.meshlets.size());
-        cyprisme::refitMeshletBounds(p2, pos, b2, a2, scratch, cyprisme::CpuBackend::automatic, true);
+        cyprisme::refitMeshletBounds(p2, pos, b2, a2, scratch, true);
         for (std::size_t mi = 0; mi < p2.meshlets.size(); ++mi) {
             CYPRISME_CHECK(p2.meshlets[mi].normalCone.w == 1.0f);
             CYPRISME_CHECK(b2[mi].normalCone.w == 1.0f);

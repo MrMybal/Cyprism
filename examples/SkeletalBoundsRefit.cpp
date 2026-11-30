@@ -54,11 +54,9 @@ int main() {
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
-    const auto backend = cyprisme::resolveBackend(cyprisme::CpuBackend::automatic);
-    cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch, backend);
+    cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch);
 
-    std::printf("SkeletalBoundsRefit (%s): refitted %zu meshlets (first sphere r=%.1f cm)\n",
-                cyprisme::backendName(backend), bounds.size(),
+    std::printf("SkeletalBoundsRefit: refitted %zu meshlets (first sphere r=%.1f cm)\n", bounds.size(),
                 bounds.empty() ? 0.0f : bounds[0].boundingSphere.w);
     return 0;
 }

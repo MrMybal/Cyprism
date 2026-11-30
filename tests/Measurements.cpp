@@ -132,19 +132,13 @@ int main() {
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
+    // The refit runs on CySkalyr's batch kernel (boundsOfPointRanges), whose tier CySkalyr chooses.
     constexpr int kRefitIters = 500;
-    const auto tRefitSc0 = Clock::now();
+    const auto tRefit0 = Clock::now();
     for (int i = 0; i < kRefitIters; ++i) {
-        cyprisme::refitMeshletBounds(page0, deformed, boundsOut, aabbsOut, scratch,
-                                     cyprisme::CpuBackend::scalar);
+        cyprisme::refitMeshletBounds(page0, deformed, boundsOut, aabbsOut, scratch);
     }
-    const auto tRefitSc1 = Clock::now();
-
-    const auto tRefitSimd0 = Clock::now();
-    for (int i = 0; i < kRefitIters; ++i) {
-        cyprisme::refitMeshletBounds(page0, deformed, boundsOut, aabbsOut, scratch, activeBackend);
-    }
-    const auto tRefitSimd1 = Clock::now();
+    const auto tRefit1 = Clock::now();
 
     constexpr std::size_t kCullN = 8192;
     std::vector<cyprisme::gpu::GpuMeshletBounds> cullBatch(kCullN);
@@ -176,15 +170,13 @@ int main() {
     }
     const auto tCullSimd1 = Clock::now();
 
-    const double refitScMs = elapsedMs(tRefitSc0, tRefitSc1) / kRefitIters;
-    const double refitSimdMs = elapsedMs(tRefitSimd0, tRefitSimd1) / kRefitIters;
+    const double refitMs = elapsedMs(tRefit0, tRefit1) / kRefitIters;
     const double cullScMs = elapsedMs(tCullSc0, tCullSc1) / kCullIters;
     const double cullSimdMs = elapsedMs(tCullSimd0, tCullSimd1) / kCullIters;
 
     std::printf("[3] SIMD Refit & Batch Culling:\n");
-    std::printf("    Refit (%zu meshlets): scalar=%.4f ms, %s=%.4f ms (%.2fx)\n",
-                page0.meshlets.size(), refitScMs, cyprisme::backendName(activeBackend), refitSimdMs,
-                refitSimdMs > 0.0 ? refitScMs / refitSimdMs : 1.0);
+    std::printf("    Refit (%zu meshlets): %.4f ms (CySkalyr boundsOfPointRanges)\n", page0.meshlets.size(),
+                refitMs);
     std::printf("    Cull  (%zu meshlets): scalar=%.4f ms, %s=%.4f ms (%.2fx)\n\n", kCullN,
                 cullScMs, cyprisme::backendName(activeBackend), cullSimdMs,
                 cullSimdMs > 0.0 ? cullScMs / cullSimdMs : 1.0);
