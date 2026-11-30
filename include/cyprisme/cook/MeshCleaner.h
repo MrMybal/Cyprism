@@ -47,7 +47,9 @@ struct CleanSettings {
     /// and overdraw. Useless when the mesh is clusterized afterwards (meshlet building reorders
     /// triangles), so `cookMesh` disables it; keep it for direct index-buffer rendering.
     bool optimizeTriangleOrder = true;
-    float degenerateAreaEpsilon = 1e-12f;
+    /// Triangles whose |cross(e1, e2)|^2 (twice the area, squared: cm^4) is not above this are
+    /// dropped. 1e-4 cm^4 is the former 1e-12 m^4.
+    float degenerateAreaEpsilon = 1e-4f;
     /// Worker threads for vertex stream remapping (0 = hardware concurrency). Output is
     /// bit-identical for any value.
     u32 workerThreadCount = 0;

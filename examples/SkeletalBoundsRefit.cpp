@@ -1,7 +1,8 @@
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 
-#include <cmath>
+#include <cyskalyr/core/Math.h>
+
 #include <cstdio>
 #include <vector>
 
@@ -10,8 +11,8 @@ int main() {
     cyl.materials.push_back({"character", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
     cyl.skeleton = {
         {"root", -1, cyprisme::Mat4::identity(), cyprisme::Mat4::identity()},
-        {"upper", 0, cyprisme::Mat4::translation({0.0f, -1.0f, 0.0f}),
-         cyprisme::Mat4::translation({0.0f, 1.0f, 0.0f})},
+        {"upper", 0, cyprisme::Mat4::translation({0.0f, 0.0f, -100.0f}),
+         cyprisme::Mat4::translation({0.0f, 0.0f, 100.0f})},
     };
     constexpr cyprisme::u32 kRings = 12, kSectors = 12;
     constexpr float kPi = 3.14159265358979323846f;
@@ -19,7 +20,7 @@ int main() {
         const float v = static_cast<float>(r) / static_cast<float>(kRings);
         for (cyprisme::u32 s = 0; s < kSectors; ++s) {
             const float th = static_cast<float>(s) / static_cast<float>(kSectors) * 2.0f * kPi;
-            cyl.positions.push_back({std::cos(th) * 0.4f, v * 2.0f, std::sin(th) * 0.4f});
+            cyl.positions.push_back({cyskalyr::cos(th) * 40.0f, cyskalyr::sin(th) * 40.0f, v * 200.0f});
             cyl.skinBoneIndices.push_back({0, 1, 0, 0});
             cyl.skinBoneWeights.push_back({1.0f - v, v, 0.0f, 0.0f});
         }
@@ -29,7 +30,7 @@ int main() {
             const cyprisme::u32 ns = (s + 1u) % kSectors;
             const cyprisme::u32 a = r * kSectors + s, b = (r + 1u) * kSectors + s;
             const cyprisme::u32 c = (r + 1u) * kSectors + ns, d = r * kSectors + ns;
-            cyl.indices.insert(cyl.indices.end(), {a, b, c, a, c, d});
+            cyl.indices.insert(cyl.indices.end(), {a, c, b, a, d, c});
         }
     }
 
@@ -43,7 +44,7 @@ int main() {
 
     const cyprisme::Mat4 pose[2] = {
         cyprisme::Mat4::identity(),
-        cyprisme::mat4FromTrs({0.3f, 0.1f, 0.0f}, cyprisme::Quat::identity(), {1.0f, 1.0f, 1.0f}),
+        cyprisme::mat4FromTrs({30.0f, 0.0f, 10.0f}, cyprisme::Quat::identity(), {1.0f, 1.0f, 1.0f}),
     };
     std::vector<cyprisme::Vec3> deformed(page.vertexCount);
     cyprisme::evaluatePageSkinning(asset, page, pose, deformed);
@@ -56,7 +57,7 @@ int main() {
     const auto backend = cyprisme::resolveBackend(cyprisme::CpuBackend::automatic);
     cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch, backend);
 
-    std::printf("SkeletalBoundsRefit (%s): refitted %zu meshlets (first sphere r=%.3f)\n",
+    std::printf("SkeletalBoundsRefit (%s): refitted %zu meshlets (first sphere r=%.1f cm)\n",
                 cyprisme::backendName(backend), bounds.size(),
                 bounds.empty() ? 0.0f : bounds[0].boundingSphere.w);
     return 0;

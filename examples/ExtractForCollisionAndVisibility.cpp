@@ -4,7 +4,8 @@
 #include <cstdio>
 
 int main() {
-    // 2 quads: 1 solid opaque wall (collision + visibility), 1 alpha-tested grille (visibility only)
+    // 2 vertical quads 2 m wide (Cyngine's frame, cm, +Z up): 1 solid opaque wall (collision +
+    // visibility), 1 alpha-tested grille 1 m behind it (visibility only)
     cyprisme::RawMesh scene{};
     scene.materials = {
         {"wall", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u},
@@ -14,14 +15,14 @@ int main() {
          0.5f, 1u},
     };
     scene.positions = {
-        {0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0},
-        {0, 0, 1}, {2, 0, 1}, {2, 2, 1}, {0, 2, 1},
+        {0, 0, 0}, {200, 0, 0}, {200, 0, 200}, {0, 0, 200},
+        {0, 100, 0}, {200, 100, 0}, {200, 100, 200}, {0, 100, 200},
     };
     scene.uv0 = {
         {0, 0}, {1, 0}, {1, 1}, {0, 1},
         {0, 0}, {1, 0}, {1, 1}, {0, 1},
     };
-    scene.indices = {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7};
+    scene.indices = {0, 2, 1, 0, 3, 2, 4, 6, 5, 4, 7, 6};
     scene.submeshes = {
         {0u, 0u, 6u},
         {1u, 6u, 6u},

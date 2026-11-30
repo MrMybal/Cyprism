@@ -18,9 +18,11 @@ struct CookSettings {
     bool buildRtMetadata = true;
     bool buildCollisionProxy = false;
     float collisionProxyTargetRatio = 0.25f;
+    /// Relative to the size of the mesh (meshoptimizer's error), not a length.
     float collisionProxyTargetError = 0.02f;
     bool buildVisibilityProxy = false;
     float visibilityProxyTargetRatio = 0.5f;
+    /// Relative to the size of the mesh (meshoptimizer's error), not a length.
     float visibilityProxyTargetError = 0.01f;
     /// Worker threads used inside one cook (0 = hardware concurrency, 1 = single-threaded).
     /// The cooked asset is bit-identical for any value.

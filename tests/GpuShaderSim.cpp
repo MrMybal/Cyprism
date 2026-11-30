@@ -28,6 +28,7 @@ namespace kRefit {
 #include "cyprisme/cook/Writer.h"
 #include "cyprisme/runtime/DynamicRefit.h"
 
+#include <cyskalyr/core/Math.h>
 #include <cmath>
 
 #include <algorithm>
@@ -151,14 +152,15 @@ static std::vector<u32> cpuSel(const CyprismeAsset& a, DagViewParams v, const st
 static void testRefitShader() {
     CookSettings cs{};
     cs.positionQuantization = PositionQuantizationMode::Float32;
-    auto ck = cookMesh(testutil::makeTorus(128, 64, 3.0f, 0.8f), cs);
+    auto ck = cookMesh(testutil::makeTorus(128, 64, 300.0f, 80.0f), cs);
     const auto& asset = ck.value().asset;
     const auto& page = asset.pages[0];
     std::vector<Vec3> pos(page.vertexCount);
     asset.decodePositions(page, pos);
-    for (auto& v : pos) {
-        const float a = 0.15f * v.y;
-        v = {1.3f * (std::cos(a) * v.x - std::sin(a) * v.z), 0.7f * v.y, std::cos(a) * v.z + std::sin(a) * v.x};
+    for (auto& v : pos) { // twist about the up axis (Z), stretch along X, squash along Z
+        const float a = 0.0015f * v.z;
+        const float c = cyskalyr::cos(a), sn = cyskalyr::sin(a);
+        v = {1.3f * (c * v.x - sn * v.y), c * v.y + sn * v.x, 0.7f * v.z};
     }
     const std::size_t mc = page.meshlets.size();
     std::vector<gpu::GpuMeshletBounds> cpu(mc);
@@ -206,7 +208,7 @@ static void testRefitShader() {
 int main() {
     testRefitShader();
     struct MC { RawMesh mesh; u32 page; };
-    MC cases[] = {{testutil::makeTorus(256, 128, 3.0f, 0.8f), 16u * 1024u},
+    MC cases[] = {{testutil::makeTorus(256, 128, 300.0f, 80.0f), 16u * 1024u},
                   {testutil::makeGrid(128, 128), 8u * 1024u},
                   {testutil::makeUvSphere(64, 96), 32u * 1024u}};
     u32 stamp = 1;
@@ -221,7 +223,7 @@ int main() {
         std::vector<u32> stamps(a.dagGroups.size(), 0u);
         std::vector<u8> mask(a.pageTable.size(), 1u);
         for (std::size_t i = 1; i < mask.size(); i += 3) mask[i] = 0u;
-        const Vec3 cams[] = {{0, 0, 2.5f}, {3, 0.4f, 1.2f}, {0, 3, 15}, {0, 8, 60}, {0, 10, 600}, {-1, 0.2f, 0.3f}};
+        const Vec3 cams[] = {{0, 250.0f, 0}, {300, 120.0f, 40.0f}, {0, 1500, 300}, {0, 6000, 800}, {0, 60000, 1000}, {-100, 30.0f, 20.0f}};
         for (const auto& cam : cams)
             for (int variant = 0; variant < 8; ++variant) {
                 DagViewParams v{};
@@ -230,12 +232,12 @@ int main() {
                 v.maxErrorPixels = (variant & 1) ? 4.0f : 1.0f;
                 const bool useMask = (variant & 2) != 0;
                 v.enableFrustumCull = (variant & 4) != 0;
-                v.frustum.planes[0] = {1, 0, 0, 0.5f};
-                v.frustum.planes[1] = {0, 1, 0, 2};
-                v.frustum.planes[2] = {0, -1, 0, 2};
-                v.frustum.planes[3] = {0, 0, 1, 50};
-                v.frustum.planes[4] = {0, 0, -1, 50};
-                v.frustum.planes[5] = {-1, 0, 0, 50};
+                v.frustum.planes[0] = {1, 0, 0, 50.0f};
+                v.frustum.planes[1] = {0, 0, 1, 200};
+                v.frustum.planes[2] = {0, 0, -1, 200};
+                v.frustum.planes[3] = {0, 1, 0, 5000};
+                v.frustum.planes[4] = {0, -1, 0, 5000};
+                v.frustum.planes[5] = {-1, 0, 0, 5000};
                 const auto g = runGpu(a, v, useMask ? &mask : nullptr, stamp++, stamps);
                 maxPasses = std::max<std::size_t>(maxPasses, g.passes);
                 std::vector<u32> creq;

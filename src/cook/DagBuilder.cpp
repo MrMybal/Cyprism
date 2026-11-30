@@ -12,8 +12,8 @@
 namespace cyprisme {
 namespace {
 
-/// A parent group's error exceeds its children's by at least this length.
-constexpr float kMinErrorStep = 1.0e-6f;
+/// A parent group's error exceeds its children's by at least this length (1e-4 cm = 1 micron).
+constexpr float kMinErrorStep = 1.0e-4f;
 
 // Per-cluster DAG metadata. Geometry lives in a parallel `std::vector<BuiltCluster>` so it can be
 // handed to the page packer without a deep copy.

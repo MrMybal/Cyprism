@@ -480,8 +480,14 @@ Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
     }
 
     if (info.formatMajor != CYPRISME_FORMAT_VERSION_MAJOR) {
-        return Result<FileHeaderInfo>::error(StatusCode::UnsupportedVersion,
-                                             "Unsupported Cyprisme major format version");
+        std::string message = "Unsupported Cyprisme format " + std::to_string(info.formatMajor) + "." +
+                              std::to_string(info.formatMinor) + " (this reader reads " +
+                              std::to_string(CYPRISME_FORMAT_VERSION_MAJOR) + ".x)";
+        if (info.formatMajor < 2u) {
+            message += ": format 1.x stores metres with +Y up; re-cook the asset from its source "
+                       "(format 2.0 is centimetres, +Z up)";
+        }
+        return Result<FileHeaderInfo>::error(StatusCode::UnsupportedVersion, std::move(message));
     }
     if (info.totalFileSize < kCyprismeHeaderSize || info.totalFileSize > bytes.size()) {
         return Result<FileHeaderInfo>::error(StatusCode::CorruptData,

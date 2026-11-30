@@ -11,8 +11,8 @@ using detail::toSk;
 
 namespace {
 
-/// An axis of the bounds shorter than this is not scaled (length, in the unit of the positions).
-constexpr float kMinQuantizationExtent = 1.0e-12f;
+/// An axis of the bounds shorter than this (cm) is not scaled.
+constexpr float kMinQuantizationExtent = 1.0e-10f;
 
 /// Unit vectors that cannot be normalised (zero, NaN, infinite) are stored as +Z.
 [[nodiscard]] inline sk::Vec3 unitOrUp(const Vec3& v) noexcept {

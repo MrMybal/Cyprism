@@ -20,14 +20,14 @@ enum class CollisionSourceMode : u8 {
 
 struct CollisionExtractOptions {
     CollisionSourceMode sourceMode = CollisionSourceMode::BaseLod0;
-    /// Used when `sourceMode == DagErrorTarget` (local-space geometric error ceiling).
-    float maxGeometricError = 0.05f;
+    /// Used when `sourceMode == DagErrorTarget` (local-space geometric error ceiling, cm).
+    float maxGeometricError = 5.0f;
     /// Used when `sourceMode == DagTriangleBudget`.
     u32 maxTriangles = 4096u;
     /// Weld cluster seam vertices to produce a closed, manifold mesh for physics cooking (Cyphys).
     bool weldClusterSeams = true;
-    /// Quantization tolerance used for seam welding in local units.
-    float weldEpsilon = 1e-4f;
+    /// Quantization tolerance used for seam welding (cm).
+    float weldEpsilon = 1e-2f;
     /// If true, falls back to BaseLod0 if `CookedCollisionProxy` is requested but absent.
     bool fallbackToBaseIfProxyMissing = true;
     /// Optional LWC double-precision world transform to populate `worldPositions`.
@@ -63,7 +63,8 @@ struct VisibilityExtractOptions {
     VisibilitySourceMode sourceMode = VisibilitySourceMode::ExactRenderLod0;
     u32 dagLevel = 0;
     bool weldClusterSeams = true;
-    float weldEpsilon = 1e-4f;
+    /// Quantization tolerance used for seam welding (cm).
+    float weldEpsilon = 1e-2f;
     bool fallbackToBaseIfProxyMissing = true;
     /// Extracts UV0 ONLY for triangles marked `SurfaceFlags::AlphaTested` (zero overhead on opaque).
     bool includeAlphaTestUvs = true;

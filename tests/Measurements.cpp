@@ -23,7 +23,7 @@ int main() {
     std::printf("Active SIMD backend: %s\n\n", cyprisme::backendName(activeBackend));
 
     // Generate a 128x64 torus (16,384 triangles, 8,192 vertices)
-    const auto torus = cyprisme::testutil::makeTorus(128, 64, 4.0f, 1.0f);
+    const auto torus = cyprisme::testutil::makeTorus(128, 64, 400.0f, 100.0f);
     const std::size_t rawBytes = torus.positions.size() * sizeof(cyprisme::Vec3) +
                                  torus.normals.size() * sizeof(cyprisme::Vec3) +
                                  torus.uv0.size() * sizeof(cyprisme::Vec2) +

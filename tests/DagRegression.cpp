@@ -108,7 +108,7 @@ std::size_t countOpenEdgesInCut(const cyprisme::CyprismeAsset& asset,
 
 void testClusterDagInvariantsZeroCrackAndStreaming() {
     // High-density closed watertight torus (64 x 32 = 4096 triangles)
-    const auto torus = cyprisme::testutil::makeTorus(64, 32, 3.0f, 0.8f);
+    const auto torus = cyprisme::testutil::makeTorus(64, 32, 300.0f, 80.0f);
 
     cyprisme::CookSettings settings{};
     settings.meshlet.maxVertices = 64;
@@ -158,7 +158,7 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
             {node.parentBoundingSphere.x, node.parentBoundingSphere.y, node.parentBoundingSphere.z},
             node.parentBoundingSphere.w,
         };
-        CYPRISME_CHECK(parentS.encloses(selfS, 1e-3f));
+        CYPRISME_CHECK(parentS.encloses(selfS, 0.1f));
     }
 
     // 2. Verify ZERO CRACKS / ZERO HOLES across a wide range of camera distances & mixed-LOD cuts!
@@ -167,11 +167,12 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
     const std::size_t initialCap = scratch.selectedClusters.capacity();
 
     const cyprisme::Vec3 cameraPositions[] = {
-        {0.0f, 0.0f, 5.0f},     // Very close (mostly LOD 0)
-        {3.5f, 0.5f, 1.5f},     // Asymmetric side view (mixed LODs across near & far side of torus!)
-        {0.0f, 2.0f, 20.0f},    // Medium distance
-        {0.0f, 5.0f, 80.0f},    // Far distance
-        {0.0f, 10.0f, 500.0f},  // Very far (root LOD)
+        // Cyngine frame, cm: the torus lies in the XY plane (Z up).
+        {0.0f, 500.0f, 0.0f},       // Very close (mostly LOD 0)
+        {350.0f, 150.0f, 50.0f},    // Asymmetric side view (mixed LODs across near & far side of torus!)
+        {0.0f, 2000.0f, 200.0f},    // Medium distance
+        {0.0f, 8000.0f, 500.0f},    // Far distance
+        {0.0f, 50000.0f, 1000.0f},  // Very far (root LOD)
     };
 
     std::set<cyprisme::u32> observedLods;
@@ -237,7 +238,7 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
 
     // Close camera requests fine pages not yet loaded
     cyprisme::DagViewParams closeView{};
-    closeView.cameraLocalPos = {0.0f, 0.0f, 4.5f};
+    closeView.cameraLocalPos = {0.0f, 450.0f, 0.0f};
     closeView.projectionScale = 900.0f;
     closeView.maxErrorPixels = 1.0f;
     closeView.residentPageMask = streamer.residencyMask().data();
@@ -273,7 +274,7 @@ void testHierarchicalTraversalMatchesFlat() {
         cyprisme::u32 pageBytes;
     };
     MeshCase cases[] = {
-        {cyprisme::testutil::makeTorus(160, 80, 3.0f, 0.8f), 16u * 1024u},
+        {cyprisme::testutil::makeTorus(160, 80, 300.0f, 80.0f), 16u * 1024u},
         {cyprisme::testutil::makeGrid(96, 96), 8u * 1024u},
         {cyprisme::testutil::makeUvSphere(48, 72), 32u * 1024u},
     };
@@ -315,11 +316,11 @@ void testHierarchicalTraversalMatchesFlat() {
                     const cyprisme::BoundingSphere ms{
                         {m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z},
                         m.boundingSphere.w};
-                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(ms, 1e-3f));
+                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(ms, 0.1f));
                 }
                 const cyprisme::u32 cg = trav.nodeCreatedByGroup[n];
                 if (cg != cyprisme::kInvalidId) {
-                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(trav.groupCullSpheres[cg], 1e-3f));
+                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(trav.groupCullSpheres[cg], 0.1f));
                 }
             }
         }
@@ -330,8 +331,8 @@ void testHierarchicalTraversalMatchesFlat() {
         }
 
         const cyprisme::Vec3 cams[] = {
-            {0.0f, 0.0f, 2.5f}, {3.0f, 0.4f, 1.2f}, {0.0f, 3.0f, 15.0f}, {0.0f, 8.0f, 60.0f},
-            {0.0f, 10.0f, 600.0f}, {-1.0f, 0.2f, 0.3f},
+            {0.0f, 250.0f, 0.0f}, {300.0f, 120.0f, 40.0f}, {0.0f, 1500.0f, 300.0f}, {0.0f, 6000.0f, 800.0f},
+            {0.0f, 60000.0f, 1000.0f}, {-100.0f, 30.0f, 20.0f},
         };
         cyprisme::DagSelectionScratch hs;
         cyprisme::DagSelectionScratch fs;
@@ -350,12 +351,12 @@ void testHierarchicalTraversalMatchesFlat() {
                 // Without frustum: identical selection and requests (as sets).
                 for (int frustum = 0; frustum < 2; ++frustum) {
                     view.enableFrustumCull = frustum != 0;
-                    view.frustum.planes[0] = {1.0f, 0.0f, 0.0f, 0.5f}; // x > -0.5
-                    view.frustum.planes[1] = {0.0f, 1.0f, 0.0f, 2.0f};
-                    view.frustum.planes[2] = {0.0f, -1.0f, 0.0f, 2.0f};
-                    view.frustum.planes[3] = {0.0f, 0.0f, 1.0f, 50.0f};
-                    view.frustum.planes[4] = {0.0f, 0.0f, -1.0f, 50.0f};
-                    view.frustum.planes[5] = {-1.0f, 0.0f, 0.0f, 50.0f};
+                    view.frustum.planes[0] = {1.0f, 0.0f, 0.0f, 50.0f}; // x > -50
+                    view.frustum.planes[1] = {0.0f, 0.0f, 1.0f, 200.0f};
+                    view.frustum.planes[2] = {0.0f, 0.0f, -1.0f, 200.0f};
+                    view.frustum.planes[3] = {0.0f, 1.0f, 0.0f, 5000.0f};
+                    view.frustum.planes[4] = {0.0f, -1.0f, 0.0f, 5000.0f};
+                    view.frustum.planes[5] = {-1.0f, 0.0f, 0.0f, 5000.0f};
 
                     view.forceFlatTraversal = false;
                     cyprisme::selectDagCut(asset, view, hs);

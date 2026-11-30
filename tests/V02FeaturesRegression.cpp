@@ -32,7 +32,7 @@ void check(bool condition, const char* expr, int line) {
 #define CYPRISME_CHECK(expr) check((expr), #expr, __LINE__)
 
 void testOpacityMicromapCookingAndRoundTrip() {
-    auto grid = cyprisme::testutil::makeGrid(8, 8, 4.0f, 4.0f);
+    auto grid = cyprisme::testutil::makeGrid(8, 8, 400.0f, 400.0f);
     grid.materials[0].name = "foliage_masked";
     grid.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested |
                               cyprisme::SurfaceFlags::DoubleSided |
@@ -112,7 +112,7 @@ void testOpacityMicromapCookingAndRoundTrip() {
 // left half of the texture opaque, right half transparent, checked per BLAS triangle from its UVs.
 void testOpacityMicromapsFollowBlasOrder() {
     for (int dag = 0; dag < 2; ++dag) {
-        auto grid = cyprisme::testutil::makeGrid(32, 32, 4.0f, 4.0f);
+        auto grid = cyprisme::testutil::makeGrid(32, 32, 400.0f, 400.0f);
         grid.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested |
                                   cyprisme::SurfaceFlags::DoubleSided;
         constexpr cyprisme::u32 kW = 64, kH = 64;
@@ -168,7 +168,7 @@ void testOpacityMicromapsFollowBlasOrder() {
 }
 
 void testAsyncPageLoaderMemoryAndDisk() {
-    const auto torus = cyprisme::testutil::makeTorus(48, 24, 3.0f, 0.8f);
+    const auto torus = cyprisme::testutil::makeTorus(48, 24, 300.0f, 80.0f);
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;
     settings.targetPageSizeBytes = 10u * 1024u;
@@ -252,7 +252,7 @@ void testAsyncPageLoaderMemoryAndDisk() {
 
 void testDebugGlbExportAndReimport() {
 #if defined(CYPRISME_WITH_GLTF) && CYPRISME_WITH_GLTF
-    const auto sphere = cyprisme::testutil::makeUvSphere(12, 16, 2.0f);
+    const auto sphere = cyprisme::testutil::makeUvSphere(12, 16, 200.0f);
     cyprisme::CookSettings settings{};
     settings.buildCollisionProxy = true;
     auto cookRes = cyprisme::cookMesh(sphere, settings);

@@ -210,7 +210,7 @@ struct DagTraversalData {
 
 /// Main in-memory container for a cooked or loaded `.cyprisme` asset.
 struct CyprismeAsset {
-    u16 formatMajor = 1;
+    u16 formatMajor = 2;
     u16 formatMinor = 0;
     MeshFlags meshFlags = MeshFlags::None;
     Aabb3f localAabb = Aabb3f::empty();

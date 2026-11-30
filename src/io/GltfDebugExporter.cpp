@@ -16,6 +16,7 @@
 #endif
 
 #include "cyprisme/io/GltfDebugExporter.h"
+#include "detail/Skalyr.h"
 
 #include <cstring>
 #include <fstream>
@@ -31,6 +32,18 @@ void hashDebugColor(u32 id, float& r, float& g, float& b) noexcept {
     r = 0.25f + 0.70f * static_cast<float>(h & 0xFFu) / 255.0f;
     g = 0.25f + 0.70f * static_cast<float>((h >> 8u) & 0xFFu) / 255.0f;
     b = 0.25f + 0.70f * static_cast<float>((h >> 16u) & 0xFFu) / 255.0f;
+}
+
+/// Cyngine's frame to glTF's, the one conversion of the exporter: positions by kGltfFrame (cm to
+/// m); the frames have opposite handedness, so each triangle is written with two corners swapped.
+[[nodiscard]] Vec3 toGltf(const Vec3& p) noexcept {
+    return detail::fromSk(cyskalyr::pointToFrame(cyskalyr::kGltfFrame, detail::toSk(p)));
+}
+
+void pushTriangleToGltf(std::vector<u32>& dst, u32 a, u32 b, u32 c) {
+    dst.push_back(a);
+    dst.push_back(c);
+    dst.push_back(b);
 }
 
 void pushU32Le(std::vector<u8>& dst, u32 v) {
@@ -55,12 +68,14 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
         }
         const u32 base = static_cast<u32>(positions.size());
         for (const auto& p : proxy.positions) {
-            positions.push_back(p);
+            const Vec3 g = toGltf(p);
+            positions.push_back(g);
             colors.push_back(col);
-            bounds.expand(p);
+            bounds.expand(g);
         }
-        for (u32 idx : proxy.indices) {
-            indices.push_back(base + idx);
+        for (std::size_t i = 0; i + 2u < proxy.indices.size(); i += 3u) {
+            pushTriangleToGltf(indices, base + proxy.indices[i], base + proxy.indices[i + 1u],
+                               base + proxy.indices[i + 2u]);
         }
     };
 
@@ -84,14 +99,15 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
                 const u32 base = static_cast<u32>(positions.size());
                 for (u32 v = 0; v < m.vertexCount; ++v) {
                     const u32 pv = page.meshletVertices[m.vertexOffset + v];
-                    const Vec3 p = asset.decodePosition(page, pv);
+                    const Vec3 p = toGltf(asset.decodePosition(page, pv));
                     positions.push_back(p);
                     colors.push_back({r, g, b, 1.0f});
                     bounds.expand(p);
                 }
-                for (u32 t = 0; t < m.triangleCount * 3u; ++t) {
-                    const u8 lv = page.meshletTriangles[m.triangleOffset + t];
-                    indices.push_back(base + static_cast<u32>(lv));
+                const u8* tri = page.meshletTriangles.data() + m.triangleOffset;
+                for (u32 t = 0; t < m.triangleCount; ++t) {
+                    pushTriangleToGltf(indices, base + tri[t * 3u], base + tri[t * 3u + 1u],
+                                       base + tri[t * 3u + 2u]);
                 }
                 ++globalMeshletId;
             }

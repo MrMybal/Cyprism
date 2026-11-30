@@ -1,8 +1,14 @@
 #pragma once
 
+// Test meshes, in Cyngine's frame: +X forward, +Y right, +Z up, centimetres. Triangles are wound
+// so that cross(b - a, c - a) points out of the surface (Cyngine's front-face rule). The
+// trigonometry is CySkalyr's: the same vertices on every platform.
+
 #include "cyprisme/cook/MeshCleaner.h"
 
-#include <cmath>
+#include <cyskalyr/core/Math.h>
+#include <cyskalyr/linear/Vec3.h>
+
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -12,20 +18,20 @@ namespace cyprisme::testutil {
 
 inline constexpr float kPi = 3.14159265358979323846f;
 
-/// Generates a closed UV sphere with positions, normals, and UVs.
-inline RawMesh makeUvSphere(u32 rings, u32 sectors, float radius = 1.0f) {
+/// A closed UV sphere about the origin, poles on the Z axis, with positions, normals and UVs.
+inline RawMesh makeUvSphere(u32 rings, u32 sectors, float radius = 100.0f) {
     RawMesh mesh{};
     mesh.materials.push_back(MaterialSlot{"sphere_mat", SurfaceFlags::DefaultOpaque, 0.5f, 0u});
 
     for (u32 r = 0; r <= rings; ++r) {
         const float v = static_cast<float>(r) / static_cast<float>(rings);
         const float phi = v * kPi;
-        const float sinPhi = std::sin(phi);
-        const float cosPhi = std::cos(phi);
+        const float sinPhi = cyskalyr::sin(phi);
+        const float cosPhi = cyskalyr::cos(phi);
         for (u32 s = 0; s <= sectors; ++s) {
             const float u = static_cast<float>(s) / static_cast<float>(sectors);
             const float theta = u * 2.0f * kPi;
-            const Vec3 n{std::cos(theta) * sinPhi, cosPhi, std::sin(theta) * sinPhi};
+            const Vec3 n{cyskalyr::cos(theta) * sinPhi, cyskalyr::sin(theta) * sinPhi, cosPhi};
             mesh.positions.push_back(n * radius);
             mesh.normals.push_back(n);
             mesh.uv0.push_back({u, v});
@@ -55,27 +61,28 @@ inline RawMesh makeUvSphere(u32 rings, u32 sectors, float radius = 1.0f) {
     return mesh;
 }
 
-/// Generates a closed watertight torus (great for DAG zero-crack & topological tests).
-inline RawMesh makeTorus(u32 majorSegments, u32 minorSegments, float majorRadius = 2.0f,
-                         float minorRadius = 0.6f) {
+/// A closed watertight torus about the Z axis (great for DAG zero-crack & topological tests).
+inline RawMesh makeTorus(u32 majorSegments, u32 minorSegments, float majorRadius = 200.0f,
+                         float minorRadius = 60.0f) {
     RawMesh mesh{};
     mesh.materials.push_back(MaterialSlot{"torus_mat", SurfaceFlags::DefaultOpaque, 0.5f, 0u});
 
     for (u32 i = 0; i < majorSegments; ++i) {
         const float u = static_cast<float>(i) / static_cast<float>(majorSegments);
         const float theta = u * 2.0f * kPi;
-        const float cosT = std::cos(theta);
-        const float sinT = std::sin(theta);
+        const float cosT = cyskalyr::cos(theta);
+        const float sinT = cyskalyr::sin(theta);
         for (u32 j = 0; j < minorSegments; ++j) {
             const float v = static_cast<float>(j) / static_cast<float>(minorSegments);
             const float phi = v * 2.0f * kPi;
-            const float cosP = std::cos(phi);
-            const float sinP = std::sin(phi);
+            const float cosP = cyskalyr::cos(phi);
+            const float sinP = cyskalyr::sin(phi);
             const float r = majorRadius + minorRadius * cosP;
-            const Vec3 pos{r * cosT, minorRadius * sinP, r * sinT};
-            const Vec3 n = normalizeSafe({cosP * cosT, sinP, cosP * sinT});
+            const Vec3 pos{r * cosT, r * sinT, minorRadius * sinP};
+            const cyskalyr::Vec3 n = cyskalyr::normalizeOr(cyskalyr::Vec3{cosP * cosT, cosP * sinT, sinP},
+                                                           cyskalyr::Vec3::up(), 1.0e-10f);
             mesh.positions.push_back(pos);
-            mesh.normals.push_back(n);
+            mesh.normals.push_back({n.x, n.y, n.z});
             mesh.uv0.push_back({u, v});
         }
     }
@@ -100,36 +107,36 @@ inline RawMesh makeTorus(u32 majorSegments, u32 minorSegments, float majorRadius
     return mesh;
 }
 
-/// Generates a subdivided heightfield grid with UVs.
-inline RawMesh makeGrid(u32 cellsX, u32 cellsZ, float width = 10.0f, float depth = 10.0f) {
+/// A subdivided heightfield in the XY plane (heights along Z), with UVs. Sizes in cm.
+inline RawMesh makeGrid(u32 cellsX, u32 cellsY, float sizeX = 1000.0f, float sizeY = 1000.0f) {
     RawMesh mesh{};
     mesh.materials.push_back(MaterialSlot{"grid_mat", SurfaceFlags::DefaultOpaque, 0.5f, 0u});
 
     const u32 vx = cellsX + 1u;
-    const u32 vz = cellsZ + 1u;
-    for (u32 z = 0; z < vz; ++z) {
-        const float tz = static_cast<float>(z) / static_cast<float>(cellsZ);
+    const u32 vy = cellsY + 1u;
+    for (u32 y = 0; y < vy; ++y) {
+        const float ty = static_cast<float>(y) / static_cast<float>(cellsY);
         for (u32 x = 0; x < vx; ++x) {
             const float tx = static_cast<float>(x) / static_cast<float>(cellsX);
-            const float px = (tx - 0.5f) * width;
-            const float pz = (tz - 0.5f) * depth;
-            const float py = 0.4f * std::sin(px * 0.8f) * std::cos(pz * 0.8f);
+            const float px = (tx - 0.5f) * sizeX;
+            const float py = (ty - 0.5f) * sizeY;
+            const float pz = 40.0f * cyskalyr::sin(px * 0.008f) * cyskalyr::cos(py * 0.008f);
             mesh.positions.push_back({px, py, pz});
-            mesh.uv0.push_back({tx, tz});
+            mesh.uv0.push_back({tx, ty});
         }
     }
-    for (u32 z = 0; z < cellsZ; ++z) {
+    for (u32 y = 0; y < cellsY; ++y) {
         for (u32 x = 0; x < cellsX; ++x) {
-            const u32 i00 = z * vx + x;
-            const u32 i10 = z * vx + (x + 1u);
-            const u32 i01 = (z + 1u) * vx + x;
-            const u32 i11 = (z + 1u) * vx + (x + 1u);
+            const u32 i00 = y * vx + x;
+            const u32 i10 = y * vx + (x + 1u);
+            const u32 i01 = (y + 1u) * vx + x;
+            const u32 i11 = (y + 1u) * vx + (x + 1u);
             mesh.indices.push_back(i00);
+            mesh.indices.push_back(i11);
             mesh.indices.push_back(i01);
-            mesh.indices.push_back(i11);
             mesh.indices.push_back(i00);
-            mesh.indices.push_back(i11);
             mesh.indices.push_back(i10);
+            mesh.indices.push_back(i11);
         }
     }
     mesh.submeshes.push_back(RawSubmesh{0u, 0u, static_cast<u32>(mesh.indices.size())});

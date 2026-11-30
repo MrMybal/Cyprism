@@ -27,9 +27,9 @@ void check(bool condition, const char* expr, int line) {
 /// - Submesh 1: Alpha-tested foliage/fence grid (AlphaTested + DoubleSided + BlocksVisibility, NO BlocksCollision)
 /// - Submesh 2: Decorative hologram volume (Translucent + RenderOnly — neither collision nor visibility!)
 cyprisme::RawMesh makeMultiMaterialScene() {
-    auto torus = cyprisme::testutil::makeTorus(32, 16, 2.5f, 0.7f);
-    auto fence = cyprisme::testutil::makeGrid(8, 8, 4.0f, 4.0f);
-    auto holo = cyprisme::testutil::makeUvSphere(8, 12, 0.5f);
+    auto torus = cyprisme::testutil::makeTorus(32, 16, 250.0f, 70.0f);
+    auto fence = cyprisme::testutil::makeGrid(8, 8, 400.0f, 400.0f);
+    auto holo = cyprisme::testutil::makeUvSphere(8, 12, 50.0f);
 
     cyprisme::RawMesh combined{};
     combined.materials = {
@@ -49,7 +49,7 @@ cyprisme::RawMesh makeMultiMaterialScene() {
         for (std::size_t i = 0; i < src.positions.size(); ++i) {
             combined.positions.push_back(src.positions[i] + offset);
             combined.normals.push_back(i < src.normals.size() ? src.normals[i]
-                                                              : cyprisme::Vec3{0.0f, 1.0f, 0.0f});
+                                                              : cyprisme::Vec3{0.0f, 0.0f, 1.0f});
             combined.uv0.push_back(i < src.uv0.size() ? src.uv0[i] : cyprisme::Vec2{0.0f, 0.0f});
         }
         for (cyprisme::u32 idx : src.indices) {
@@ -60,8 +60,8 @@ cyprisme::RawMesh makeMultiMaterialScene() {
     };
 
     appendMesh(torus, 0u, {0.0f, 0.0f, 0.0f});
-    appendMesh(fence, 1u, {6.0f, 0.0f, 0.0f});
-    appendMesh(holo, 2u, {-6.0f, 0.0f, 0.0f});
+    appendMesh(fence, 1u, {600.0f, 0.0f, 0.0f});
+    appendMesh(holo, 2u, {-600.0f, 0.0f, 0.0f});
 
     // Attach opaque Cyphys UserChunk
     cyprisme::UserChunk chunk{};
@@ -156,9 +156,9 @@ void testRtDescriptorsAndExtraction() {
     cyprisme::CollisionExtractOptions colOpts{};
     colOpts.sourceMode = cyprisme::CollisionSourceMode::BaseLod0;
     colOpts.weldClusterSeams = true;
-    colOpts.weldEpsilon = 1e-3f;
+    colOpts.weldEpsilon = 0.1f;
     colOpts.computeWorldPositions = true;
-    colOpts.worldTransform = cyprisme::Mat4d::translation({1.0e9, -2.0e8, 5.0e7}); // LWC 1 million km!
+    colOpts.worldTransform = cyprisme::Mat4d::translation({1.0e11, 5.0e9, -2.0e10}); // LWC 1 million km!
 
     auto colBaseRes = cyprisme::extractCollisionSource(asset, colOpts);
     CYPRISME_CHECK(colBaseRes.hasValue());
@@ -172,7 +172,7 @@ void testRtDescriptorsAndExtraction() {
         CYPRISME_CHECK(countOpenEdges(col.indices) == 0u);
         // Verify LWC double-precision worldPositions preserved exact translation
         CYPRISME_CHECK(col.worldPositions.size() == col.positions.size());
-        CYPRISME_CHECK(std::fabs(col.worldPositions[0].x - (1.0e9 + col.positions[0].x)) < 1e-6);
+        CYPRISME_CHECK(std::fabs(col.worldPositions[0].x - (1.0e11 + col.positions[0].x)) < 1e-4);
     }
 
     // 3. Collision Extraction from DAG cut by triangle budget (still seam-welded & watertight!)
@@ -180,7 +180,7 @@ void testRtDescriptorsAndExtraction() {
     colDagOpts.sourceMode = cyprisme::CollisionSourceMode::DagTriangleBudget;
     colDagOpts.maxTriangles = 600u;
     colDagOpts.weldClusterSeams = true;
-    colDagOpts.weldEpsilon = 1e-3f;
+    colDagOpts.weldEpsilon = 0.1f;
     auto colDagRes = cyprisme::extractCollisionSource(asset, colDagOpts);
     CYPRISME_CHECK(colDagRes.hasValue());
     if (colDagRes) {

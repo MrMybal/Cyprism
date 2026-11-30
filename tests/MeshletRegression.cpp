@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace {
@@ -54,7 +55,7 @@ void testCleanerHandlesBadGeometry() {
 }
 
 void testCookSerializeReadRoundTripAndDeterminism() {
-    auto torus = cyprisme::testutil::makeTorus(32, 16, 3.0f, 0.8f);
+    auto torus = cyprisme::testutil::makeTorus(32, 16, 300.0f, 80.0f);
     // Attach an opaque custom UserChunk (e.g. Cyphys metadata)
     cyprisme::UserChunk custom{};
     custom.fourCC = cyprisme::makeFourCC('C', 'P', 'H', 'Y');
@@ -121,10 +122,23 @@ void testCookSerializeReadRoundTripAndDeterminism() {
     auto corruptRes = cyprisme::readCyprismeFromMemory(corrupted);
     CYPRISME_CHECK(!corruptRes.hasValue());
     CYPRISME_CHECK(corruptRes.code() == cyprisme::StatusCode::ChecksumMismatch);
+
+    // Format 1.x (metres, +Y up) is refused with a clear message: no compatibility reader.
+    auto formatOne = corrupted;
+    formatOne.back() ^= 0xFFu; // restore the payload
+    formatOne[8] = 1u;         // formatMajor (u16, little endian, after the 8-byte magic)
+    formatOne[9] = 0u;
+    formatOne[10] = 2u;        // formatMinor: 1.2, the last 1.x format
+    formatOne[11] = 0u;
+    auto oldRes = cyprisme::readCyprismeFromMemory(formatOne);
+    CYPRISME_CHECK(!oldRes.hasValue());
+    CYPRISME_CHECK(oldRes.code() == cyprisme::StatusCode::UnsupportedVersion);
+    CYPRISME_CHECK(oldRes.status().message.find("re-cook") != std::string::npos);
+    CYPRISME_CHECK(oldRes.status().message.find("1.2") != std::string::npos);
 }
 
 void testAllPositionQuantizationModes() {
-    const auto sphere = cyprisme::testutil::makeUvSphere(20, 24, 5.0f);
+    const auto sphere = cyprisme::testutil::makeUvSphere(20, 24, 500.0f);
     const cyprisme::PositionQuantizationMode modes[] = {
         cyprisme::PositionQuantizationMode::Float32,
         cyprisme::PositionQuantizationMode::Unorm16,
@@ -143,14 +157,47 @@ void testAllPositionQuantizationModes() {
         for (cyprisme::u32 v = 0; v < page.vertexCount; ++v) {
             const auto p = loaded.value().decodePosition(page, v);
             const float r = cyprisme::length(p);
-            CYPRISME_CHECK(std::fabs(r - 5.0f) < 1e-2f);
+            CYPRISME_CHECK(std::fabs(r - 500.0f) < 1.0f);
         }
     }
 }
 
 } // namespace
 
+/// The test meshes are in Cyngine's frame: cross(b - a, c - a) points out of the surface (and up
+/// for the heightfield), which is what the normal cones and the renderer's front faces assume.
+void testTestMeshesFaceOutward() {
+    const auto face = [](const cyprisme::RawMesh& m, std::size_t t, cyskalyr::Vec3& centroid) {
+        const auto p = [&](std::size_t k) {
+            const cyprisme::Vec3& v = m.positions[m.indices[t * 3u + k]];
+            return cyskalyr::Vec3{v.x, v.y, v.z};
+        };
+        centroid = (p(0) + p(1) + p(2)) / 3.0f;
+        return cyskalyr::cross(p(1) - p(0), p(2) - p(0));
+    };
+    const auto sphere = cyprisme::testutil::makeUvSphere(12, 16);
+    for (std::size_t t = 0; t < sphere.indices.size() / 3u; ++t) {
+        cyskalyr::Vec3 c{};
+        CYPRISME_CHECK(cyskalyr::dot(face(sphere, t, c), c) > 0.0f);
+    }
+    const float majorRadius = 200.0f;
+    const auto torus = cyprisme::testutil::makeTorus(24, 12, majorRadius, 60.0f);
+    for (std::size_t t = 0; t < torus.indices.size() / 3u; ++t) {
+        cyskalyr::Vec3 c{};
+        const cyskalyr::Vec3 n = face(torus, t, c);
+        // Outward from the circle at the centre of the tube.
+        const cyskalyr::Vec3 ring = cyskalyr::normalize(cyskalyr::Vec3{c.x, c.y, 0.0f}) * majorRadius;
+        CYPRISME_CHECK(cyskalyr::dot(n, c - ring) > 0.0f);
+    }
+    const auto grid = cyprisme::testutil::makeGrid(8, 8);
+    for (std::size_t t = 0; t < grid.indices.size() / 3u; ++t) {
+        cyskalyr::Vec3 c{};
+        CYPRISME_CHECK(face(grid, t, c).z > 0.0f);
+    }
+}
+
 int main() {
+    testTestMeshesFaceOutward();
     testCleanerHandlesBadGeometry();
     testCookSerializeReadRoundTripAndDeterminism();
     testAllPositionQuantizationModes();

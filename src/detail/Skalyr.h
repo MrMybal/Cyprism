@@ -34,8 +34,8 @@ namespace cyprisme::detail {
 
 namespace sk = cyskalyr;
 
-/// The up direction of Cyprisme's frame: the fallback of normals that have none.
-inline constexpr sk::Vec3 kUp{0.0f, 1.0f, 0.0f};
+/// The up direction of Cyngine's frame (+Z): the fallback of normals that have none.
+inline constexpr sk::Vec3 kUp{0.0f, 0.0f, 1.0f};
 
 /// Below this length a vector has no direction for Cyprisme: the threshold of the former
 /// normalizeSafe (squared length 1e-20), so that the same inputs fall back.

@@ -12,8 +12,8 @@ using detail::toSk;
 
 namespace {
 
-/// Weld cell size used when the caller passes weldEpsilon <= 0 (its inverse, in 1 / length unit).
-constexpr double kFallbackWeldInverse = 1.0e4;
+/// Inverse of the weld cell used when the caller passes weldEpsilon <= 0 (1 / 0.01 cm).
+constexpr double kFallbackWeldInverse = 1.0e2;
 
 struct WeldKey {
     i64 x = 0;

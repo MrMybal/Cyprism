@@ -48,7 +48,7 @@ cyprisme::CyprismeAsset cookDagAsset(cyprisme::u32 u, cyprisme::u32 v) {
     cyprisme::CookSettings cs{};
     cs.buildClusterDag = true;
     cs.targetPageSizeBytes = 16u * 1024u;
-    auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeTorus(u, v, 4.0f, 1.0f), cs);
+    auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeTorus(u, v, 400.0f, 100.0f), cs);
     auto bin = cyprisme::writeCyprismeToMemory(cooked.value().asset);
     return cyprisme::readCyprismeFromMemory(bin.value()).takeValue();
 }
@@ -56,7 +56,7 @@ cyprisme::CyprismeAsset cookDagAsset(cyprisme::u32 u, cyprisme::u32 v) {
 /// Top-down DAG traversal must stay much cheaper than evaluating every node for a far view.
 void guardDagTraversal(const cyprisme::CyprismeAsset& asset) {
     cyprisme::DagViewParams view{};
-    view.cameraLocalPos = {0.0f, 0.0f, 300.0f};
+    view.cameraLocalPos = {0.0f, 30000.0f, 0.0f};
     view.projectionScale = 1000.0f;
     view.maxErrorPixels = 1.0f;
     cyprisme::DagSelectionScratch scratch;
@@ -152,8 +152,8 @@ void guardCookLinearity() {
     cyprisme::CookSettings cs{};
     cs.buildClusterDag = true;
     cs.workerThreadCount = 1; // complexity, not thread scaling
-    const auto small = cyprisme::testutil::makeTorus(256, 128, 4.0f, 1.0f);
-    const auto large = cyprisme::testutil::makeTorus(512, 256, 4.0f, 1.0f);
+    const auto small = cyprisme::testutil::makeTorus(256, 128, 400.0f, 100.0f);
+    const auto large = cyprisme::testutil::makeTorus(512, 256, 400.0f, 100.0f);
     const double ts = bestMs(3, [&] { (void)cyprisme::cookMesh(small, cs); });
     const double tl = bestMs(3, [&] { (void)cyprisme::cookMesh(large, cs); });
     const double ratio = tl / std::max(ts, 1e-6);

@@ -10,14 +10,15 @@
 namespace cyprisme {
 
 struct DagViewParams {
-    /// Camera position in mesh-local space (compute via `toCameraRelative` for LWC worlds).
-    Vec3 cameraLocalPos{0.0f, 0.0f, 5.0f};
+    /// Camera position in mesh-local space, cm (compute via `toCameraRelative` for LWC worlds).
+    /// The default is 5 m behind the origin, looking along +X.
+    Vec3 cameraLocalPos{-500.0f, 0.0f, 0.0f};
     /// Vertical projection scale: `viewportHeight / (2.0f * tan(fovY * 0.5f))`.
     float projectionScale = 1080.0f;
     /// Maximum tolerated screen-space geometric error in pixels (e.g. 1.0f).
     float maxErrorPixels = 1.0f;
-    /// Minimum distance clamp to avoid division by zero near the camera.
-    float nearDistance = 0.05f;
+    /// Minimum distance clamp (cm) to avoid division by zero near the camera.
+    float nearDistance = 5.0f;
     /// Optional frustum culling (in mesh-local space).
     bool enableFrustumCull = false;
     FrustumPlanes frustum{};

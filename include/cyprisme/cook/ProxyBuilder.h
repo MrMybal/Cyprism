@@ -8,6 +8,7 @@ namespace cyprisme {
 
 struct ProxyBuildSettings {
     float targetTriangleRatio = 0.25f;
+    /// Relative to the size of the mesh (meshoptimizer's error), not a length.
     float targetError = 0.02f;
     bool preserveAlphaTestUvs = true;
 };

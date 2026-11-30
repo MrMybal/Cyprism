@@ -25,7 +25,7 @@ void check(bool condition, const char* expr, int line) {
 #define CYPRISME_CHECK(expr) check((expr), #expr, __LINE__)
 
 void testMappedFilePageIoBackend() {
-    const auto torus = cyprisme::testutil::makeTorus(48, 24, 3.0f, 0.8f);
+    const auto torus = cyprisme::testutil::makeTorus(48, 24, 300.0f, 80.0f);
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;
     settings.targetPageSizeBytes = 10u * 1024u;
@@ -91,12 +91,12 @@ void testMappedFilePageIoBackend() {
 
 void testDeterministicParallelBatchCooking() {
     std::vector<cyprisme::RawMesh> batch;
-    batch.push_back(cyprisme::testutil::makeUvSphere(16, 20, 1.5f));
-    batch.push_back(cyprisme::testutil::makeTorus(24, 16, 2.0f, 0.5f));
-    batch.push_back(cyprisme::testutil::makeGrid(12, 12, 5.0f, 5.0f));
-    batch.push_back(cyprisme::testutil::makeTorus(32, 16, 3.0f, 0.7f));
-    batch.push_back(cyprisme::testutil::makeUvSphere(20, 24, 2.5f));
-    batch.push_back(cyprisme::testutil::makeGrid(16, 10, 8.0f, 6.0f));
+    batch.push_back(cyprisme::testutil::makeUvSphere(16, 20, 150.0f));
+    batch.push_back(cyprisme::testutil::makeTorus(24, 16, 200.0f, 50.0f));
+    batch.push_back(cyprisme::testutil::makeGrid(12, 12, 500.0f, 500.0f));
+    batch.push_back(cyprisme::testutil::makeTorus(32, 16, 300.0f, 70.0f));
+    batch.push_back(cyprisme::testutil::makeUvSphere(20, 24, 250.0f));
+    batch.push_back(cyprisme::testutil::makeGrid(16, 10, 800.0f, 600.0f));
 
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;
@@ -129,7 +129,7 @@ void testDeterministicParallelBatchCooking() {
 
 
 void testZeroCopyPageDecodeAndStreaming() {
-    const auto torus = cyprisme::testutil::makeTorus(96, 48, 3.0f, 0.8f);
+    const auto torus = cyprisme::testutil::makeTorus(96, 48, 300.0f, 80.0f);
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;
     settings.targetPageSizeBytes = 8u * 1024u;
@@ -291,7 +291,7 @@ void testParallelTangentsAreBitIdentical() {
     cyprisme::RawMesh merged{};
     merged.materials.push_back(cyprisme::MaterialSlot{"m", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
     for (cyprisme::u32 k = 0; k < 48u; ++k) {
-        auto t = cyprisme::testutil::makeTorus(32u + (k % 5u) * 4u, 16u, 1.0f, 0.3f);
+        auto t = cyprisme::testutil::makeTorus(32u + (k % 5u) * 4u, 16u, 100.0f, 30.0f);
         const auto base = static_cast<cyprisme::u32>(merged.positions.size());
         const float off = static_cast<float>(k % 8u) * 2.0f;
         for (auto& p : t.positions) {
@@ -314,7 +314,7 @@ void testParallelTangentsAreBitIdentical() {
         static_cast<cyprisme::u32>(merged.positions.size() - 1u);
     merged.submeshes.push_back(cyprisme::RawSubmesh{0u, 0u, static_cast<cyprisme::u32>(merged.indices.size())});
 
-    const cyprisme::RawMesh singles[] = {merged, cyprisme::testutil::makeTorus(256, 128, 2.0f, 0.5f)};
+    const cyprisme::RawMesh singles[] = {merged, cyprisme::testutil::makeTorus(256, 128, 200.0f, 50.0f)};
     for (const auto& mesh : singles) {
         cyprisme::CleanSettings a{};
         a.workerThreadCount = 1;

@@ -14,8 +14,9 @@ struct SkeletalCookSettings {
     float minBoneWeight = 1e-4f;
     /// Conservative multiplicative margin applied to bind-pose meshlet envelope spheres.
     float envelopeMarginScale = 1.05f;
-    /// Threshold below which morph target deltas are pruned as zero.
-    float morphDeltaEpsilon = 1e-6f;
+    /// Length (cm) below which a morph target position delta is pruned as zero. Normal deltas,
+    /// which have no unit, are pruned below 1e-6.
+    float morphDeltaEpsilon = 1e-4f;
 };
 
 /// Populates `asset.skeletal` (bones, per-meshlet bone ranges & conservative envelopes) and

@@ -2,8 +2,12 @@
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
+#include "cyprisme/io/GltfDebugExporter.h"
 #include "cyprisme/io/GltfImporter.h"
 #include "cyprisme/runtime/Reader.h"
+
+#include <cyskalyr/conventions/CoordinateSystems.h>
+#include <cyskalyr/linear/Mat4.h>
 
 #include <cmath>
 #include <cstdio>
@@ -24,6 +28,41 @@ void check(bool condition, const char* expr, int line) {
 
 #define CYPRISME_CHECK(expr) check((expr), #expr, __LINE__)
 
+// The importer converts glTF data to Cyngine's frame once (kGltfFrame: metres to centimetres,
+// +Y up to +Z up, right- to left-handed). Expectations below are written in glTF terms and
+// converted the same way.
+cyprisme::Vec3 gltfPoint(float x, float y, float z) {
+    const cyskalyr::Vec3 p = cyskalyr::pointFromFrame(cyskalyr::kGltfFrame, cyskalyr::Vec3{x, y, z});
+    return {p.x, p.y, p.z};
+}
+
+cyprisme::Vec3 gltfDirection(float x, float y, float z) {
+    const cyskalyr::Vec3 d = cyskalyr::directionFromFrame(cyskalyr::kGltfFrame, cyskalyr::Vec3{x, y, z});
+    return {d.x, d.y, d.z};
+}
+
+/// The box of two glTF corners in Cyngine's frame: an axis changes sign, so corners are re-sorted.
+void gltfBox(const cyprisme::Vec3& lo, const cyprisme::Vec3& hi, cyprisme::Vec3& outMin,
+             cyprisme::Vec3& outMax) {
+    const cyprisme::Vec3 a = gltfPoint(lo.x, lo.y, lo.z);
+    const cyprisme::Vec3 b = gltfPoint(hi.x, hi.y, hi.z);
+    outMin = {std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)};
+    outMax = {std::fmax(a.x, b.x), std::fmax(a.y, b.y), std::fmax(a.z, b.z)};
+}
+
+/// A glTF node matrix as the importer reports it: conjugated by the change of frame.
+bool sameAsGltfMatrix(const cyprisme::Mat4d& m, const cyskalyr::DMat4& gltf) {
+    const cyskalyr::DMat4 e = cyskalyr::matrixFromFrame(cyskalyr::kGltfFrame, gltf);
+    const double expected[16] = {e.c0.x, e.c0.y, e.c0.z, e.c0.w, e.c1.x, e.c1.y, e.c1.z, e.c1.w,
+                                 e.c2.x, e.c2.y, e.c2.z, e.c2.w, e.c3.x, e.c3.y, e.c3.z, e.c3.w};
+    for (int i = 0; i < 16; ++i) {
+        if (!(std::fabs(m.m[i] - expected[i]) < 1e-9)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void testProceduralGlbImportAndCook() {
     const auto glb = cyprisme::testutil::makeProceduralGlb();
     auto importRes = cyprisme::importGltfFromMemory(glb);
@@ -35,10 +74,10 @@ void testProceduralGlbImportAndCook() {
 
     CYPRISME_CHECK(imported.meshes.size() == 1u);
     CYPRISME_CHECK(imported.meshes[0].name == "root_node");
-    // Verify double-precision world transform preserved
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 0) - 10.0) < 1e-9);
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 1) - 20.0) < 1e-9);
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 2) - 30.0) < 1e-9);
+    // Verify double-precision world transform preserved: glTF translation (10, 20, 30) m.
+    CYPRISME_CHECK(sameAsGltfMatrix(imported.meshes[0].worldTransform,
+                                    cyskalyr::DMat4::fromTranslation({10.0, 20.0, 30.0})));
+    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 0) - 3000.0) < 1e-9);
 
     // Verify material SurfaceFlags mapping (OPAQUE vs MASK+doubleSided)
     CYPRISME_CHECK(imported.mergedMesh.materials.size() == 2u);
@@ -54,13 +93,18 @@ void testProceduralGlbImportAndCook() {
     CYPRISME_CHECK(cyprisme::hasFlag(m1.flags, cyprisme::SurfaceFlags::BlocksVisibility));
     CYPRISME_CHECK(std::fabs(m1.alphaCutoff - 0.35f) < 1e-4f);
 
-    // Verify mergedMesh applied node translation (10, 20, 30)
+    // Verify mergedMesh applied node translation (10, 20, 30): glTF box (10..11, 20..21, 30..32) m.
     auto cookRes = cyprisme::cookMesh(imported.mergedMesh);
     CYPRISME_CHECK(cookRes.hasValue());
     const auto& asset = cookRes.value().asset;
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.x - 10.0f) < 1e-3f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.y - 20.0f) < 1e-3f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.z - 30.0f) < 1e-3f);
+    cyprisme::Vec3 boxMin{}, boxMax{};
+    gltfBox({10.0f, 20.0f, 30.0f}, {11.0f, 21.0f, 32.0f}, boxMin, boxMax);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.min.x - boxMin.x) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.min.y - boxMin.y) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.min.z - boxMin.z) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.max.x - boxMax.x) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.max.y - boxMax.y) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.max.z - boxMax.z) < 0.1f);
     CYPRISME_CHECK(asset.submeshes.size() == 2u);
     CYPRISME_CHECK(asset.totalResidentTriangles() == 4u);
 
@@ -179,6 +223,20 @@ bool nearVec(const cyprisme::Vec3& v, float x, float y, float z, float eps = 1e-
     return nearF(v.x, x, eps) && nearF(v.y, y, eps) && nearF(v.z, z, eps);
 }
 
+bool nearVec(const cyprisme::Vec3& v, const cyprisme::Vec3& e, float eps = 1e-4f) {
+    return nearVec(v, e.x, e.y, e.z, eps);
+}
+
+/// A position or a length vector given in glTF metres (tolerance 1e-4 m = 1e-2 cm).
+bool nearGltfPoint(const cyprisme::Vec3& v, float x, float y, float z, float epsMetres = 1e-4f) {
+    return nearVec(v, gltfPoint(x, y, z), epsMetres * 100.0f);
+}
+
+/// A unit direction given in glTF axes.
+bool nearGltfDirection(const cyprisme::Vec3& v, float x, float y, float z, float eps = 1e-4f) {
+    return nearVec(v, gltfDirection(x, y, z), eps);
+}
+
 cyprisme::Vec3 faceNormal(const cyprisme::RawMesh& m, std::size_t tri) {
     const cyprisme::Vec3 a = m.positions[m.indices[tri * 3u + 0u]];
     const cyprisme::Vec3 b = m.positions[m.indices[tri * 3u + 1u]];
@@ -207,14 +265,15 @@ void testNestedTranslatedScaledNode() {
     if (imported.meshes.size() != 1u || mm.positions.size() != 3u || mm.indices.size() != 3u) {
         return;
     }
-    // p' = T + S * p
-    CYPRISME_CHECK(nearVec(mm.positions[0], 7.0f, -3.0f, 2.0f));
-    CYPRISME_CHECK(nearVec(mm.positions[1], 5.0f, 0.0f, 2.0f));
-    CYPRISME_CHECK(nearVec(mm.positions[2], 7.0f, -3.0f, 6.0f));
+    // p' = T + S * p (glTF), then converted to Cyngine's frame.
+    CYPRISME_CHECK(nearGltfPoint(mm.positions[0], 7.0f, -3.0f, 2.0f));
+    CYPRISME_CHECK(nearGltfPoint(mm.positions[1], 5.0f, 0.0f, 2.0f));
+    CYPRISME_CHECK(nearGltfPoint(mm.positions[2], 7.0f, -3.0f, 6.0f));
     // The per-node copy stays in mesh-local space; its world transform carries the hierarchy.
-    CYPRISME_CHECK(nearVec(imported.meshes[0].mesh.positions[0], 1.0f, 0.0f, 0.0f));
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(0, 0) - 2.0) < 1e-9);
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 0) - 5.0) < 1e-9);
+    CYPRISME_CHECK(nearGltfPoint(imported.meshes[0].mesh.positions[0], 1.0f, 0.0f, 0.0f));
+    CYPRISME_CHECK(sameAsGltfMatrix(imported.meshes[0].worldTransform,
+                                    cyskalyr::DMat4::fromTranslation({5.0, -3.0, 2.0}) *
+                                        cyskalyr::DMat4::fromScale({2.0, 3.0, 4.0})));
 
     cyprisme::Vec3 mn = mm.positions[0];
     cyprisme::Vec3 mx = mm.positions[0];
@@ -222,21 +281,25 @@ void testNestedTranslatedScaledNode() {
         mn = {std::fmin(mn.x, p.x), std::fmin(mn.y, p.y), std::fmin(mn.z, p.z)};
         mx = {std::fmax(mx.x, p.x), std::fmax(mx.y, p.y), std::fmax(mx.z, p.z)};
     }
-    CYPRISME_CHECK(nearVec(mn, 5.0f, -3.0f, 2.0f));
-    CYPRISME_CHECK(nearVec(mx, 7.0f, 0.0f, 6.0f));
+    cyprisme::Vec3 expectMin{}, expectMax{};
+    gltfBox({5.0f, -3.0f, 2.0f}, {7.0f, 0.0f, 6.0f}, expectMin, expectMax);
+    CYPRISME_CHECK(nearVec(mn, expectMin, 1e-2f));
+    CYPRISME_CHECK(nearVec(mx, expectMax, 1e-2f));
 
-    // Normals use the inverse-transpose: they stay perpendicular to the scaled surface.
+    // Normals use the inverse-transpose: they stay perpendicular to the scaled surface. The
+    // triangle is re-wound with the change of handedness, so the face normal still points out.
     const cyprisme::Vec3 fn = faceNormal(mm, 0);
-    CYPRISME_CHECK(nearVec(fn, 0.83205029f, 0.55470020f, 0.0f));
+    CYPRISME_CHECK(nearGltfDirection(fn, 0.83205029f, 0.55470020f, 0.0f));
     CYPRISME_CHECK(cyprisme::dot(fn, mm.normals[0]) > 0.9999f);
-    // Tangents use the linear part: in the surface plane, unit length, w kept.
+    // Tangents use the linear part: in the surface plane, unit length; w flips with the change of
+    // handedness so that the bitangent keeps following the UV v axis.
     CYPRISME_CHECK(mm.tangents.size() == 3u);
     if (mm.tangents.size() == 3u) {
         const cyprisme::Vec4 t = mm.tangents[0];
         CYPRISME_CHECK(nearF(t.x * fn.x + t.y * fn.y + t.z * fn.z, 0.0f));
         CYPRISME_CHECK(nearF(t.x * t.x + t.y * t.y + t.z * t.z, 1.0f));
-        CYPRISME_CHECK(nearF(t.x, -0.55470020f) && nearF(t.y, 0.83205029f));
-        CYPRISME_CHECK(t.w == 1.0f);
+        CYPRISME_CHECK(nearGltfDirection({t.x, t.y, t.z}, -0.55470020f, 0.83205029f, 0.0f));
+        CYPRISME_CHECK(t.w == -1.0f);
     }
     // Morph position delta: linear part only (scale), no translation.
     CYPRISME_CHECK(mm.morphTargets.size() == 1u);
@@ -244,7 +307,7 @@ void testNestedTranslatedScaledNode() {
         CYPRISME_CHECK(mm.morphTargets[0].deltas.size() == 1u);
         if (mm.morphTargets[0].deltas.size() == 1u) {
             CYPRISME_CHECK(mm.morphTargets[0].deltas[0].vertexIndex == 0u);
-            CYPRISME_CHECK(nearVec(mm.morphTargets[0].deltas[0].positionDelta, 2.0f, 0.0f, 0.0f));
+            CYPRISME_CHECK(nearGltfPoint(mm.morphTargets[0].deltas[0].positionDelta, 2.0f, 0.0f, 0.0f));
         }
     }
 
@@ -252,13 +315,15 @@ void testNestedTranslatedScaledNode() {
     CYPRISME_CHECK(cookRes.hasValue());
     if (cookRes.hasValue()) {
         const auto& aabb = cookRes.value().asset.localAabb;
-        CYPRISME_CHECK(nearVec(aabb.min, 5.0f, -3.0f, 2.0f, 1e-3f));
-        CYPRISME_CHECK(nearVec(aabb.max, 7.0f, 0.0f, 6.0f, 1e-3f));
+        CYPRISME_CHECK(nearVec(aabb.min, expectMin, 0.1f));
+        CYPRISME_CHECK(nearVec(aabb.max, expectMax, 0.1f));
     }
 }
 
-/// Mirror (det < 0): winding must be reversed so the geometric face normal still agrees with the
-/// transformed vertex normal, and tangent handedness flips.
+/// A mirroring node (det < 0) composed with the change of frame (itself a mirror) is a rotation:
+/// the winding is kept, the geometric face normal still agrees with the transformed vertex normal,
+/// and tangent handedness is kept. The per-node local copy only goes through the change of frame:
+/// it is re-wound.
 void testNegativeScaleNodeFlipsWinding() {
     TriangleGlbParams prm{};
     prm.nodes = R"({"name":"mirror","scale":[-1,1,1],"mesh":0})";
@@ -273,16 +338,17 @@ void testNegativeScaleNodeFlipsWinding() {
     if (mm.indices.size() != 3u || mm.normals.size() != 3u || mm.tangents.size() != 3u) {
         return;
     }
-    CYPRISME_CHECK(nearVec(mm.positions[0], -1.0f, 0.0f, 0.0f));
+    CYPRISME_CHECK(nearGltfPoint(mm.positions[0], -1.0f, 0.0f, 0.0f));
     const float r = 0.70710678f;
-    CYPRISME_CHECK(nearVec(mm.normals[0], -r, r, 0.0f));
+    CYPRISME_CHECK(nearGltfDirection(mm.normals[0], -r, r, 0.0f));
     const cyprisme::Vec3 fn = faceNormal(mm, 0);
     CYPRISME_CHECK(cyprisme::dot(fn, mm.normals[0]) > 0.9999f);
-    CYPRISME_CHECK(mm.indices[0] == 0u && mm.indices[1] == 2u && mm.indices[2] == 1u);
-    CYPRISME_CHECK(mm.tangents[0].w == -1.0f);
-    // The per-node local copy is untouched (original winding).
+    CYPRISME_CHECK(mm.indices[0] == 0u && mm.indices[1] == 1u && mm.indices[2] == 2u);
+    CYPRISME_CHECK(mm.tangents[0].w == 1.0f);
     const auto& local = res.value().meshes[0].mesh;
-    CYPRISME_CHECK(local.indices.size() == 3u && local.indices[1] == 1u);
+    CYPRISME_CHECK(local.indices.size() == 3u && local.indices[1] == 2u);
+    CYPRISME_CHECK(local.tangents.size() == 3u && local.tangents[0].w == -1.0f);
+    CYPRISME_CHECK(cyprisme::dot(faceNormal(local, 0), local.normals[0]) > 0.9999f);
 }
 
 /// glTF ignores the node transform of skinned meshes: the merged copy must stay in bind space.
@@ -299,7 +365,7 @@ void testSkinnedNodeTransformIgnored() {
         return;
     }
     const auto& mm = res.value().mergedMesh;
-    CYPRISME_CHECK(mm.positions.size() == 3u && nearVec(mm.positions[0], 1.0f, 0.0f, 0.0f));
+    CYPRISME_CHECK(mm.positions.size() == 3u && nearGltfPoint(mm.positions[0], 1.0f, 0.0f, 0.0f));
 }
 
 /// Sparse morph target (no buffer view, one substituted element): the delta must survive decoding
@@ -317,13 +383,13 @@ void testSparseMorphTarget() {
     CYPRISME_CHECK(local.morphTargets.size() == 1u && local.morphTargets[0].deltas.size() == 1u);
     if (local.morphTargets.size() == 1u && local.morphTargets[0].deltas.size() == 1u) {
         CYPRISME_CHECK(local.morphTargets[0].deltas[0].vertexIndex == 2u);
-        CYPRISME_CHECK(nearVec(local.morphTargets[0].deltas[0].positionDelta, 0.0f, 0.0f, 1.0f));
+        CYPRISME_CHECK(nearGltfPoint(local.morphTargets[0].deltas[0].positionDelta, 0.0f, 0.0f, 1.0f));
     }
     const auto& mm = res.value().mergedMesh;
     CYPRISME_CHECK(mm.morphTargets.size() == 1u && mm.morphTargets[0].deltas.size() == 1u);
     if (mm.morphTargets.size() == 1u && mm.morphTargets[0].deltas.size() == 1u) {
         CYPRISME_CHECK(mm.morphTargets[0].deltas[0].vertexIndex == 2u);
-        CYPRISME_CHECK(nearVec(mm.morphTargets[0].deltas[0].positionDelta, 0.0f, 0.0f, 4.0f));
+        CYPRISME_CHECK(nearGltfPoint(mm.morphTargets[0].deltas[0].positionDelta, 0.0f, 0.0f, 4.0f));
     }
 }
 
@@ -346,6 +412,46 @@ void testMalformedFilesAreRejected() {
     }
 }
 
+/// The debug GLB goes back to glTF's frame (and winding); importing it returns to Cyngine's: the
+/// round trip keeps the positions and the outward faces.
+void testDebugGlbRoundTrip() {
+    const auto sphere = cyprisme::testutil::makeUvSphere(12, 16, 150.0f);
+    auto cooked = cyprisme::cookMesh(sphere);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    const auto& asset = cooked.value().asset;
+    auto glb = cyprisme::exportDebugGlbToMemory(asset);
+    CYPRISME_CHECK(glb.hasValue());
+    if (!glb) {
+        return;
+    }
+    auto back = cyprisme::importGltfFromMemory(glb.value());
+    CYPRISME_CHECK(back.hasValue());
+    if (!back) {
+        return;
+    }
+    const auto& mm = back.value().mergedMesh;
+    CYPRISME_CHECK(mm.indices.size() / 3u == asset.totalResidentTriangles());
+    cyprisme::Vec3 mn = mm.positions[0];
+    cyprisme::Vec3 mx = mm.positions[0];
+    for (const auto& p : mm.positions) {
+        mn = {std::fmin(mn.x, p.x), std::fmin(mn.y, p.y), std::fmin(mn.z, p.z)};
+        mx = {std::fmax(mx.x, p.x), std::fmax(mx.y, p.y), std::fmax(mx.z, p.z)};
+        CYPRISME_CHECK(std::fabs(cyprisme::length(p) - 150.0f) < 0.1f);
+    }
+    CYPRISME_CHECK(nearVec(mn, asset.localAabb.min, 0.01f));
+    CYPRISME_CHECK(nearVec(mx, asset.localAabb.max, 0.01f));
+    for (std::size_t t = 0; t < mm.indices.size() / 3u; ++t) {
+        const cyprisme::Vec3 a = mm.positions[mm.indices[t * 3u]];
+        const cyprisme::Vec3 b = mm.positions[mm.indices[t * 3u + 1u]];
+        const cyprisme::Vec3 c = mm.positions[mm.indices[t * 3u + 2u]];
+        const cyprisme::Vec3 centroid{(a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f, (a.z + b.z + c.z) / 3.0f};
+        CYPRISME_CHECK(cyprisme::dot(cyprisme::cross(b - a, c - a), centroid) > 0.0f);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -355,6 +461,7 @@ int main() {
     testSkinnedNodeTransformIgnored();
     testSparseMorphTarget();
     testMalformedFilesAreRejected();
+    testDebugGlbRoundTrip();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "GltfRegression FAILED (%d failures)\n", gFailures);

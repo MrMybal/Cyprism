@@ -2,11 +2,13 @@
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
 
-#include <cmath>
+#include <cyskalyr/core/Math.h>
+
 #include <cstdio>
 
 int main() {
-    // Build a procedural torus and cook a multi-page Cluster DAG
+    // Build a procedural torus about the up axis (Cyngine's frame, cm) and cook a multi-page
+    // Cluster DAG
     cyprisme::RawMesh torus{};
     torus.materials.push_back({"stone", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
     constexpr cyprisme::u32 kMaj = 48, kMin = 24;
@@ -15,8 +17,8 @@ int main() {
         const float theta = static_cast<float>(i) / static_cast<float>(kMaj) * 2.0f * kPi;
         for (cyprisme::u32 j = 0; j < kMin; ++j) {
             const float phi = static_cast<float>(j) / static_cast<float>(kMin) * 2.0f * kPi;
-            const float r = 3.0f + 0.8f * std::cos(phi);
-            torus.positions.push_back({r * std::cos(theta), 0.8f * std::sin(phi), r * std::sin(theta)});
+            const float r = 300.0f + 80.0f * cyskalyr::cos(phi);
+            torus.positions.push_back({r * cyskalyr::cos(theta), r * cyskalyr::sin(theta), 80.0f * cyskalyr::sin(phi)});
         }
     }
     for (cyprisme::u32 i = 0; i < kMaj; ++i) {
@@ -51,11 +53,12 @@ int main() {
     cyprisme::DagSelectionScratch scratch;
     scratch.reserveForAsset(asset);
 
-    // Simulate camera approaching from 100m to 5m using LWC coordinates
-    const cyprisme::WorldPos meshWorld{1.0e8, 0.0, 0.0};
-    const double distances[] = {100.0, 40.0, 15.0, 5.0};
+    // Simulate camera approaching from 100 m to 5 m using LWC coordinates (world positions in cm,
+    // the mesh 1000 km from the origin)
+    const cyprisme::WorldPos meshWorld{1.0e10, 0.0, 0.0};
+    const double distances[] = {100.0, 40.0, 15.0, 5.0}; // metres, for the printout
     for (cyprisme::u64 frame = 1; frame <= 4; ++frame) {
-        const cyprisme::WorldPos camWorld{1.0e8, 0.0, distances[frame - 1]};
+        const cyprisme::WorldPos camWorld{1.0e10, distances[frame - 1] * 100.0, 0.0};
         cyprisme::DagViewParams view{};
         view.cameraLocalPos = cyprisme::toCameraRelative(camWorld, meshWorld);
         view.projectionScale = 900.0f;

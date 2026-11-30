@@ -95,6 +95,17 @@ struct BakedTransform {
     return bt;
 }
 
+/// glTF's frame (right-handed, +Y up, +Z forward, metres) to Cyngine's (left-handed, +X forward,
+/// +Y right, +Z up, centimetres), as a matrix: its columns are the glTF axes converted by
+/// kGltfFrame. A mirror (determinant -100^3), so baking it re-winds triangles and flips tangent.w
+/// exactly as a mirroring node transform does. Every vertex goes through it once, at import.
+[[nodiscard]] sk::DMat4 cyngineFromGltf() noexcept {
+    const auto axis = [](double x, double y, double z) noexcept {
+        return sk::DVec4{sk::pointFromFrame(sk::kGltfFrame, sk::DVec3{x, y, z}), 0.0};
+    };
+    return {axis(1.0, 0.0, 0.0), axis(0.0, 1.0, 0.0), axis(0.0, 0.0, 1.0), {0.0, 0.0, 0.0, 1.0}};
+}
+
 /// m * v computed in double precision, rounded to float.
 [[nodiscard]] inline Vec3 mul3x3(const sk::DMat3& m, float x, float y, float z) noexcept {
     const sk::DVec3 r = m * sk::DVec3{x, y, z};
@@ -414,10 +425,11 @@ struct DecodedPrimitive {
     return d;
 }
 
-/// Appends `d` to `dst`. When `xf` is non-null the node world transform is baked in: positions by
-/// the affine matrix, normals by the inverse-transpose, tangents by the linear part (w flipped for
-/// mirror transforms so the bitangent keeps following the UV v axis), morph deltas by the linear
-/// part only, and triangle winding is reversed when the transform mirrors (det < 0).
+/// Appends `d` to `dst` with `xf` baked in (the change to Cyngine's frame, preceded by the node
+/// world transform when it applies): positions by the affine matrix, normals by the
+/// inverse-transpose, tangents by the linear part (w flipped for mirror transforms so the
+/// bitangent keeps following the UV v axis), morph deltas by the linear part only, and triangle
+/// winding is reversed when the transform mirrors (det < 0). `xf` is never null here.
 void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf, RawMesh& dst) {
     if (!d.valid) {
         return;
@@ -596,10 +608,13 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
                 }
             }
         }
+        // Bone matrices map glTF space to glTF space: conjugated by the change of frame.
         if (j < ibmCount) {
-            std::memcpy(bone.inverseBindMatrix.m, ibm.data() + j * 16u, 16u * sizeof(float));
+            Mat4 ibmGltf{};
+            std::memcpy(ibmGltf.m, ibm.data() + j * 16u, 16u * sizeof(float));
+            bone.inverseBindMatrix = fromSk(sk::matrixFromFrame(sk::kGltfFrame, toSk(ibmGltf)));
         }
-        bone.bindLocalMatrix = fromSk(sk::Mat4(localMatrix(joint)));
+        bone.bindLocalMatrix = fromSk(sk::Mat4(sk::matrixFromFrame(sk::kGltfFrame, localMatrix(joint))));
         outBones[j] = std::move(bone);
     }
 }
@@ -609,6 +624,9 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
     GltfImportResult result{};
     const auto materials = extractMaterials(data);
     result.mergedMesh.materials = materials;
+    // The one conversion of glTF data to Cyngine's frame and unit.
+    const sk::DMat4 fromGltf = cyngineFromGltf();
+    const BakedTransform toCyngine = makeBakedTransform(fromGltf);
 
     bool foundMeshNode = false;
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
@@ -620,15 +638,15 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         const sk::DMat4 worldXform = worldMatrix(&node);
         // glTF 2.0 (3.7.3.3): the transform of a node that instantiates a skinned mesh is ignored;
         // only the joint hierarchy places the vertices. Keep skinned meshes in bind space.
-        const BakedTransform baked = makeBakedTransform(worldXform);
+        const BakedTransform baked = makeBakedTransform(fromGltf * worldXform);
         const BakedTransform* xformPtr =
-            (options.applyNodeTransforms && node.skin == nullptr) ? &baked : nullptr;
+            (options.applyNodeTransforms && node.skin == nullptr) ? &baked : &toCyngine;
 
         GltfImportedMesh entry{};
         entry.name = node.name ? std::string(node.name)
                                : (node.mesh->name ? std::string(node.mesh->name)
                                                   : ("mesh_" + std::to_string(n)));
-        entry.worldTransform = fromSk(worldXform);
+        entry.worldTransform = fromSk(sk::matrixFromFrame(sk::kGltfFrame, worldXform));
         entry.mesh.materials = materials;
         if (node.skin) {
             extractSkin(node.skin, entry.mesh.skeleton);
@@ -643,7 +661,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
             if (decoded.error) {
                 return Result<GltfImportResult>::error(StatusCode::CorruptData, decoded.error);
             }
-            appendDecodedPrimitive(decoded, nullptr, entry.mesh);
+            appendDecodedPrimitive(decoded, &toCyngine, entry.mesh);
             if (options.mergeMeshes) {
                 appendDecodedPrimitive(decoded, xformPtr, result.mergedMesh);
             }
@@ -664,9 +682,9 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
                     return Result<GltfImportResult>::error(StatusCode::CorruptData,
                                                            decoded.error);
                 }
-                appendDecodedPrimitive(decoded, nullptr, entry.mesh);
+                appendDecodedPrimitive(decoded, &toCyngine, entry.mesh);
                 if (options.mergeMeshes) {
-                    appendDecodedPrimitive(decoded, nullptr, result.mergedMesh);
+                    appendDecodedPrimitive(decoded, &toCyngine, result.mergedMesh);
                 }
             }
             result.meshes.push_back(std::move(entry));

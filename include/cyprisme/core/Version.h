@@ -6,8 +6,10 @@
 #define CYPRISME_VERSION_MINOR 3
 #define CYPRISME_VERSION_PATCH 0
 
-#define CYPRISME_FORMAT_VERSION_MAJOR 1
-#define CYPRISME_FORMAT_VERSION_MINOR 2
+// Format 2.0: Cyngine's frame and unit (+X forward, +Y right, +Z up, left-handed, centimetres).
+// Files of format 1.x (metres, +Y up, right-handed) are refused: re-cook them from their source.
+#define CYPRISME_FORMAT_VERSION_MAJOR 2
+#define CYPRISME_FORMAT_VERSION_MINOR 0
 
 namespace cyprisme {
 

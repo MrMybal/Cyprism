@@ -2,11 +2,13 @@
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
 
-#include <cmath>
+#include <cyskalyr/core/Math.h>
+
 #include <cstdio>
 
 int main() {
-    // Build a procedural UV sphere in memory
+    // Build a procedural UV sphere in memory: Cyngine's frame (+Z up), radius 2 m = 200 cm, with
+    // triangles wound so that cross(b - a, c - a) points outward.
     cyprisme::RawMesh raw{};
     raw.materials.push_back({"metal", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
 
@@ -19,9 +21,9 @@ int main() {
         for (cyprisme::u32 s = 0; s <= kSectors; ++s) {
             const float u = static_cast<float>(s) / static_cast<float>(kSectors);
             const float theta = u * 2.0f * kPi;
-            const cyprisme::Vec3 n{std::cos(theta) * std::sin(phi), std::cos(phi),
-                                   std::sin(theta) * std::sin(phi)};
-            raw.positions.push_back(n * 2.0f);
+            const cyprisme::Vec3 n{cyskalyr::cos(theta) * cyskalyr::sin(phi),
+                                   cyskalyr::sin(theta) * cyskalyr::sin(phi), cyskalyr::cos(phi)};
+            raw.positions.push_back(n * 200.0f);
             raw.normals.push_back(n);
             raw.uv0.push_back({u, v});
         }
