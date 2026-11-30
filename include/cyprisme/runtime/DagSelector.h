@@ -1,8 +1,11 @@
 #pragma once
 
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Lwc.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Vec3.h>
 #include "cyprisme/runtime/Asset.h"
 
 #include <vector>
@@ -10,9 +13,9 @@
 namespace cyprisme {
 
 struct DagViewParams {
-    /// Camera position in mesh-local space, cm (compute via `toCameraRelative` for LWC worlds).
+    /// Camera position in mesh-local space, cm (`cyskalyr::toCameraRelative` for large worlds).
     /// The default is 5 m behind the origin, looking along +X.
-    Vec3 cameraLocalPos{-500.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 cameraLocalPos{-500.0f, 0.0f, 0.0f};
     /// Vertical projection scale: `viewportHeight / (2.0f * tan(fovY * 0.5f))`.
     float projectionScale = 1080.0f;
     /// Maximum tolerated screen-space geometric error in pixels (e.g. 1.0f).
@@ -21,7 +24,7 @@ struct DagViewParams {
     float nearDistance = 5.0f;
     /// Optional frustum culling (in mesh-local space).
     bool enableFrustumCull = false;
-    FrustumPlanes frustum{};
+    cyskalyr::Frustum frustum{};
     /// Optional backface normal-cone culling.
     bool enableConeCull = false;
     /// Optional residency bitmask indexed by `pageIndex` (1 = resident, 0 = not resident).
@@ -72,7 +75,7 @@ struct DagSelectionScratch {
 };
 
 /// Computes screen-space projected error in pixels for a bounding sphere and geometric error.
-[[nodiscard]] float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricError,
+[[nodiscard]] float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometricError,
                                                 const DagViewParams& view) noexcept;
 
 /// Selects a mathematically crack-free cut of the Cluster DAG for the given view.

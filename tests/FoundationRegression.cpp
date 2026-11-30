@@ -1,4 +1,8 @@
 #include "cyprisme/Cyprisme.h"
+// The former maths of Cyprisme, tested until they are removed (migration phase 5).
+#include "cyprisme/math/Bounds.h"
+#include "cyprisme/math/Lwc.h"
+#include "cyprisme/math/Vectors.h"
 
 #include <cmath>
 #include <cstdio>
@@ -64,7 +68,7 @@ void testBoundsAndMerge() {
 }
 
 void testPositionQuantization() {
-    cyprisme::Aabb3f box{};
+    cyskalyr::Aabb box{};
     box.expand({-10.0f, -20.0f, -5.0f});
     box.expand({30.0f, 60.0f, 15.0f});
     const auto cfg16 =
@@ -81,10 +85,10 @@ void testPositionQuantization() {
 
     for (int i = 0; i <= 50; ++i) {
         const float t = static_cast<float>(i) / 50.0f;
-        const cyprisme::Vec3 p{
-            box.min.x + t * (box.max.x - box.min.x),
-            box.min.y + std::fmod(t * 3.7f, 1.0f) * (box.max.y - box.min.y),
-            box.min.z + (1.0f - t) * (box.max.z - box.min.z),
+        const cyskalyr::Vec3 p{
+            box.lower.x + t * (box.upper.x - box.lower.x),
+            box.lower.y + std::fmod(t * 3.7f, 1.0f) * (box.upper.y - box.lower.y),
+            box.lower.z + (1.0f - t) * (box.upper.z - box.lower.z),
         };
         const auto q16 = cyprisme::quantizePosition16(p, cfg16);
         const auto d16 = cyprisme::dequantizePosition16(q16, cfg16);
@@ -108,15 +112,15 @@ void testOctahedralNormalsAndTangents() {
         const float y = 1.0f - (2.0f * (static_cast<float>(i) + 0.5f) / static_cast<float>(kSamples));
         const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
         const float theta = kGoldenAngle * static_cast<float>(i);
-        const cyprisme::Vec3 n{std::cos(theta) * r, y, std::sin(theta) * r};
+        const cyskalyr::Vec3 n{std::cos(theta) * r, y, std::sin(theta) * r};
 
         const auto enc = cyprisme::encodeOctahedralNormal(n);
         const auto dec = cyprisme::decodeOctahedralNormal(enc);
-        const float err = cyprisme::length(dec - n);
+        const float err = cyskalyr::length(dec - n);
         if (err > maxErr) {
             maxErr = err;
         }
-        CYPRISME_CHECK(std::fabs(cyprisme::length(dec) - 1.0f) < 1e-5f);
+        CYPRISME_CHECK(std::fabs(cyskalyr::length(dec) - 1.0f) < 1e-5f);
 
         std::uint16_t signBit = 0;
         const float sign = (i % 2 == 0) ? 1.0f : -1.0f;
@@ -135,7 +139,7 @@ void testUvColorAndSkinWeights() {
         CYPRISME_CHECK(std::fabs(d - u) < 1e-3f);
     }
 
-    const cyprisme::Vec4 col{0.1f, 0.5f, 0.9f, 1.0f};
+    const cyskalyr::Vec4 col{0.1f, 0.5f, 0.9f, 1.0f};
     const auto packed = cyprisme::packColorRgba8(col);
     const auto unpacked = cyprisme::unpackColorRgba8(packed);
     CYPRISME_CHECK(std::fabs(unpacked.x - col.x) < 0.005f);

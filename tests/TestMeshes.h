@@ -31,7 +31,7 @@ inline RawMesh makeUvSphere(u32 rings, u32 sectors, float radius = 100.0f) {
         for (u32 s = 0; s <= sectors; ++s) {
             const float u = static_cast<float>(s) / static_cast<float>(sectors);
             const float theta = u * 2.0f * kPi;
-            const Vec3 n{cyskalyr::cos(theta) * sinPhi, cyskalyr::sin(theta) * sinPhi, cosPhi};
+            const cyskalyr::Vec3 n{cyskalyr::cos(theta) * sinPhi, cyskalyr::sin(theta) * sinPhi, cosPhi};
             mesh.positions.push_back(n * radius);
             mesh.normals.push_back(n);
             mesh.uv0.push_back({u, v});
@@ -78,7 +78,7 @@ inline RawMesh makeTorus(u32 majorSegments, u32 minorSegments, float majorRadius
             const float cosP = cyskalyr::cos(phi);
             const float sinP = cyskalyr::sin(phi);
             const float r = majorRadius + minorRadius * cosP;
-            const Vec3 pos{r * cosT, r * sinT, minorRadius * sinP};
+            const cyskalyr::Vec3 pos{r * cosT, r * sinT, minorRadius * sinP};
             const cyskalyr::Vec3 n = cyskalyr::normalizeOr(cyskalyr::Vec3{cosP * cosT, cosP * sinT, sinP},
                                                            cyskalyr::Vec3::up(), 1.0e-10f);
             mesh.positions.push_back(pos);

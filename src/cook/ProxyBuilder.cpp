@@ -1,5 +1,5 @@
 #include "cyprisme/cook/ProxyBuilder.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -18,7 +18,7 @@ namespace {
     }
 
     ProxyMeshData proxy{};
-    proxy.localAabb = Aabb3f::empty();
+    proxy.localAabb = cyskalyr::Aabb{};
 
     const bool hasUv0 = !mesh.uv0.empty();
     const bool emitUv = keepAlphaUvs && hasUv0;
@@ -31,18 +31,18 @@ namespace {
     std::vector<u32> partLocal(mesh.positions.size(), kInvalidId);
     std::vector<u32> partTouched;     // part-local slot -> mesh vertex, in first-occurrence order
     std::vector<u32> partIdx;         // submesh indices in part-local space
-    std::vector<Vec3> partPos;        // gathered positions of the touched vertices
-    std::vector<Vec2> partUv;         // gathered uv0 of the touched vertices (multi-stream weld)
+    std::vector<cyskalyr::Vec3> partPos;        // gathered positions of the touched vertices
+    std::vector<cyskalyr::Vec2> partUv;         // gathered uv0 of the touched vertices (multi-stream weld)
     std::vector<unsigned int> weld;   // part-local slot -> welded vertex
     std::vector<u32> uvWinner;        // welded vertex -> mesh vertex that supplies its uv0
 
-    std::vector<Vec3> localPos;
-    std::vector<Vec2> localUv;
+    std::vector<cyskalyr::Vec3> localPos;
+    std::vector<cyskalyr::Vec2> localUv;
     std::vector<u32> localIdx;
     std::vector<u32> simpIdx;
     std::vector<unsigned int> fetchRemap;
-    std::vector<Vec3> compactPos;
-    std::vector<Vec2> compactUv;
+    std::vector<cyskalyr::Vec3> compactPos;
+    std::vector<cyskalyr::Vec2> compactUv;
     std::vector<u32> compactIdx;
 
     // Process per submesh so material IDs, SurfaceFlags, and AlphaTested UVs are strictly preserved
@@ -100,15 +100,15 @@ namespace {
                 partUv[c] = mesh.uv0[partTouched[c]];
             }
             const meshopt_Stream streams[2] = {
-                {partPos.data(), sizeof(Vec3), sizeof(Vec3)},
-                {partUv.data(), sizeof(Vec2), sizeof(Vec2)},
+                {partPos.data(), sizeof(cyskalyr::Vec3), sizeof(cyskalyr::Vec3)},
+                {partUv.data(), sizeof(cyskalyr::Vec2), sizeof(cyskalyr::Vec2)},
             };
             uniqueV = meshopt_generateVertexRemapMulti(weld.data(), nullptr, partV, partV, streams,
                                                        2u);
         } else {
             // Position-only welding for clean, watertight collision/opaque proxy simplification
             uniqueV = meshopt_generateVertexRemap(weld.data(), nullptr, partV, partPos.data(), partV,
-                                                  sizeof(Vec3));
+                                                  sizeof(cyskalyr::Vec3));
         }
 
         // Welded vertices share bit-identical positions (and uvs on the multi-stream path), so any
@@ -163,13 +163,13 @@ namespace {
                 const float uvWeights[2] = {0.5f, 0.5f};
                 simpCount = meshopt_simplifyWithAttributes(
                     simpIdx.data(), localIdx.data(), localIdx.size(), &localPos[0].x,
-                    localPos.size(), sizeof(Vec3), &localUv[0].x, sizeof(Vec2), uvWeights, 2,
+                    localPos.size(), sizeof(cyskalyr::Vec3), &localUv[0].x, sizeof(cyskalyr::Vec2), uvWeights, 2,
                     nullptr, targetTris * 3u, settings.targetError, meshopt_SimplifyLockBorder,
                     nullptr);
             } else {
                 simpCount = meshopt_simplify(
                     simpIdx.data(), localIdx.data(), localIdx.size(), &localPos[0].x,
-                    localPos.size(), sizeof(Vec3), targetTris * 3u, settings.targetError,
+                    localPos.size(), sizeof(cyskalyr::Vec3), targetTris * 3u, settings.targetError,
                     meshopt_SimplifyLockBorder, nullptr);
             }
             simpIdx.resize(simpCount);
@@ -185,12 +185,12 @@ namespace {
         const std::size_t compactV = meshopt_optimizeVertexFetchRemap(
             fetchRemap.data(), simpIdx.data(), simpIdx.size(), localPos.size());
         compactPos.resize(compactV);
-        meshopt_remapVertexBuffer(compactPos.data(), localPos.data(), localPos.size(), sizeof(Vec3),
+        meshopt_remapVertexBuffer(compactPos.data(), localPos.data(), localPos.size(), sizeof(cyskalyr::Vec3),
                                   fetchRemap.data());
         compactUv.clear();
         if (!localUv.empty()) {
             compactUv.resize(compactV);
-            meshopt_remapVertexBuffer(compactUv.data(), localUv.data(), localUv.size(), sizeof(Vec2),
+            meshopt_remapVertexBuffer(compactUv.data(), localUv.data(), localUv.size(), sizeof(cyskalyr::Vec2),
                                       fetchRemap.data());
         }
         compactIdx.resize(simpIdx.size());

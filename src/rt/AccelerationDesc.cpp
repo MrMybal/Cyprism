@@ -1,5 +1,5 @@
 #include "cyprisme/rt/AccelerationDesc.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <map>
@@ -69,7 +69,7 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
                        hasFlag(asset.meshFlags, MeshFlags::DynamicPositions) ||
                        hasFlag(asset.meshFlags, MeshFlags::HasSkinning);
     desc.preferFastTrace = !desc.allowUpdate;
-    desc.localAabb = Aabb3f::empty();
+    desc.localAabb = cyskalyr::Aabb{};
 
     std::size_t idx = 0;
     while (idx < refs.size()) {
@@ -80,7 +80,7 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
         slice.materialIndex = matIdx;
         slice.surfaceFlags = sf;
         slice.firstIndex = static_cast<u32>(desc.indices.size());
-        slice.localAabb = Aabb3f::empty();
+        slice.localAabb = cyskalyr::Aabb{};
 
         while (idx < refs.size() && refs[idx].materialIndex == matIdx &&
                refs[idx].surfaceFlags == sf) {
@@ -90,7 +90,7 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
 
             for (u32 v = 0; v < m.vertexCount; ++v) {
                 const u32 pv = page.meshletVertices[m.vertexOffset + v];
-                const Vec3 pos = asset.decodePosition(page, pv);
+                const cyskalyr::Vec3 pos = asset.decodePosition(page, pv);
                 desc.positions.push_back(pos);
                 if (options.includeUv0) {
                     desc.uv0.push_back(asset.decodeUv0(page, pv));
@@ -127,7 +127,7 @@ std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset
             desc.meshletCount = cg.meshletCount;
             desc.surfaceFlags = cg.surfaceFlags;
             desc.localAabb = cg.localAabb;
-            desc.boundingSphere = detail::sphereOfBox(cg.localAabb);
+            desc.boundingSphere = (cg.localAabb.isEmpty() ? cyskalyr::Sphere{} : cyskalyr::Sphere::fromAabb(cg.localAabb));
 
             if (const auto* page = asset.findResidentPage(cg.pageIndex)) {
                 for (u32 k = 0; k < cg.meshletCount; ++k) {
@@ -163,7 +163,7 @@ std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset
                     asset.decodePosition(page, page.meshletVertices[m.vertexOffset + v]));
             }
         }
-        desc.boundingSphere = detail::sphereOfBox(desc.localAabb);
+        desc.boundingSphere = (desc.localAabb.isEmpty() ? cyskalyr::Sphere{} : cyskalyr::Sphere::fromAabb(desc.localAabb));
         out.push_back(desc);
     }
     return out;
@@ -195,7 +195,7 @@ std::vector<ClusterAccelerationDesc> buildClusterAccelerationDescs(const Cyprism
             cd.positionMode = asset.quantization.positionMode;
             cd.boundingSphere = {{m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z},
                                  m.boundingSphere.w};
-            cd.localAabb = Aabb3f::empty();
+            cd.localAabb = cyskalyr::Aabb{};
             for (u32 v = 0; v < m.vertexCount; ++v) {
                 cd.localAabb.expand(
                     asset.decodePosition(page, page.meshletVertices[m.vertexOffset + v]));

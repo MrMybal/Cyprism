@@ -91,13 +91,13 @@ void guardCulling(const cyprisme::CyprismeAsset& asset) {
     while (bounds.size() < 65536u) {
         bounds.insert(bounds.end(), bounds.begin(), bounds.end());
     }
-    cyprisme::FrustumPlanes f{};
-    f.planes[0] = {1, 0, 0, 2};
-    f.planes[1] = {-1, 0, 0, 2};
-    f.planes[2] = {0, 1, 0, 2};
-    f.planes[3] = {0, -1, 0, 2};
-    f.planes[4] = {0, 0, 1, 2};
-    f.planes[5] = {0, 0, -1, 2};
+    cyskalyr::Frustum f{};
+    f.planes[0] = {{1, 0, 0}, 2};
+    f.planes[1] = {{-1, 0, 0}, 2};
+    f.planes[2] = {{0, 1, 0}, 2};
+    f.planes[3] = {{0, -1, 0}, 2};
+    f.planes[4] = {{0, 0, 1}, 2};
+    f.planes[5] = {{0, 0, -1}, 2};
     std::vector<cyprisme::u8> mask(bounds.size());
     const auto run = [&](cyprisme::CpuBackend be) {
         return bestMs(7, [&] {

@@ -1,11 +1,11 @@
 #include "cyprisme/runtime/Asset.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 
 namespace cyprisme {
 
-Vec3 CyprismeAsset::decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept {
+cyskalyr::Vec3 CyprismeAsset::decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept {
     switch (quantization.positionMode) {
     case PositionQuantizationMode::Float32:
         if (vertexIndex < page.positionsFloat.size()) {
@@ -46,7 +46,7 @@ namespace {
 } // namespace
 
 void CyprismeAsset::decodePositions(const MeshletPageData& page,
-                                    std::span<Vec3> out) const noexcept {
+                                    std::span<cyskalyr::Vec3> out) const noexcept {
     const std::size_t n = out.size();
     const double ox = quantization.origin.x;
     const double oy = quantization.origin.y;
@@ -93,9 +93,9 @@ void CyprismeAsset::decodePositions(const MeshletPageData& page,
     }
 }
 
-Vec3 CyprismeAsset::decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept {
+cyskalyr::Vec3 CyprismeAsset::decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept {
     if (vertexIndex >= page.attributes.size()) {
-        return detail::fromSk(detail::kUp);
+        return cyskalyr::Vec3::up();
     }
     const u32 packed = page.attributes[vertexIndex].normalOctPacked;
     OctahedralNormal16 oct{};
@@ -104,7 +104,7 @@ Vec3 CyprismeAsset::decodeNormal(const MeshletPageData& page, u32 vertexIndex) c
     return decodeOctahedralNormal(oct);
 }
 
-Vec2 CyprismeAsset::decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept {
+cyskalyr::Vec2 CyprismeAsset::decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept {
     if (vertexIndex >= page.attributes.size()) {
         return {0.0f, 0.0f};
     }

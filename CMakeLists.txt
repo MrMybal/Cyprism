@@ -187,8 +187,8 @@ target_include_directories(CyprismeRuntime
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/meshoptimizer/src
 )
-# PRIVATE until the public headers use CySkalyr's types (migration phase 3).
-target_link_libraries(CyprismeRuntime PRIVATE CySkalyr::CySkalyr)
+# CySkalyr's types appear in the public headers.
+target_link_libraries(CyprismeRuntime PUBLIC CySkalyr::CySkalyr)
 cyprisme_configure_simd(CyprismeRuntime)
 cyprisme_apply_strict_warnings(CyprismeRuntime)
 cyprisme_apply_sanitizer(CyprismeRuntime)
@@ -217,7 +217,7 @@ set_target_properties(CyprismeCook PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 target_compile_features(CyprismeCook PUBLIC cxx_std_20)
-target_link_libraries(CyprismeCook PUBLIC Cyprisme::Runtime PRIVATE CySkalyr::CySkalyr)
+target_link_libraries(CyprismeCook PUBLIC Cyprisme::Runtime)
 target_include_directories(CyprismeCook
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -242,7 +242,7 @@ if(CYPRISME_BUILD_GLTF)
         POSITION_INDEPENDENT_CODE ON
     )
     target_compile_features(CyprismeGltf PUBLIC cxx_std_20)
-    target_link_libraries(CyprismeGltf PUBLIC Cyprisme::Cook PRIVATE CySkalyr::CySkalyr)
+    target_link_libraries(CyprismeGltf PUBLIC Cyprisme::Cook)
     target_include_directories(CyprismeGltf
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -270,7 +270,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(CYPRISME_BUILD_CLI)
     add_executable(cyprisme_cli cli/main.cpp)
-    target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+    target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme)
     cyprisme_apply_strict_warnings(cyprisme_cli)
     cyprisme_apply_sanitizer(cyprisme_cli)
     cyprisme_copy_runtime_dlls(cyprisme_cli)
@@ -336,7 +336,7 @@ if(CYPRISME_BUILD_TESTS)
 
     function(cyprisme_add_test test_name test_source)
         add_executable(${test_name} ${test_source})
-        target_link_libraries(${test_name} PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+        target_link_libraries(${test_name} PRIVATE Cyprisme::Cyprisme)
         target_include_directories(${test_name} PRIVATE src)
         cyprisme_apply_strict_warnings(${test_name})
         cyprisme_apply_sanitizer(${test_name})
@@ -398,7 +398,7 @@ if(CYPRISME_BUILD_TESTS)
         endforeach()
         set_source_files_properties(${_cyp_gen_files} PROPERTIES HEADER_FILE_ONLY ON)
         add_executable(cyprisme_gpu_shader_sim tests/GpuShaderSim.cpp ${_cyp_gen_files})
-        target_link_libraries(cyprisme_gpu_shader_sim PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+        target_link_libraries(cyprisme_gpu_shader_sim PRIVATE Cyprisme::Cyprisme)
         target_include_directories(cyprisme_gpu_shader_sim PRIVATE
             src tests "${_cyp_gen_dir}" "${_cyp_slang_include}")
         if(MSVC)
@@ -420,7 +420,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(CYPRISME_BUILD_MEASUREMENTS)
     add_executable(cyprisme_measurements tests/Measurements.cpp)
-    target_link_libraries(cyprisme_measurements PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+    target_link_libraries(cyprisme_measurements PRIVATE Cyprisme::Cyprisme)
     target_include_directories(cyprisme_measurements PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_measurements)
     cyprisme_apply_sanitizer(cyprisme_measurements)
@@ -428,7 +428,7 @@ if(CYPRISME_BUILD_MEASUREMENTS)
 
     # Performance regression guard: ratio/complexity checks, fails on algorithmic regressions.
     add_executable(cyprisme_perf_guard tests/PerfGuard.cpp)
-    target_link_libraries(cyprisme_perf_guard PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+    target_link_libraries(cyprisme_perf_guard PRIVATE Cyprisme::Cyprisme)
     target_include_directories(cyprisme_perf_guard PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_perf_guard)
     cyprisme_copy_runtime_dlls(cyprisme_perf_guard)
@@ -444,7 +444,7 @@ if(CYPRISME_BUILD_EXAMPLES)
         SkeletalBoundsRefit
         ExtractForCollisionAndVisibility)
         add_executable(cyprisme_example_${ex_name} examples/${ex_name}.cpp)
-        target_link_libraries(cyprisme_example_${ex_name} PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
+        target_link_libraries(cyprisme_example_${ex_name} PRIVATE Cyprisme::Cyprisme)
         cyprisme_apply_strict_warnings(cyprisme_example_${ex_name})
         cyprisme_apply_sanitizer(cyprisme_example_${ex_name})
         cyprisme_copy_runtime_dlls(cyprisme_example_${ex_name})

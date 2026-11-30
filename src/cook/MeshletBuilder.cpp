@@ -1,6 +1,6 @@
 #include "cyprisme/cook/MeshletBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -86,7 +86,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
         }
         auto& sorted = sortedIndices.emplace_back(triCount * 3u);
         meshopt_spatialSortTriangles(sorted.data(), subIndices, triCount * 3u,
-                                     &mesh.positions[0].x, vertexCount, sizeof(Vec3));
+                                     &mesh.positions[0].x, vertexCount, sizeof(cyskalyr::Vec3));
         const std::size_t chunks = (triCount + chunkTris - 1u) / chunkTris;
         for (std::size_t c = 0; c < chunks; ++c) {
             const std::size_t a = triCount * c / chunks;
@@ -121,7 +121,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
         const std::size_t localCount = t.localToGlobal.size();
         t.localPositions.resize(localCount * 3u);
         for (std::size_t l = 0; l < localCount; ++l) {
-            const Vec3& pos = mesh.positions[t.localToGlobal[l]];
+            const cyskalyr::Vec3& pos = mesh.positions[t.localToGlobal[l]];
             t.localPositions[l * 3u + 0u] = pos.x;
             t.localPositions[l * 3u + 1u] = pos.y;
             t.localPositions[l * 3u + 2u] = pos.z;
@@ -190,7 +190,6 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
         cluster.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
         cluster.boundingSphere = {{bounds.center[0], bounds.center[1], bounds.center[2]},
                                   bounds.radius};
-        cluster.normalCone.apex = {bounds.cone_apex[0], bounds.cone_apex[1], bounds.cone_apex[2]};
         cluster.normalCone.axis = {bounds.cone_axis[0], bounds.cone_axis[1], bounds.cone_axis[2]};
         cluster.normalCone.cutoff = bounds.cone_cutoff;
         cluster.geometricError = 0.0f;
@@ -209,7 +208,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
         range.surfaceFlags = subInfo[slot].flags;
         range.firstMeshlet = static_cast<u32>(ti < tasks.size() ? tasks[ti].firstCluster : totalClusters);
         range.firstTriangle = runningTriangle;
-        range.localAabb = Aabb3f::empty();
+        range.localAabb = cyskalyr::Aabb{};
         std::size_t clusterEnd = range.firstMeshlet;
         for (; ti < tasks.size() && tasks[ti].submeshSlot == slot; ++ti) {
             for (const auto& rm : tasks[ti].meshlets) {
@@ -218,7 +217,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
             clusterEnd = tasks[ti].firstCluster + tasks[ti].meshlets.size();
         }
         for (std::size_t c = range.firstMeshlet; c < clusterEnd; ++c) {
-            range.localAabb.expandBox(out.clusters[c].localAabb);
+            range.localAabb.expand(out.clusters[c].localAabb);
         }
         range.meshletCount = static_cast<u32>(clusterEnd) - range.firstMeshlet;
         range.triangleCount = runningTriangle - range.firstTriangle;
@@ -339,7 +338,7 @@ Result<MeshletPageData> packClustersIntoPage(
     case PositionQuantizationMode::Float32:
         page.positionsFloat.resize(page.vertexCount);
         for (u32 l = 0; l < page.vertexCount; ++l) {
-            const Vec3& p = sourceMesh.positions[localToGlobal[l]];
+            const cyskalyr::Vec3& p = sourceMesh.positions[localToGlobal[l]];
             page.positionsFloat[l] = {p.x, p.y, p.z, 1.0f};
         }
         break;
@@ -372,13 +371,13 @@ Result<MeshletPageData> packClustersIntoPage(
             const u32 g = localToGlobal[l];
             gpu::GpuVertexAttribQuantized attr{};
 
-            const Vec3 n = hasNormals ? sourceMesh.normals[g] : detail::fromSk(detail::kUp);
+            const cyskalyr::Vec3 n = hasNormals ? sourceMesh.normals[g] : cyskalyr::Vec3::up();
             const auto nOct = encodeOctahedralNormal(n);
             attr.normalOctPacked = packSnorm16Pair(nOct.x, nOct.y);
 
             u16 tangentSignBit = 0u;
             if (hasTangents) {
-                const Vec4& t = sourceMesh.tangents[g];
+                const cyskalyr::Vec4& t = sourceMesh.tangents[g];
                 const auto tOct = encodeOctahedralTangent({t.x, t.y, t.z}, t.w, tangentSignBit);
                 attr.tangentOctPacked = packSnorm16Pair(tOct.x, tOct.y);
             } else {
@@ -386,20 +385,20 @@ Result<MeshletPageData> packClustersIntoPage(
                 attr.tangentOctPacked = packSnorm16Pair(tOct.x, tOct.y);
             }
 
-            const Vec2 uv0 = hasUv0 ? sourceMesh.uv0[g] : Vec2{0.0f, 0.0f};
+            const cyskalyr::Vec2 uv0 = hasUv0 ? sourceMesh.uv0[g] : cyskalyr::Vec2{0.0f, 0.0f};
             if (quantization.uvUseFloat16) {
                 attr.uv0Packed = packU16Pair(floatToHalf(uv0.x), floatToHalf(uv0.y));
             } else {
                 attr.uv0Packed = packU16Pair(floatToUnorm16(uv0.x), floatToUnorm16(uv0.y));
             }
 
-            const Vec4 col = hasColors ? sourceMesh.colors[g] : Vec4{1.0f, 1.0f, 1.0f, 1.0f};
+            const cyskalyr::Vec4 col = hasColors ? sourceMesh.colors[g] : cyskalyr::Vec4{1.0f, 1.0f, 1.0f, 1.0f};
             attr.colorAndFlags = packColorRgba8(col);
             page.attributes[l] = attr;
 
             if (page.hasExtraAttributes) {
                 gpu::GpuVertexAttribExtra ex{};
-                const Vec2 uv1 = hasUv1 ? sourceMesh.uv1[g] : Vec2{0.0f, 0.0f};
+                const cyskalyr::Vec2 uv1 = hasUv1 ? sourceMesh.uv1[g] : cyskalyr::Vec2{0.0f, 0.0f};
                 if (quantization.uvUseFloat16) {
                     ex.uv1Packed = packU16Pair(floatToHalf(uv1.x), floatToHalf(uv1.y));
                 } else {

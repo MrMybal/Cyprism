@@ -2,8 +2,15 @@
 
 #include "cyprisme/core/Memory.h"
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 #include "cyprisme/shared/GpuMeshlet.h"
 
 #include <bit>
@@ -45,12 +52,12 @@ public:
         writeU32(std::bit_cast<u32>(v));
     }
 
-    void writeVec2(const Vec2& v) {
+    void writeVec2(const cyskalyr::Vec2& v) {
         const u32 w[2] = {std::bit_cast<u32>(v.x), std::bit_cast<u32>(v.y)};
         appendLe(w, 2u);
     }
 
-    void writeVec3(const Vec3& v) {
+    void writeVec3(const cyskalyr::Vec3& v) {
         const u32 w[3] = {std::bit_cast<u32>(v.x), std::bit_cast<u32>(v.y), std::bit_cast<u32>(v.z)};
         appendLe(w, 3u);
     }
@@ -61,22 +68,24 @@ public:
         appendLe(w, 4u);
     }
 
-    void writeAabb3f(const Aabb3f& box) {
-        writeVec3(box.min);
-        writeVec3(box.max);
+    void writeAabb(const cyskalyr::Aabb& box) {
+        writeVec3(box.lower);
+        writeVec3(box.upper);
     }
 
-    void writeBoundingSphere(const BoundingSphere& s) {
+    void writeSphere(const cyskalyr::Sphere& s) {
         writeVec3(s.center);
         writeF32(s.radius);
     }
 
-    void writeMat4(const Mat4& m) {
-        u32 w[16];
-        for (int i = 0; i < 16; ++i) {
-            w[i] = std::bit_cast<u32>(m.m[i]);
+    /// By columns, the translation in floats 12 to 14 (the layout of the file).
+    void writeMat4(const cyskalyr::Mat4& m) {
+        const cyskalyr::Vec4* columns[4] = {&m.c0, &m.c1, &m.c2, &m.c3};
+        for (const cyskalyr::Vec4* c : columns) {
+            const u32 w[4] = {std::bit_cast<u32>(c->x), std::bit_cast<u32>(c->y), std::bit_cast<u32>(c->z),
+                              std::bit_cast<u32>(c->w)};
+            appendLe(w, 4u);
         }
-        appendLe(w, 16u);
     }
 
     void writeBytes(const void* data, std::size_t size) {
@@ -250,11 +259,11 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool readVec2(Vec2& out) noexcept {
+    [[nodiscard]] bool readVec2(cyskalyr::Vec2& out) noexcept {
         return readF32(out.x) && readF32(out.y);
     }
 
-    [[nodiscard]] bool readVec3(Vec3& out) noexcept {
+    [[nodiscard]] bool readVec3(cyskalyr::Vec3& out) noexcept {
         return readF32(out.x) && readF32(out.y) && readF32(out.z);
     }
 
@@ -262,17 +271,18 @@ public:
         return readF32(out.x) && readF32(out.y) && readF32(out.z) && readF32(out.w);
     }
 
-    [[nodiscard]] bool readAabb3f(Aabb3f& out) noexcept {
-        return readVec3(out.min) && readVec3(out.max);
+    [[nodiscard]] bool readAabb(cyskalyr::Aabb& out) noexcept {
+        return readVec3(out.lower) && readVec3(out.upper);
     }
 
-    [[nodiscard]] bool readBoundingSphere(BoundingSphere& out) noexcept {
+    [[nodiscard]] bool readSphere(cyskalyr::Sphere& out) noexcept {
         return readVec3(out.center) && readF32(out.radius);
     }
 
-    [[nodiscard]] bool readMat4(Mat4& out) noexcept {
-        for (int i = 0; i < 16; ++i) {
-            if (!readF32(out.m[i])) {
+    [[nodiscard]] bool readMat4(cyskalyr::Mat4& out) noexcept {
+        cyskalyr::Vec4* columns[4] = {&out.c0, &out.c1, &out.c2, &out.c3};
+        for (cyskalyr::Vec4* c : columns) {
+            if (!readF32(c->x) || !readF32(c->y) || !readF32(c->z) || !readF32(c->w)) {
                 return false;
             }
         }

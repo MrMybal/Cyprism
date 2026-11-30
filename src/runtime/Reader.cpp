@@ -45,7 +45,7 @@ namespace {
     }
     t.groupCullSpheres.resize(groupCount);
     for (u32 g = 0; g < groupCount; ++g) {
-        if (!r.readBoundingSphere(t.groupCullSpheres[g])) {
+        if (!r.readSphere(t.groupCullSpheres[g])) {
             return Status::error(StatusCode::CorruptData, "Truncated DagTraversal spheres");
         }
     }
@@ -124,7 +124,7 @@ namespace {
     u32 indexCount = 0;
     u32 hasUv0 = 0;
     if (!r.readU32(vertexCount) || !r.readU32(indexCount) || !r.readU32(hasUv0) ||
-        !r.readAabb3f(out.localAabb)) {
+        !r.readAabb(out.localAabb)) {
         return Status::error(StatusCode::CorruptData, "Truncated proxy header");
     }
     const u32 triCount = indexCount / 3u;
@@ -554,7 +554,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         u8 uvFp16 = 1;
         u16 pad = 0;
         u32 submeshCount = 0;
-        if (!r.readAabb3f(asset.localAabb) || !r.readBoundingSphere(asset.boundingSphere) ||
+        if (!r.readAabb(asset.localAabb) || !r.readSphere(asset.boundingSphere) ||
             !r.readU8(posMode) || !r.readU8(uvFp16) || !r.readU16(pad) ||
             !r.readVec3(asset.quantization.origin) || !r.readVec3(asset.quantization.scale) ||
             !r.readU32(asset.maxMeshletVertices) || !r.readU32(asset.maxMeshletTriangles) ||
@@ -572,7 +572,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 !r.readU32(asset.submeshes[i].meshletCount) ||
                 !r.readU32(asset.submeshes[i].firstTriangle) ||
                 !r.readU32(asset.submeshes[i].triangleCount) || !r.readU32(sf) ||
-                !r.readAabb3f(asset.submeshes[i].localAabb)) {
+                !r.readAabb(asset.submeshes[i].localAabb)) {
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated SubmeshRange");
             }
@@ -785,7 +785,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 u32 sf = 0;
                 if (!r.readU32(cg.groupIndex) || !r.readU32(cg.firstMeshlet) ||
                     !r.readU32(cg.meshletCount) || !r.readU32(cg.pageIndex) || !r.readU32(sf) ||
-                    !r.readAabb3f(cg.localAabb)) {
+                    !r.readAabb(cg.localAabb)) {
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated RtClusterGroupRange");
                 }

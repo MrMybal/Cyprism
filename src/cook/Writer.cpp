@@ -61,7 +61,7 @@ struct EncodedPage {
     w.writeU32(vertexCount);
     w.writeU32(indexCount);
     w.writeU32(hasUv0);
-    w.writeAabb3f(proxy.localAabb);
+    w.writeAabb(proxy.localAabb);
     for (const auto& p : proxy.positions) {
         w.writeVec3(p);
     }
@@ -246,8 +246,8 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
     // 1. MeshHeader
     {
         detail::ByteWriter w;
-        w.writeAabb3f(asset.localAabb);
-        w.writeBoundingSphere(asset.boundingSphere);
+        w.writeAabb(asset.localAabb);
+        w.writeSphere(asset.boundingSphere);
         w.writeU8(static_cast<u8>(asset.quantization.positionMode));
         w.writeU8(asset.quantization.uvUseFloat16);
         w.writeU16(0u);
@@ -264,7 +264,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
             w.writeU32(sm.firstTriangle);
             w.writeU32(sm.triangleCount);
             w.writeU32(static_cast<u32>(sm.surfaceFlags));
-            w.writeAabb3f(sm.localAabb);
+            w.writeAabb(sm.localAabb);
         }
         sections.push_back({SectionType::MeshHeader, 0u, std::move(w.buffer())});
     }
@@ -309,7 +309,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
             w.writeU32(g);
         }
         for (const auto& s : t.groupCullSpheres) {
-            w.writeBoundingSphere(s);
+            w.writeSphere(s);
         }
         sections.push_back({SectionType::DagTraversal, 0u, std::move(w.buffer())});
     }
@@ -451,7 +451,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
             w.writeU32(cg.meshletCount);
             w.writeU32(cg.pageIndex);
             w.writeU32(static_cast<u32>(cg.surfaceFlags));
-            w.writeAabb3f(cg.localAabb);
+            w.writeAabb(cg.localAabb);
         }
         sections.push_back({SectionType::RtMetadata, 0u, std::move(w.buffer())});
     }

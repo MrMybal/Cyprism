@@ -94,11 +94,11 @@ void testCookSerializeReadRoundTripAndDeterminism() {
         CYPRISME_CHECK(m.triangleCount <= 64u);
         CYPRISME_CHECK(m.boundingSphere.w > 0.0f);
         // Every vertex in the meshlet must lie inside its bounding sphere
-        const cyprisme::Vec3 sc{m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z};
+        const cyskalyr::Vec3 sc{m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z};
         for (cyprisme::u32 v = 0; v < m.vertexCount; ++v) {
             const cyprisme::u32 pv = loaded.pages[0].meshletVertices[m.vertexOffset + v];
-            const cyprisme::Vec3 pos = loaded.decodePosition(loaded.pages[0], pv);
-            const float dist = cyprisme::length(pos - sc);
+            const cyskalyr::Vec3 pos = loaded.decodePosition(loaded.pages[0], pv);
+            const float dist = cyskalyr::length(pos - sc);
             CYPRISME_CHECK(dist <= m.boundingSphere.w + 1e-2f);
         }
     }
@@ -156,7 +156,7 @@ void testAllPositionQuantizationModes() {
         const auto& page = loaded.value().pages[0];
         for (cyprisme::u32 v = 0; v < page.vertexCount; ++v) {
             const auto p = loaded.value().decodePosition(page, v);
-            const float r = cyprisme::length(p);
+            const float r = cyskalyr::length(p);
             CYPRISME_CHECK(std::fabs(r - 500.0f) < 1.0f);
         }
     }
@@ -169,7 +169,7 @@ void testAllPositionQuantizationModes() {
 void testTestMeshesFaceOutward() {
     const auto face = [](const cyprisme::RawMesh& m, std::size_t t, cyskalyr::Vec3& centroid) {
         const auto p = [&](std::size_t k) {
-            const cyprisme::Vec3& v = m.positions[m.indices[t * 3u + k]];
+            const cyskalyr::Vec3& v = m.positions[m.indices[t * 3u + k]];
             return cyskalyr::Vec3{v.x, v.y, v.z};
         };
         centroid = (p(0) + p(1) + p(2)) / 3.0f;

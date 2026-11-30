@@ -1,5 +1,5 @@
 #include "cyprisme/cook/SkeletalCooker.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <limits>
@@ -111,7 +111,7 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                 std::vector<u16> bonesUsed;
                 bonesUsed.reserve(16);
 
-                Aabb3f box = Aabb3f::empty();
+                cyskalyr::Aabb box = cyskalyr::Aabb{};
                 for (u32 v = 0; v < m.vertexCount; ++v) {
                     const u32 pv = page.meshletVertices[m.vertexOffset + v];
                     box.expand(asset.decodePosition(page, pv));
@@ -149,7 +149,7 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                 info.lastBoneIndex = bonesUsed.empty() ? 0u : static_cast<u32>(bonesUsed.back());
 
                 // Conservative envelope sphere enclosing the bind-pose meshlet
-                const BoundingSphere tight = detail::sphereOfBox(box);
+                const cyskalyr::Sphere tight = (box.isEmpty() ? cyskalyr::Sphere{} : cyskalyr::Sphere::fromAabb(box));
                 const float r = cyskalyr::max(tight.radius, m.boundingSphere.w) *
                                 cyskalyr::max(1.0f, settings.envelopeMarginScale);
                 info.envelopeSphere = {tight.center.x, tight.center.y, tight.center.z, r};
@@ -176,8 +176,8 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
             dstMt.defaultWeight = srcMt.defaultWeight;
             dstMt.deltas.reserve(srcMt.deltas.size());
             for (const auto& d : srcMt.deltas) {
-                if (cyskalyr::lengthSquared(detail::toSk(d.positionDelta)) > epsSq ||
-                    cyskalyr::lengthSquared(detail::toSk(d.normalDelta)) > normalEpsSq) {
+                if (cyskalyr::lengthSquared(d.positionDelta) > epsSq ||
+                    cyskalyr::lengthSquared(d.normalDelta) > normalEpsSq) {
                     dstMt.deltas.push_back(d);
                 }
             }

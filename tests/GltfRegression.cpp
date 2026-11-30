@@ -31,32 +31,34 @@ void check(bool condition, const char* expr, int line) {
 // The importer converts glTF data to Cyngine's frame once (kGltfFrame: metres to centimetres,
 // +Y up to +Z up, right- to left-handed). Expectations below are written in glTF terms and
 // converted the same way.
-cyprisme::Vec3 gltfPoint(float x, float y, float z) {
+cyskalyr::Vec3 gltfPoint(float x, float y, float z) {
     const cyskalyr::Vec3 p = cyskalyr::pointFromFrame(cyskalyr::kGltfFrame, cyskalyr::Vec3{x, y, z});
     return {p.x, p.y, p.z};
 }
 
-cyprisme::Vec3 gltfDirection(float x, float y, float z) {
+cyskalyr::Vec3 gltfDirection(float x, float y, float z) {
     const cyskalyr::Vec3 d = cyskalyr::directionFromFrame(cyskalyr::kGltfFrame, cyskalyr::Vec3{x, y, z});
     return {d.x, d.y, d.z};
 }
 
 /// The box of two glTF corners in Cyngine's frame: an axis changes sign, so corners are re-sorted.
-void gltfBox(const cyprisme::Vec3& lo, const cyprisme::Vec3& hi, cyprisme::Vec3& outMin,
-             cyprisme::Vec3& outMax) {
-    const cyprisme::Vec3 a = gltfPoint(lo.x, lo.y, lo.z);
-    const cyprisme::Vec3 b = gltfPoint(hi.x, hi.y, hi.z);
+void gltfBox(const cyskalyr::Vec3& lo, const cyskalyr::Vec3& hi, cyskalyr::Vec3& outMin,
+             cyskalyr::Vec3& outMax) {
+    const cyskalyr::Vec3 a = gltfPoint(lo.x, lo.y, lo.z);
+    const cyskalyr::Vec3 b = gltfPoint(hi.x, hi.y, hi.z);
     outMin = {std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)};
     outMax = {std::fmax(a.x, b.x), std::fmax(a.y, b.y), std::fmax(a.z, b.z)};
 }
 
 /// A glTF node matrix as the importer reports it: conjugated by the change of frame.
-bool sameAsGltfMatrix(const cyprisme::Mat4d& m, const cyskalyr::DMat4& gltf) {
+bool sameAsGltfMatrix(const cyskalyr::DMat4& m, const cyskalyr::DMat4& gltf) {
     const cyskalyr::DMat4 e = cyskalyr::matrixFromFrame(cyskalyr::kGltfFrame, gltf);
     const double expected[16] = {e.c0.x, e.c0.y, e.c0.z, e.c0.w, e.c1.x, e.c1.y, e.c1.z, e.c1.w,
                                  e.c2.x, e.c2.y, e.c2.z, e.c2.w, e.c3.x, e.c3.y, e.c3.z, e.c3.w};
+    const double actual[16] = {m.c0.x, m.c0.y, m.c0.z, m.c0.w, m.c1.x, m.c1.y, m.c1.z, m.c1.w,
+                               m.c2.x, m.c2.y, m.c2.z, m.c2.w, m.c3.x, m.c3.y, m.c3.z, m.c3.w};
     for (int i = 0; i < 16; ++i) {
-        if (!(std::fabs(m.m[i] - expected[i]) < 1e-9)) {
+        if (!(std::fabs(actual[i] - expected[i]) < 1e-9)) {
             return false;
         }
     }
@@ -77,7 +79,7 @@ void testProceduralGlbImportAndCook() {
     // Verify double-precision world transform preserved: glTF translation (10, 20, 30) m.
     CYPRISME_CHECK(sameAsGltfMatrix(imported.meshes[0].worldTransform,
                                     cyskalyr::DMat4::fromTranslation({10.0, 20.0, 30.0})));
-    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(3, 0) - 3000.0) < 1e-9);
+    CYPRISME_CHECK(std::fabs(imported.meshes[0].worldTransform.at(0, 3) - 3000.0) < 1e-9);
 
     // Verify material SurfaceFlags mapping (OPAQUE vs MASK+doubleSided)
     CYPRISME_CHECK(imported.mergedMesh.materials.size() == 2u);
@@ -97,14 +99,14 @@ void testProceduralGlbImportAndCook() {
     auto cookRes = cyprisme::cookMesh(imported.mergedMesh);
     CYPRISME_CHECK(cookRes.hasValue());
     const auto& asset = cookRes.value().asset;
-    cyprisme::Vec3 boxMin{}, boxMax{};
+    cyskalyr::Vec3 boxMin{}, boxMax{};
     gltfBox({10.0f, 20.0f, 30.0f}, {11.0f, 21.0f, 32.0f}, boxMin, boxMax);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.x - boxMin.x) < 0.1f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.y - boxMin.y) < 0.1f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.min.z - boxMin.z) < 0.1f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.max.x - boxMax.x) < 0.1f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.max.y - boxMax.y) < 0.1f);
-    CYPRISME_CHECK(std::fabs(asset.localAabb.max.z - boxMax.z) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.lower.x - boxMin.x) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.lower.y - boxMin.y) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.lower.z - boxMin.z) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.upper.x - boxMax.x) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.upper.y - boxMax.y) < 0.1f);
+    CYPRISME_CHECK(std::fabs(asset.localAabb.upper.z - boxMax.z) < 0.1f);
     CYPRISME_CHECK(asset.submeshes.size() == 2u);
     CYPRISME_CHECK(asset.totalResidentTriangles() == 4u);
 
@@ -219,32 +221,31 @@ bool nearF(float a, float b, float eps = 1e-4f) {
     return std::fabs(a - b) <= eps;
 }
 
-bool nearVec(const cyprisme::Vec3& v, float x, float y, float z, float eps = 1e-4f) {
+bool nearVec(const cyskalyr::Vec3& v, float x, float y, float z, float eps = 1e-4f) {
     return nearF(v.x, x, eps) && nearF(v.y, y, eps) && nearF(v.z, z, eps);
 }
 
-bool nearVec(const cyprisme::Vec3& v, const cyprisme::Vec3& e, float eps = 1e-4f) {
+bool nearVec(const cyskalyr::Vec3& v, const cyskalyr::Vec3& e, float eps = 1e-4f) {
     return nearVec(v, e.x, e.y, e.z, eps);
 }
 
 /// A position or a length vector given in glTF metres (tolerance 1e-4 m = 1e-2 cm).
-bool nearGltfPoint(const cyprisme::Vec3& v, float x, float y, float z, float epsMetres = 1e-4f) {
+bool nearGltfPoint(const cyskalyr::Vec3& v, float x, float y, float z, float epsMetres = 1e-4f) {
     return nearVec(v, gltfPoint(x, y, z), epsMetres * 100.0f);
 }
 
 /// A unit direction given in glTF axes.
-bool nearGltfDirection(const cyprisme::Vec3& v, float x, float y, float z, float eps = 1e-4f) {
+bool nearGltfDirection(const cyskalyr::Vec3& v, float x, float y, float z, float eps = 1e-4f) {
     return nearVec(v, gltfDirection(x, y, z), eps);
 }
 
-cyprisme::Vec3 faceNormal(const cyprisme::RawMesh& m, std::size_t tri) {
-    const cyprisme::Vec3 a = m.positions[m.indices[tri * 3u + 0u]];
-    const cyprisme::Vec3 b = m.positions[m.indices[tri * 3u + 1u]];
-    const cyprisme::Vec3 c = m.positions[m.indices[tri * 3u + 2u]];
-    const cyprisme::Vec3 e1{b.x - a.x, b.y - a.y, b.z - a.z};
-    const cyprisme::Vec3 e2{c.x - a.x, c.y - a.y, c.z - a.z};
-    return cyprisme::normalizeSafe(
-        {e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x});
+cyskalyr::Vec3 faceNormal(const cyprisme::RawMesh& m, std::size_t tri) {
+    const cyskalyr::Vec3 a = m.positions[m.indices[tri * 3u + 0u]];
+    const cyskalyr::Vec3 b = m.positions[m.indices[tri * 3u + 1u]];
+    const cyskalyr::Vec3 c = m.positions[m.indices[tri * 3u + 2u]];
+    const cyskalyr::Vec3 e1{b.x - a.x, b.y - a.y, b.z - a.z};
+    const cyskalyr::Vec3 e2{c.x - a.x, c.y - a.y, c.z - a.z};
+    return cyskalyr::normalizeOr({e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x}, cyskalyr::Vec3::up(), 1.0e-10f);
 }
 
 /// Parent translates, child scales non-uniformly: world = T(5,-3,2) * S(2,3,4).
@@ -275,27 +276,27 @@ void testNestedTranslatedScaledNode() {
                                     cyskalyr::DMat4::fromTranslation({5.0, -3.0, 2.0}) *
                                         cyskalyr::DMat4::fromScale({2.0, 3.0, 4.0})));
 
-    cyprisme::Vec3 mn = mm.positions[0];
-    cyprisme::Vec3 mx = mm.positions[0];
+    cyskalyr::Vec3 mn = mm.positions[0];
+    cyskalyr::Vec3 mx = mm.positions[0];
     for (const auto& p : mm.positions) {
         mn = {std::fmin(mn.x, p.x), std::fmin(mn.y, p.y), std::fmin(mn.z, p.z)};
         mx = {std::fmax(mx.x, p.x), std::fmax(mx.y, p.y), std::fmax(mx.z, p.z)};
     }
-    cyprisme::Vec3 expectMin{}, expectMax{};
+    cyskalyr::Vec3 expectMin{}, expectMax{};
     gltfBox({5.0f, -3.0f, 2.0f}, {7.0f, 0.0f, 6.0f}, expectMin, expectMax);
     CYPRISME_CHECK(nearVec(mn, expectMin, 1e-2f));
     CYPRISME_CHECK(nearVec(mx, expectMax, 1e-2f));
 
     // Normals use the inverse-transpose: they stay perpendicular to the scaled surface. The
     // triangle is re-wound with the change of handedness, so the face normal still points out.
-    const cyprisme::Vec3 fn = faceNormal(mm, 0);
+    const cyskalyr::Vec3 fn = faceNormal(mm, 0);
     CYPRISME_CHECK(nearGltfDirection(fn, 0.83205029f, 0.55470020f, 0.0f));
-    CYPRISME_CHECK(cyprisme::dot(fn, mm.normals[0]) > 0.9999f);
+    CYPRISME_CHECK(cyskalyr::dot(fn, mm.normals[0]) > 0.9999f);
     // Tangents use the linear part: in the surface plane, unit length; w flips with the change of
     // handedness so that the bitangent keeps following the UV v axis.
     CYPRISME_CHECK(mm.tangents.size() == 3u);
     if (mm.tangents.size() == 3u) {
-        const cyprisme::Vec4 t = mm.tangents[0];
+        const cyskalyr::Vec4 t = mm.tangents[0];
         CYPRISME_CHECK(nearF(t.x * fn.x + t.y * fn.y + t.z * fn.z, 0.0f));
         CYPRISME_CHECK(nearF(t.x * t.x + t.y * t.y + t.z * t.z, 1.0f));
         CYPRISME_CHECK(nearGltfDirection({t.x, t.y, t.z}, -0.55470020f, 0.83205029f, 0.0f));
@@ -315,8 +316,8 @@ void testNestedTranslatedScaledNode() {
     CYPRISME_CHECK(cookRes.hasValue());
     if (cookRes.hasValue()) {
         const auto& aabb = cookRes.value().asset.localAabb;
-        CYPRISME_CHECK(nearVec(aabb.min, expectMin, 0.1f));
-        CYPRISME_CHECK(nearVec(aabb.max, expectMax, 0.1f));
+        CYPRISME_CHECK(nearVec(aabb.lower, expectMin, 0.1f));
+        CYPRISME_CHECK(nearVec(aabb.upper, expectMax, 0.1f));
     }
 }
 
@@ -341,14 +342,14 @@ void testNegativeScaleNodeFlipsWinding() {
     CYPRISME_CHECK(nearGltfPoint(mm.positions[0], -1.0f, 0.0f, 0.0f));
     const float r = 0.70710678f;
     CYPRISME_CHECK(nearGltfDirection(mm.normals[0], -r, r, 0.0f));
-    const cyprisme::Vec3 fn = faceNormal(mm, 0);
-    CYPRISME_CHECK(cyprisme::dot(fn, mm.normals[0]) > 0.9999f);
+    const cyskalyr::Vec3 fn = faceNormal(mm, 0);
+    CYPRISME_CHECK(cyskalyr::dot(fn, mm.normals[0]) > 0.9999f);
     CYPRISME_CHECK(mm.indices[0] == 0u && mm.indices[1] == 1u && mm.indices[2] == 2u);
     CYPRISME_CHECK(mm.tangents[0].w == 1.0f);
     const auto& local = res.value().meshes[0].mesh;
     CYPRISME_CHECK(local.indices.size() == 3u && local.indices[1] == 2u);
     CYPRISME_CHECK(local.tangents.size() == 3u && local.tangents[0].w == -1.0f);
-    CYPRISME_CHECK(cyprisme::dot(faceNormal(local, 0), local.normals[0]) > 0.9999f);
+    CYPRISME_CHECK(cyskalyr::dot(faceNormal(local, 0), local.normals[0]) > 0.9999f);
 }
 
 /// glTF ignores the node transform of skinned meshes: the merged copy must stay in bind space.
@@ -434,21 +435,21 @@ void testDebugGlbRoundTrip() {
     }
     const auto& mm = back.value().mergedMesh;
     CYPRISME_CHECK(mm.indices.size() / 3u == asset.totalResidentTriangles());
-    cyprisme::Vec3 mn = mm.positions[0];
-    cyprisme::Vec3 mx = mm.positions[0];
+    cyskalyr::Vec3 mn = mm.positions[0];
+    cyskalyr::Vec3 mx = mm.positions[0];
     for (const auto& p : mm.positions) {
         mn = {std::fmin(mn.x, p.x), std::fmin(mn.y, p.y), std::fmin(mn.z, p.z)};
         mx = {std::fmax(mx.x, p.x), std::fmax(mx.y, p.y), std::fmax(mx.z, p.z)};
-        CYPRISME_CHECK(std::fabs(cyprisme::length(p) - 150.0f) < 0.1f);
+        CYPRISME_CHECK(std::fabs(cyskalyr::length(p) - 150.0f) < 0.1f);
     }
-    CYPRISME_CHECK(nearVec(mn, asset.localAabb.min, 0.01f));
-    CYPRISME_CHECK(nearVec(mx, asset.localAabb.max, 0.01f));
+    CYPRISME_CHECK(nearVec(mn, asset.localAabb.lower, 0.01f));
+    CYPRISME_CHECK(nearVec(mx, asset.localAabb.upper, 0.01f));
     for (std::size_t t = 0; t < mm.indices.size() / 3u; ++t) {
-        const cyprisme::Vec3 a = mm.positions[mm.indices[t * 3u]];
-        const cyprisme::Vec3 b = mm.positions[mm.indices[t * 3u + 1u]];
-        const cyprisme::Vec3 c = mm.positions[mm.indices[t * 3u + 2u]];
-        const cyprisme::Vec3 centroid{(a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f, (a.z + b.z + c.z) / 3.0f};
-        CYPRISME_CHECK(cyprisme::dot(cyprisme::cross(b - a, c - a), centroid) > 0.0f);
+        const cyskalyr::Vec3 a = mm.positions[mm.indices[t * 3u]];
+        const cyskalyr::Vec3 b = mm.positions[mm.indices[t * 3u + 1u]];
+        const cyskalyr::Vec3 c = mm.positions[mm.indices[t * 3u + 2u]];
+        const cyskalyr::Vec3 centroid{(a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f, (a.z + b.z + c.z) / 3.0f};
+        CYPRISME_CHECK(cyskalyr::dot(cyskalyr::cross(b - a, c - a), centroid) > 0.0f);
     }
 }
 

@@ -1,6 +1,6 @@
 #include "cyprisme/cook/DagBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -21,9 +21,9 @@ struct DagClusterRecord {
     u32 globalClusterId = 0;
     u32 createdByGroup = kInvalidId; // group whose simplification produced this cluster (kInvalidId for LOD0)
     u32 parentGroup = kInvalidId;    // group containing this cluster as a child
-    BoundingSphere creationSphere{};
+    cyskalyr::Sphere creationSphere{};
     float creationError = 0.0f;
-    BoundingSphere parentSphere{};
+    cyskalyr::Sphere parentSphere{};
     float parentError = std::numeric_limits<float>::max();
     u32 pageIndex = 0;
     u32 localMeshletIndex = 0;
@@ -34,14 +34,14 @@ struct DagGroupRecord {
     u32 lodLevel = 0;
     u32 materialIndex = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
-    BoundingSphere boundingSphere{};
+    cyskalyr::Sphere boundingSphere{};
     float groupError = 0.0f;
     std::vector<u32> childClusters;  // clusters at lodLevel grouped together
     std::vector<u32> parentClusters; // simplified clusters produced at lodLevel + 1
 };
 
-[[nodiscard]] BoundingSphere computeStrictEnclosingSphere(
-    const std::vector<BoundingSphere>& spheres, std::vector<float>& centers,
+[[nodiscard]] cyskalyr::Sphere computeStrictEnclosingSphere(
+    const std::vector<cyskalyr::Sphere>& spheres, std::vector<float>& centers,
     std::vector<float>& radii) noexcept {
     if (spheres.empty()) {
         return {};
@@ -62,10 +62,10 @@ struct DagGroupRecord {
     const meshopt_Bounds mb = meshopt_computeSphereBounds(
         centers.data(), spheres.size(), sizeof(float) * 3u, radii.data(), sizeof(float));
 
-    BoundingSphere out{{mb.center[0], mb.center[1], mb.center[2]}, mb.radius};
+    cyskalyr::Sphere out{{mb.center[0], mb.center[1], mb.center[2]}, mb.radius};
     // Guarantee mathematically strict containment of every child sphere (no float rounding shortfall)
     for (const auto& s : spheres) {
-        const float req = cyskalyr::length(detail::toSk(s.center) - detail::toSk(out.center)) + s.radius;
+        const float req = cyskalyr::length(s.center - out.center) + s.radius;
         if (req > out.radius) {
             out.radius = req;
         }
@@ -84,7 +84,7 @@ struct DagGroupRecord {
 
 /// Per-worker scratch reused across groups (no allocation proportional to the mesh vertex count).
 struct GroupScratch {
-    std::vector<BoundingSphere> childSpheres;
+    std::vector<cyskalyr::Sphere> childSpheres;
     std::vector<float> sphereCenters;
     std::vector<float> sphereRadii;
     std::vector<u32> mergedIndices;
@@ -99,7 +99,7 @@ struct GroupScratch {
 
 /// Result of simplifying one group; committed serially in group order (deterministic).
 struct GroupResult {
-    BoundingSphere sphere{};
+    cyskalyr::Sphere sphere{};
     bool progress = false;
     float groupError = 0.0f;
     std::vector<BuiltCluster> parents;
@@ -162,7 +162,7 @@ void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupS
                                       meshopt_SimplifySparse | meshopt_SimplifyRegularizeLight;
     const std::size_t simplifiedCount = meshopt_simplifyWithAttributes(
         s.simplified.data(), s.mergedIndices.data(), mergedCount, &mesh.positions[0].x,
-        mesh.positions.size(), sizeof(Vec3), ctx.attrFloatCount > 0u ? ctx.attrFloats : nullptr,
+        mesh.positions.size(), sizeof(cyskalyr::Vec3), ctx.attrFloatCount > 0u ? ctx.attrFloats : nullptr,
         ctx.attrFloatCount * sizeof(float), ctx.attrFloatCount > 0u ? ctx.attrWeights : nullptr,
         ctx.attrFloatCount, ctx.vertexLock, targetIndexCount, std::numeric_limits<float>::max(),
         simplifyOpts, &resultError);
@@ -187,7 +187,7 @@ void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupS
     const std::size_t localVertexCount = s.localToGlobal.size();
     s.localPositions.resize(localVertexCount * 3u);
     for (std::size_t l = 0; l < localVertexCount; ++l) {
-        const Vec3& p = mesh.positions[s.localToGlobal[l]];
+        const cyskalyr::Vec3& p = mesh.positions[s.localToGlobal[l]];
         s.localPositions[l * 3u + 0u] = p.x;
         s.localPositions[l * 3u + 1u] = p.y;
         s.localPositions[l * 3u + 2u] = p.z;
@@ -234,7 +234,6 @@ void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupS
         }
         pc.meshletTriangles.assign(tPtr, tPtr + rm.triangle_count * 3u);
         pc.boundingSphere = {{mb.center[0], mb.center[1], mb.center[2]}, mb.radius};
-        pc.normalCone.apex = {mb.cone_apex[0], mb.cone_apex[1], mb.cone_apex[2]};
         pc.normalCone.axis = {mb.cone_axis[0], mb.cone_axis[1], mb.cone_axis[2]};
         pc.normalCone.cutoff = mb.cone_cutoff;
         pc.geometricError = out.groupError;
@@ -263,7 +262,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
 
     // Position-only remap so seam vertices sharing the exact same 3D coordinate are treated as shared.
     std::vector<unsigned int> posRemap(vertexCount);
-    meshopt_generatePositionRemap(posRemap.data(), &mesh.positions[0].x, vertexCount, sizeof(Vec3));
+    meshopt_generatePositionRemap(posRemap.data(), &mesh.positions[0].x, vertexCount, sizeof(cyskalyr::Vec3));
 
     // Optional attribute buffer for attribute-aware simplification (normals + uv0)
     const bool hasNormals = !mesh.normals.empty();
@@ -684,9 +683,9 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
     }
 
     // Subtree cull spheres, bottom-up (a child's creating group always precedes the group).
-    std::vector<BoundingSphere> cullSpheres(groupCount);
+    std::vector<cyskalyr::Sphere> cullSpheres(groupCount);
     {
-        std::vector<BoundingSphere> spheres;
+        std::vector<cyskalyr::Sphere> spheres;
         std::vector<float> centers;
         std::vector<float> radii;
         for (std::size_t g = 0; g < groupCount; ++g) {

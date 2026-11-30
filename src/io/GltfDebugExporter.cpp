@@ -16,7 +16,7 @@
 #endif
 
 #include "cyprisme/io/GltfDebugExporter.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <cstring>
 #include <fstream>
@@ -36,8 +36,8 @@ void hashDebugColor(u32 id, float& r, float& g, float& b) noexcept {
 
 /// Cyngine's frame to glTF's, the one conversion of the exporter: positions by kGltfFrame (cm to
 /// m); the frames have opposite handedness, so each triangle is written with two corners swapped.
-[[nodiscard]] Vec3 toGltf(const Vec3& p) noexcept {
-    return detail::fromSk(cyskalyr::pointToFrame(cyskalyr::kGltfFrame, detail::toSk(p)));
+[[nodiscard]] cyskalyr::Vec3 toGltf(const cyskalyr::Vec3& p) noexcept {
+    return cyskalyr::pointToFrame(cyskalyr::kGltfFrame, p);
 }
 
 void pushTriangleToGltf(std::vector<u32>& dst, u32 a, u32 b, u32 c) {
@@ -57,18 +57,18 @@ void pushU32Le(std::vector<u8>& dst, u32 v) {
 
 Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
                                                const DebugGlbExportOptions& options) {
-    std::vector<Vec3> positions;
-    std::vector<Vec4> colors;
+    std::vector<cyskalyr::Vec3> positions;
+    std::vector<cyskalyr::Vec4> colors;
     std::vector<u32> indices;
-    Aabb3f bounds = Aabb3f::empty();
+    cyskalyr::Aabb bounds = cyskalyr::Aabb{};
 
-    auto appendProxy = [&](const ProxyMeshData& proxy, const Vec4& col) {
+    auto appendProxy = [&](const ProxyMeshData& proxy, const cyskalyr::Vec4& col) {
         if (proxy.empty()) {
             return;
         }
         const u32 base = static_cast<u32>(positions.size());
         for (const auto& p : proxy.positions) {
-            const Vec3 g = toGltf(p);
+            const cyskalyr::Vec3 g = toGltf(p);
             positions.push_back(g);
             colors.push_back(col);
             bounds.expand(g);
@@ -99,7 +99,7 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
                 const u32 base = static_cast<u32>(positions.size());
                 for (u32 v = 0; v < m.vertexCount; ++v) {
                     const u32 pv = page.meshletVertices[m.vertexOffset + v];
-                    const Vec3 p = toGltf(asset.decodePosition(page, pv));
+                    const cyskalyr::Vec3 p = toGltf(asset.decodePosition(page, pv));
                     positions.push_back(p);
                     colors.push_back({r, g, b, 1.0f});
                     bounds.expand(p);
@@ -131,8 +131,8 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
         return off;
     };
 
-    const std::size_t posBytes = positions.size() * sizeof(Vec3);
-    const std::size_t colBytes = colors.size() * sizeof(Vec4);
+    const std::size_t posBytes = positions.size() * sizeof(cyskalyr::Vec3);
+    const std::size_t colBytes = colors.size() * sizeof(cyskalyr::Vec4);
     const std::size_t idxBytes = indices.size() * sizeof(u32);
 
     const std::size_t posOff = appendAligned(positions.data(), posBytes);
@@ -169,12 +169,12 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
     accessors[0].buffer_view = &views[0];
     accessors[0].has_min = 1;
     accessors[0].has_max = 1;
-    accessors[0].min[0] = bounds.min.x;
-    accessors[0].min[1] = bounds.min.y;
-    accessors[0].min[2] = bounds.min.z;
-    accessors[0].max[0] = bounds.max.x;
-    accessors[0].max[1] = bounds.max.y;
-    accessors[0].max[2] = bounds.max.z;
+    accessors[0].min[0] = bounds.lower.x;
+    accessors[0].min[1] = bounds.lower.y;
+    accessors[0].min[2] = bounds.lower.z;
+    accessors[0].max[0] = bounds.upper.x;
+    accessors[0].max[1] = bounds.upper.y;
+    accessors[0].max[2] = bounds.upper.z;
 
     accessors[1].component_type = cgltf_component_type_r_32f;
     accessors[1].type = cgltf_type_vec4;

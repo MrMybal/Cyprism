@@ -21,7 +21,7 @@ int main() {
         for (cyprisme::u32 s = 0; s <= kSectors; ++s) {
             const float u = static_cast<float>(s) / static_cast<float>(kSectors);
             const float theta = u * 2.0f * kPi;
-            const cyprisme::Vec3 n{cyskalyr::cos(theta) * cyskalyr::sin(phi),
+            const cyskalyr::Vec3 n{cyskalyr::cos(theta) * cyskalyr::sin(phi),
                                    cyskalyr::sin(theta) * cyskalyr::sin(phi), cyskalyr::cos(phi)};
             raw.positions.push_back(n * 200.0f);
             raw.normals.push_back(n);

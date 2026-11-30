@@ -2,9 +2,15 @@
 
 #include "cyprisme/core/Status.h"
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Lwc.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec4.h>
 #include "cyprisme/runtime/Asset.h"
 
 #include <vector>
@@ -32,7 +38,7 @@ struct CollisionExtractOptions {
     bool fallbackToBaseIfProxyMissing = true;
     /// Optional LWC double-precision world transform to populate `worldPositions`.
     bool computeWorldPositions = false;
-    Mat4d worldTransform = Mat4d::identity();
+    cyskalyr::DMat4 worldTransform = cyskalyr::DMat4::identity();
 };
 
 struct ExtractedSubmeshRange {
@@ -43,14 +49,14 @@ struct ExtractedSubmeshRange {
 };
 
 struct ExtractedGeometry {
-    std::vector<Vec3> positions;
+    std::vector<cyskalyr::Vec3> positions;
     /// Populated only when `CollisionExtractOptions::computeWorldPositions == true`.
-    std::vector<WorldPos> worldPositions;
+    std::vector<cyskalyr::DVec3> worldPositions;
     std::vector<u32> indices;
     std::vector<u16> triangleMaterialIds;
     std::vector<SurfaceFlags> triangleFlags;
     std::vector<ExtractedSubmeshRange> submeshRanges;
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 };
 
 enum class VisibilitySourceMode : u8 {
@@ -75,22 +81,22 @@ struct VisibilityExtractOptions {
 struct AlphaTestTriangleUv {
     u32 triangleIndex = 0;
     u16 materialSlotId = 0;
-    Vec2 uv0{0.0f, 0.0f};
-    Vec2 uv1{0.0f, 0.0f};
-    Vec2 uv2{0.0f, 0.0f};
+    cyskalyr::Vec2 uv0{0.0f, 0.0f};
+    cyskalyr::Vec2 uv1{0.0f, 0.0f};
+    cyskalyr::Vec2 uv2{0.0f, 0.0f};
 };
 
 struct ExtractedVisibilityGeometry {
-    std::vector<Vec3> positions;
+    std::vector<cyskalyr::Vec3> positions;
     std::vector<u32> indices;
     std::vector<u16> triangleMaterialIds;
     std::vector<SurfaceFlags> triangleFlags;
     /// Populated ONLY for `AlphaTested` triangles when `includeAlphaTestUvs == true`.
     std::vector<AlphaTestTriangleUv> alphaTestTriangles;
     /// Populated when `includeFaceNormals == true` (1 unit normal per triangle).
-    std::vector<Vec3> faceNormals;
+    std::vector<cyskalyr::Vec3> faceNormals;
     std::vector<ExtractedSubmeshRange> submeshRanges;
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 };
 
 struct TriangleVisitOptions {
@@ -103,12 +109,12 @@ struct TriangleVisitOptions {
 };
 
 struct TriangleView {
-    Vec3 p0{0.0f, 0.0f, 0.0f};
-    Vec3 p1{0.0f, 0.0f, 0.0f};
-    Vec3 p2{0.0f, 0.0f, 0.0f};
-    Vec2 uv0{0.0f, 0.0f};
-    Vec2 uv1{0.0f, 0.0f};
-    Vec2 uv2{0.0f, 0.0f};
+    cyskalyr::Vec3 p0{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 p1{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 p2{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec2 uv0{0.0f, 0.0f};
+    cyskalyr::Vec2 uv1{0.0f, 0.0f};
+    cyskalyr::Vec2 uv2{0.0f, 0.0f};
     u16 materialSlotId = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
     bool hasUvs = false;

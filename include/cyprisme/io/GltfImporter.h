@@ -3,7 +3,11 @@
 #include "cyprisme/core/Memory.h"
 #include "cyprisme/core/Status.h"
 #include "cyprisme/cook/MeshCleaner.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 
 #include <string>
 #include <string_view>
@@ -20,7 +24,7 @@ struct GltfImportOptions {
 
 struct GltfImportedMesh {
     std::string name;
-    Mat4d worldTransform = Mat4d::identity();
+    cyskalyr::DMat4 worldTransform = cyskalyr::DMat4::identity();
     RawMesh mesh;
 };
 

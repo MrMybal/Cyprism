@@ -3,6 +3,7 @@
 #include "cyprisme/cook/Writer.h"
 
 #include <cyskalyr/core/Math.h>
+#include <cyskalyr/lwc/WorldCoords.h>
 
 #include <cstdio>
 
@@ -55,12 +56,12 @@ int main() {
 
     // Simulate camera approaching from 100 m to 5 m using LWC coordinates (world positions in cm,
     // the mesh 1000 km from the origin)
-    const cyprisme::WorldPos meshWorld{1.0e10, 0.0, 0.0};
+    const cyskalyr::DVec3 meshWorld{1.0e10, 0.0, 0.0};
     const double distances[] = {100.0, 40.0, 15.0, 5.0}; // metres, for the printout
     for (cyprisme::u64 frame = 1; frame <= 4; ++frame) {
-        const cyprisme::WorldPos camWorld{1.0e10, distances[frame - 1] * 100.0, 0.0};
+        const cyskalyr::DVec3 camWorld{1.0e10, distances[frame - 1] * 100.0, 0.0};
         cyprisme::DagViewParams view{};
-        view.cameraLocalPos = cyprisme::toCameraRelative(camWorld, meshWorld);
+        view.cameraLocalPos = cyskalyr::toCameraRelative(camWorld, meshWorld);
         view.projectionScale = 900.0f;
         view.maxErrorPixels = 1.5f;
         view.residentPageMask = streamer.residencyMask().data();

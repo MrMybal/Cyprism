@@ -227,14 +227,14 @@ void testCullKernelParity() {
         if (i % 79 == 11) b.boundingSphere.z = INFINITY;
         if (i % 73 == 13) b.normalCone.w = 1.0f;
     }
-    cyprisme::FrustumPlanes f{};
-    f.planes[0] = {0.9f, 0.0f, -0.43f, 4.0f};
-    f.planes[1] = {-0.9f, 0.0f, -0.43f, 4.0f};
-    f.planes[2] = {0.0f, 0.9f, -0.43f, 3.0f};
-    f.planes[3] = {0.0f, -0.9f, -0.43f, 3.0f};
-    f.planes[4] = {0.0f, 0.0f, -1.0f, -0.1f};
-    f.planes[5] = {0.0f, 0.0f, 1.0f, 60.0f};
-    const cyprisme::Vec3 cam{0.5f, -0.25f, 1.0f};
+    cyskalyr::Frustum f{};
+    f.planes[0] = {{0.9f, 0.0f, -0.43f}, 4.0f};
+    f.planes[1] = {{-0.9f, 0.0f, -0.43f}, 4.0f};
+    f.planes[2] = {{0.0f, 0.9f, -0.43f}, 3.0f};
+    f.planes[3] = {{0.0f, -0.9f, -0.43f}, 3.0f};
+    f.planes[4] = {{0.0f, 0.0f, -1.0f}, -0.1f};
+    f.planes[5] = {{0.0f, 0.0f, 1.0f}, 60.0f};
+    const cyskalyr::Vec3 cam{0.5f, -0.25f, 1.0f};
 
     const cyprisme::CpuBackend candidates[] = {
         cyprisme::CpuBackend::sse2, cyprisme::CpuBackend::avx2, cyprisme::CpuBackend::avx512,

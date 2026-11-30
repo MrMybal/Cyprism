@@ -1,8 +1,15 @@
 #pragma once
 
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 #include "cyprisme/quantize/Quantize.h"
 #include "cyprisme/shared/GpuMeshlet.h"
 #include "cyprisme/shared/GpuSkinning.h"
@@ -30,7 +37,7 @@ struct SubmeshRange {
     u32 firstTriangle = 0;
     u32 triangleCount = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 };
 
 enum class StreamingPageFlags : u32 {
@@ -86,8 +93,8 @@ struct MeshletPageData {
 struct SkeletonBone {
     std::string name;
     i32 parentIndex = -1;
-    Mat4 inverseBindMatrix = Mat4::identity();
-    Mat4 bindLocalMatrix = Mat4::identity();
+    cyskalyr::Mat4 inverseBindMatrix = cyskalyr::Mat4::identity();
+    cyskalyr::Mat4 bindLocalMatrix = cyskalyr::Mat4::identity();
 };
 
 struct SkeletalData {
@@ -100,8 +107,8 @@ struct SkeletalData {
 
 struct MorphTargetDelta {
     u32 vertexIndex = 0;
-    Vec3 positionDelta{0.0f, 0.0f, 0.0f};
-    Vec3 normalDelta{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 positionDelta{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 normalDelta{0.0f, 0.0f, 0.0f};
 };
 
 struct MorphTargetData {
@@ -130,13 +137,13 @@ struct MorphTargetData {
 };
 
 struct ProxyMeshData {
-    std::vector<Vec3> positions;
+    std::vector<cyskalyr::Vec3> positions;
     std::vector<u32> indices;
     std::vector<u16> triangleMaterialIds;
     std::vector<SurfaceFlags> triangleFlags;
     /// Optional UV0 stream aligned with `positions` (populated for AlphaTested visibility proxies).
-    std::vector<Vec2> uv0;
-    Aabb3f localAabb = Aabb3f::empty();
+    std::vector<cyskalyr::Vec2> uv0;
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 
     [[nodiscard]] bool empty() const noexcept {
         return positions.empty() || indices.empty();
@@ -149,7 +156,7 @@ struct RtClusterGroupRange {
     u32 meshletCount = 0;
     u32 pageIndex = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 };
 
 struct RtMetadata {
@@ -200,7 +207,7 @@ struct DagTraversalData {
     /// Per DAG group: sphere enclosing every meshlet bounding sphere reachable by opening the
     /// group (its children and, recursively, the groups that created them). Used to frustum cull
     /// whole subtrees.
-    std::vector<BoundingSphere> groupCullSpheres;
+    std::vector<cyskalyr::Sphere> groupCullSpheres;
     u32 rootNodeStart = 0;
 
     [[nodiscard]] bool empty() const noexcept {
@@ -213,8 +220,8 @@ struct CyprismeAsset {
     u16 formatMajor = 2;
     u16 formatMinor = 0;
     MeshFlags meshFlags = MeshFlags::None;
-    Aabb3f localAabb = Aabb3f::empty();
-    BoundingSphere boundingSphere{};
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
+    cyskalyr::Sphere boundingSphere{};
     QuantizationConfig quantization{};
     u32 maxMeshletVertices = 64;
     u32 maxMeshletTriangles = 64;
@@ -237,12 +244,12 @@ struct CyprismeAsset {
     ProxyMeshData visibilityProxy;
     std::vector<UserChunk> userChunks;
 
-    [[nodiscard]] Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     /// Batch version of `decodePosition` for vertices [0, out.size()) of `page` (bit-identical
     /// results, mode dispatch hoisted out of the loop). Missing vertices decode to zero.
-    void decodePositions(const MeshletPageData& page, std::span<Vec3> out) const noexcept;
-    [[nodiscard]] Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
-    [[nodiscard]] Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    void decodePositions(const MeshletPageData& page, std::span<cyskalyr::Vec3> out) const noexcept;
+    [[nodiscard]] cyskalyr::Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    [[nodiscard]] cyskalyr::Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     [[nodiscard]] const MeshletPageData* findResidentPage(u32 pageIndex) const noexcept;
     [[nodiscard]] const UserChunk* findUserChunk(u32 fourCC) const noexcept;
     [[nodiscard]] u64 totalResidentTriangles() const noexcept;

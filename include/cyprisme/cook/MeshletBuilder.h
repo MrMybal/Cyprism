@@ -35,9 +35,9 @@ struct BuiltCluster {
     std::vector<u32> meshletVertices;
     /// Local 8-bit triangle indices (3 * triangleCount).
     std::vector<u8> meshletTriangles;
-    BoundingSphere boundingSphere{};
-    NormalCone normalCone{};
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Sphere boundingSphere{};
+    cyskalyr::NormalCone normalCone{};
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
     float geometricError = 0.0f;
 };
 

@@ -1,12 +1,11 @@
 #include "cyprisme/runtime/DagSelector.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <limits>
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::toSk;
 
 namespace {
 
@@ -22,7 +21,7 @@ namespace {
 
 } // namespace
 
-float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricError,
+float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometricError,
                                   const DagViewParams& view) noexcept {
     if (geometricError <= 0.0f) {
         return 0.0f;
@@ -30,7 +29,7 @@ float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricE
     if (geometricError >= std::numeric_limits<float>::max() * 0.5f) {
         return std::numeric_limits<float>::max();
     }
-    const float centerDist = sk::length(toSk(sphere.center) - toSk(view.cameraLocalPos));
+    const float centerDist = sk::length(sphere.center - view.cameraLocalPos);
     const float surfDist = sk::max(centerDist - sphere.radius, view.nearDistance);
     return (geometricError / surfDist) * view.projectionScale;
 }
@@ -38,8 +37,8 @@ float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricE
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept {
     scratch.clear();
-    const sk::Frustum frustum = toSk(view.frustum);
-    const sk::Vec3 camera = toSk(view.cameraLocalPos);
+    const sk::Frustum frustum = view.frustum;
+    const sk::Vec3 camera = view.cameraLocalPos;
 
     // Non-DAG fallback: select all resident LOD0 meshlets
     if (asset.dagNodes.empty()) {
@@ -120,14 +119,14 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     // select a cluster iff its own error is acceptable (<= tau) AND its parent's error is too high
     // (> tau).
     const auto selfErrorAcceptable = [&](const gpu::GpuDagNode& node) noexcept {
-        const BoundingSphere selfSphere{
+        const cyskalyr::Sphere selfSphere{
             {node.boundingSphere.x, node.boundingSphere.y, node.boundingSphere.z},
             node.boundingSphere.w,
         };
         return computeProjectedErrorPixels(selfSphere, node.error, view) <= tau;
     };
     const auto parentErrorTooHigh = [&](const gpu::GpuDagNode& node) noexcept {
-        const BoundingSphere parentSphere{
+        const cyskalyr::Sphere parentSphere{
             {node.parentBoundingSphere.x, node.parentBoundingSphere.y, node.parentBoundingSphere.z},
             node.parentBoundingSphere.w,
         };
@@ -194,7 +193,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     while (!stack.empty()) {
         const u32 g = stack.back();
         stack.pop_back();
-        if (view.enableFrustumCull && !sk::overlaps(frustum, toSk(trav.groupCullSpheres[g]))) {
+        if (view.enableFrustumCull && !sk::overlaps(frustum, trav.groupCullSpheres[g])) {
             continue; // every meshlet below is outside the frustum
         }
         const auto& grp = asset.dagGroups[g];

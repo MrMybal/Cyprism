@@ -2,8 +2,15 @@
 
 #include "cyprisme/core/Status.h"
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 #include "cyprisme/runtime/Asset.h"
 
 #include <vector>
@@ -16,7 +23,7 @@ struct BlasGeometrySlice {
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
     u32 firstIndex = 0;
     u32 indexCount = 0;
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 
     [[nodiscard]] bool isOpaque() const noexcept {
         return hasFlag(surfaceFlags, SurfaceFlags::Opaque) &&
@@ -37,10 +44,10 @@ struct BlasBuildDesc {
     u32 sourceLodLevel = 0;
     bool allowUpdate = false;
     bool preferFastTrace = true;
-    Aabb3f localAabb = Aabb3f::empty();
-    std::vector<Vec3> positions;
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
+    std::vector<cyskalyr::Vec3> positions;
     /// UV0 aligned with `positions` (only with `BlasBuildOptions::includeUv0`).
-    std::vector<Vec2> uv0;
+    std::vector<cyskalyr::Vec2> uv0;
     std::vector<u32> indices;
     std::vector<BlasGeometrySlice> geometries;
 };
@@ -59,8 +66,8 @@ struct ClusterGroupBlasDesc {
     u32 totalVertices = 0;
     u32 totalTriangles = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
-    Aabb3f localAabb = Aabb3f::empty();
-    BoundingSphere boundingSphere{};
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
+    cyskalyr::Sphere boundingSphere{};
 };
 
 /// Individual cluster descriptor for Cluster Acceleration Structures (CLAS / Mega Geometry).
@@ -75,8 +82,8 @@ struct ClusterAccelerationDesc {
     u32 triangleCount = 0;
     SurfaceFlags surfaceFlags = SurfaceFlags::DefaultOpaque;
     PositionQuantizationMode positionMode = PositionQuantizationMode::Unorm16;
-    BoundingSphere boundingSphere{};
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Sphere boundingSphere{};
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
 };
 
 /// Metadata for dynamic BLAS `ALLOW_UPDATE` / fast refit (skeletal, cloth, morph targets).
@@ -87,7 +94,7 @@ struct DynamicBlasRefitDesc {
     u32 totalDynamicVertices = 0;
     u32 totalDynamicTriangles = 0;
     u32 meshletCount = 0;
-    Aabb3f conservativeBindAabb = Aabb3f::empty();
+    cyskalyr::Aabb conservativeBindAabb = cyskalyr::Aabb{};
 };
 
 /// Builds a position-only API-agnostic BLAS build descriptor for the chosen LOD level.

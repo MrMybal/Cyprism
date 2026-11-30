@@ -2,8 +2,15 @@
 
 #include "cyprisme/core/Status.h"
 #include "cyprisme/core/Types.h"
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 #include "cyprisme/runtime/Asset.h"
 
 #include <array>
@@ -19,12 +26,12 @@ struct RawSubmesh {
 
 /// Uncooked source geometry input to the Cyprisme cooking pipeline.
 struct RawMesh {
-    std::vector<Vec3> positions;
-    std::vector<Vec3> normals;
-    std::vector<Vec4> tangents;
-    std::vector<Vec2> uv0;
-    std::vector<Vec2> uv1;
-    std::vector<Vec4> colors;
+    std::vector<cyskalyr::Vec3> positions;
+    std::vector<cyskalyr::Vec3> normals;
+    std::vector<cyskalyr::Vec4> tangents;
+    std::vector<cyskalyr::Vec2> uv0;
+    std::vector<cyskalyr::Vec2> uv1;
+    std::vector<cyskalyr::Vec4> colors;
 
     std::vector<std::array<u16, 4>> skinBoneIndices;
     std::vector<std::array<float, 4>> skinBoneWeights;
@@ -69,8 +76,8 @@ struct CleanStats {
 
 struct CleanedMesh {
     RawMesh mesh;
-    Aabb3f localAabb = Aabb3f::empty();
-    BoundingSphere boundingSphere{};
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
+    cyskalyr::Sphere boundingSphere{};
     CleanStats stats{};
 };
 

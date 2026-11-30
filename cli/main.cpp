@@ -122,9 +122,9 @@ int cmdInspect(int argc, char** argv) {
     std::printf("  Format Version : %u.%u\n", a.formatMajor, a.formatMinor);
     std::printf("  Content Hash64 : 0x%016llx\n", static_cast<unsigned long long>(a.contentHash64));
     std::printf("  Local AABB     : min(%.3f, %.3f, %.3f) max(%.3f, %.3f, %.3f)\n",
-                a.localAabb.min.x, a.localAabb.min.y, a.localAabb.min.z,
-                a.localAabb.max.x, a.localAabb.max.y, a.localAabb.max.z);
-    std::printf("  BoundingSphere : center(%.3f, %.3f, %.3f) r=%.3f\n",
+                a.localAabb.lower.x, a.localAabb.lower.y, a.localAabb.lower.z,
+                a.localAabb.upper.x, a.localAabb.upper.y, a.localAabb.upper.z);
+    std::printf("  cyskalyr::Sphere : center(%.3f, %.3f, %.3f) r=%.3f\n",
                 a.boundingSphere.center.x, a.boundingSphere.center.y, a.boundingSphere.center.z,
                 a.boundingSphere.radius);
     std::printf("  Materials      : %zu\n", a.materials.size());

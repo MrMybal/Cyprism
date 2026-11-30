@@ -12,7 +12,7 @@ namespace {
 
 /// Measures, rasterizes and compacts the OMMs of one triangle list and appends them to `out`.
 /// Writes one index per triangle to `outTriangleOmm` (entry index into `out.entries`, or special).
-void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const Vec2* uvs,
+void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const cyskalyr::Vec2* uvs,
                             std::size_t vertexCount, const AlphaTextureView& tex, int states,
                             int maxLevel, float targetTexelEdge, OmmData& out,
                             i32* outTriangleOmm) {
@@ -25,7 +25,7 @@ void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const Ve
 
     const std::size_t measuredCount = meshopt_opacityMapMeasure(
         levels.data(), sources.data(), ommIndices.data(), indices, triCount * 3u, &uvs[0].x,
-        vertexCount, sizeof(Vec2), tex.width, tex.height, maxLevel, targetTexelEdge);
+        vertexCount, sizeof(cyskalyr::Vec2), tex.width, tex.height, maxLevel, targetTexelEdge);
 
     std::vector<unsigned int> offsets(measuredCount);
     std::size_t totalBytes = 0;

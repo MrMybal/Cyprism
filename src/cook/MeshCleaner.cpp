@@ -1,6 +1,6 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/ParallelFor.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 #include "meshoptimizer.h"
 
 #include <algorithm>
@@ -10,20 +10,21 @@
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::fromSk;
-using detail::toSk;
 
 namespace {
 
-[[nodiscard]] inline bool isFiniteVec2(const Vec2& v) noexcept {
+/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
+constexpr float kMinDirectionLength = 1.0e-10f;
+
+[[nodiscard]] inline bool isFiniteVec2(const cyskalyr::Vec2& v) noexcept {
     return sk::isFinite(v.x) && sk::isFinite(v.y);
 }
 
-[[nodiscard]] inline bool isFiniteVec3(const Vec3& v) noexcept {
+[[nodiscard]] inline bool isFiniteVec3(const cyskalyr::Vec3& v) noexcept {
     return sk::isFinite(v.x) && sk::isFinite(v.y) && sk::isFinite(v.z);
 }
 
-[[nodiscard]] inline bool isFiniteVec4(const Vec4& v) noexcept {
+[[nodiscard]] inline bool isFiniteVec4(const cyskalyr::Vec4& v) noexcept {
     return sk::isFinite(v.x) && sk::isFinite(v.y) && sk::isFinite(v.z) && sk::isFinite(v.w);
 }
 
@@ -70,7 +71,7 @@ void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
 /// a local vertex space numbered in global vertex order, with its triangles in global order, so
 /// every union and float accumulation happens in the same relative order as in a single call.
 /// A vertex belongs to one batch, so batches accumulate into disjoint entries.
-void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<Vec3>& accumT,
+void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskalyr::Vec3>& accumT,
                               std::vector<float>& accumSign) {
     const std::size_t indexCount = m.indices.size();
     const std::size_t vertexCount = m.positions.size();
@@ -78,8 +79,8 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<Vec3>& 
     const auto single = [&] {
         std::vector<float> corner(indexCount * 4u, 0.0f);
         meshopt_generateTangents(corner.data(), m.indices.data(), indexCount, &m.positions[0].x,
-                                 vertexCount, sizeof(Vec3), &m.normals[0].x, sizeof(Vec3),
-                                 &m.uv0[0].x, sizeof(Vec2), meshopt_TangentCompatible);
+                                 vertexCount, sizeof(cyskalyr::Vec3), &m.normals[0].x, sizeof(cyskalyr::Vec3),
+                                 &m.uv0[0].x, sizeof(cyskalyr::Vec2), meshopt_TangentCompatible);
         for (std::size_t c = 0; c < indexCount; ++c) {
             const u32 v = m.indices[c];
             accumT[v].x += corner[c * 4u + 0u];
@@ -278,8 +279,8 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<Vec3>& 
         const auto& tris = batchTris[bt];
         const auto& verts = batchVerts[bt];
         const std::size_t lv = verts.size();
-        std::vector<Vec3> pos(lv), nrm(lv);
-        std::vector<Vec2> uv(lv);
+        std::vector<cyskalyr::Vec3> pos(lv), nrm(lv);
+        std::vector<cyskalyr::Vec2> uv(lv);
         for (std::size_t l = 0; l < lv; ++l) {
             pos[l] = m.positions[verts[l]];
             nrm[l] = m.normals[verts[l]];
@@ -292,8 +293,8 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<Vec3>& 
             }
         }
         std::vector<float> out(idx.size() * 4u);
-        meshopt_generateTangents(out.data(), idx.data(), idx.size(), &pos[0].x, lv, sizeof(Vec3),
-                                 &nrm[0].x, sizeof(Vec3), &uv[0].x, sizeof(Vec2),
+        meshopt_generateTangents(out.data(), idx.data(), idx.size(), &pos[0].x, lv, sizeof(cyskalyr::Vec3),
+                                 &nrm[0].x, sizeof(cyskalyr::Vec3), &uv[0].x, sizeof(cyskalyr::Vec2),
                                  meshopt_TangentCompatible);
         for (std::size_t c = 0; c < idx.size(); ++c) {
             const u32 v = verts[idx[c]];
@@ -365,7 +366,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     // Sanitize non-finite optional attributes to deterministic defaults
     for (auto& n : work.normals) {
         if (!isFiniteVec3(n)) {
-            n = fromSk(detail::kUp);
+            n = cyskalyr::Vec3::up();
         }
     }
     for (auto& t : work.tangents) {
@@ -417,9 +418,9 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                 ++stats.removedInvalidTriangles;
                 continue;
             }
-            const Vec3& p0 = work.positions[i0];
-            const Vec3& p1 = work.positions[i1];
-            const Vec3& p2 = work.positions[i2];
+            const cyskalyr::Vec3& p0 = work.positions[i0];
+            const cyskalyr::Vec3& p1 = work.positions[i1];
+            const cyskalyr::Vec3& p2 = work.positions[i2];
             if (!isFiniteVec3(p0) || !isFiniteVec3(p1) || !isFiniteVec3(p2)) {
                 ++stats.removedInvalidTriangles;
                 continue;
@@ -429,8 +430,8 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                     ++stats.removedDegenerateTriangles;
                     continue;
                 }
-                const sk::Vec3 a = toSk(p0);
-                const float areaSq = sk::lengthSquared(sk::cross(toSk(p1) - a, toSk(p2) - a));
+                const sk::Vec3 a = p0;
+                const float areaSq = sk::lengthSquared(sk::cross(p1 - a, p2 - a));
                 if (!sk::isFinite(areaSq) || areaSq <= settings.degenerateAreaEpsilon) {
                     ++stats.removedDegenerateTriangles;
                     continue;
@@ -457,31 +458,31 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
 
     // Generate deterministic area-weighted normals if missing
     if (work.normals.empty() && settings.generateMissingNormals) {
-        work.normals.assign(work.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+        work.normals.assign(work.positions.size(), cyskalyr::Vec3{0.0f, 0.0f, 0.0f});
         for (std::size_t i = 0; i < work.indices.size(); i += 3u) {
             const u32 i0 = work.indices[i + 0u];
             const u32 i1 = work.indices[i + 1u];
             const u32 i2 = work.indices[i + 2u];
-            const sk::Vec3 a = toSk(work.positions[i0]);
-            const Vec3 fn = fromSk(sk::cross(toSk(work.positions[i1]) - a, toSk(work.positions[i2]) - a));
+            const sk::Vec3 a = work.positions[i0];
+            const cyskalyr::Vec3 fn = sk::cross(work.positions[i1] - a, work.positions[i2] - a);
             work.normals[i0] += fn;
             work.normals[i1] += fn;
             work.normals[i2] += fn;
         }
         for (auto& n : work.normals) {
-            n = detail::normalizeOr(n, detail::kUp);
+            n = cyskalyr::normalizeOr(n, cyskalyr::Vec3::up(), kMinDirectionLength);
         }
         stats.generatedNormals = true;
     } else {
         for (auto& n : work.normals) {
-            n = detail::normalizeOr(n, detail::kUp);
+            n = cyskalyr::normalizeOr(n, cyskalyr::Vec3::up(), kMinDirectionLength);
         }
     }
 
     // Generate MikkTSpace-compatible tangents if missing and UV0 + normals are present
     if (work.tangents.empty() && settings.generateMissingTangents && !work.normals.empty() &&
         !work.uv0.empty()) {
-        std::vector<Vec3> accumT(work.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+        std::vector<cyskalyr::Vec3> accumT(work.positions.size(), cyskalyr::Vec3{0.0f, 0.0f, 0.0f});
         std::vector<float> accumSign(work.positions.size(), 0.0f);
         accumulateVertexTangents(work, cookdetail::resolveWorkerCount(settings.workerThreadCount),
                                  accumT, accumSign);
@@ -492,15 +493,15 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                                 [&](std::size_t chunk, u32) {
         const std::size_t vEnd = std::min(work.positions.size(), (chunk + 1u) * kFinalizeChunk);
         for (std::size_t v = chunk * kFinalizeChunk; v < vEnd; ++v) {
-            const sk::Vec3 n = toSk(work.normals[v]);
-            const sk::Vec3 t = toSk(accumT[v]);
+            const sk::Vec3 n = work.normals[v];
+            const sk::Vec3 t = accumT[v];
             // Gram-Schmidt orthogonalize against normal
             const sk::Vec3 tOrtho = t - n * sk::dot(n, t);
             const sk::Vec3 helper = (sk::abs(n.x) < 0.9f) ? sk::Vec3{1.0f, 0.0f, 0.0f}
                                                           : sk::Vec3{0.0f, 1.0f, 0.0f};
             const sk::Vec3 fallback = sk::normalizeOr(sk::cross(n, helper), sk::Vec3{1.0f, 0.0f, 0.0f},
-                                                      detail::kMinDirectionLength);
-            const Vec3 tUnit = fromSk(sk::normalizeOr(tOrtho, fallback, detail::kMinDirectionLength));
+                                                      kMinDirectionLength);
+            const cyskalyr::Vec3 tUnit = sk::normalizeOr(tOrtho, fallback, kMinDirectionLength);
             const float sign = (accumSign[v] < 0.0f) ? -1.0f : 1.0f;
             work.tangents[v] = {tUnit.x, tUnit.y, tUnit.z, sign};
         }
@@ -549,17 +550,17 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     std::size_t weldUnique = 0;
     if (settings.weldVertices && work.morphTargets.empty()) {
         std::vector<meshopt_Stream> streams;
-        streams.push_back({work.positions.data(), sizeof(Vec3), sizeof(Vec3)});
+        streams.push_back({work.positions.data(), sizeof(cyskalyr::Vec3), sizeof(cyskalyr::Vec3)});
         if (!work.normals.empty())
-            streams.push_back({work.normals.data(), sizeof(Vec3), sizeof(Vec3)});
+            streams.push_back({work.normals.data(), sizeof(cyskalyr::Vec3), sizeof(cyskalyr::Vec3)});
         if (!work.tangents.empty())
-            streams.push_back({work.tangents.data(), sizeof(Vec4), sizeof(Vec4)});
+            streams.push_back({work.tangents.data(), sizeof(cyskalyr::Vec4), sizeof(cyskalyr::Vec4)});
         if (!work.uv0.empty())
-            streams.push_back({work.uv0.data(), sizeof(Vec2), sizeof(Vec2)});
+            streams.push_back({work.uv0.data(), sizeof(cyskalyr::Vec2), sizeof(cyskalyr::Vec2)});
         if (!work.uv1.empty())
-            streams.push_back({work.uv1.data(), sizeof(Vec2), sizeof(Vec2)});
+            streams.push_back({work.uv1.data(), sizeof(cyskalyr::Vec2), sizeof(cyskalyr::Vec2)});
         if (!work.colors.empty())
-            streams.push_back({work.colors.data(), sizeof(Vec4), sizeof(Vec4)});
+            streams.push_back({work.colors.data(), sizeof(cyskalyr::Vec4), sizeof(cyskalyr::Vec4)});
         if (!work.skinBoneIndices.empty()) {
             streams.push_back(
                 {work.skinBoneIndices.data(), sizeof(std::array<u16, 4>), sizeof(std::array<u16, 4>)});
@@ -592,7 +593,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                 std::vector<u32> overdraw(subIdx.size());
                 meshopt_optimizeOverdraw(overdraw.data(), vcache.data(), vcache.size(),
                                          &work.positions[0].x, work.positions.size(),
-                                         sizeof(Vec3), 1.05f);
+                                         sizeof(cyskalyr::Vec3), 1.05f);
                 std::copy(overdraw.begin(), overdraw.end(), work.indices.begin() + sm.firstIndex);
             }
         }
@@ -618,14 +619,14 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     }
 
     // Compute local AABB and bounding sphere
-    Aabb3f localAabb = Aabb3f::empty();
+    cyskalyr::Aabb localAabb = cyskalyr::Aabb{};
     for (const auto& p : work.positions) {
         localAabb.expand(p);
     }
     const meshopt_Bounds sphereBounds =
-        meshopt_computeSphereBounds(&work.positions[0].x, work.positions.size(), sizeof(Vec3),
+        meshopt_computeSphereBounds(&work.positions[0].x, work.positions.size(), sizeof(cyskalyr::Vec3),
                                     nullptr, 0);
-    BoundingSphere sphere{
+    cyskalyr::Sphere sphere{
         {sphereBounds.center[0], sphereBounds.center[1], sphereBounds.center[2]},
         sphereBounds.radius,
     };

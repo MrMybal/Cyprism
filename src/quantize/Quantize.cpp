@@ -1,22 +1,23 @@
 #include "cyprisme/quantize/Quantize.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <numeric>
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::fromSk;
-using detail::toSk;
 
 namespace {
+
+/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
+constexpr float kMinDirectionLength = 1.0e-10f;
 
 /// An axis of the bounds shorter than this (cm) is not scaled.
 constexpr float kMinQuantizationExtent = 1.0e-10f;
 
 /// Unit vectors that cannot be normalised (zero, NaN, infinite) are stored as +Z.
-[[nodiscard]] inline sk::Vec3 unitOrUp(const Vec3& v) noexcept {
-    return sk::normalizeOr(toSk(v), sk::Vec3{0.0f, 0.0f, 1.0f}, detail::kMinDirectionLength);
+[[nodiscard]] inline sk::Vec3 unitOrUp(const cyskalyr::Vec3& v) noexcept {
+    return sk::normalizeOr(v, sk::Vec3{0.0f, 0.0f, 1.0f}, kMinDirectionLength);
 }
 
 /// [0, 1], every non-finite value (NaN and the infinities) mapped to 0 as before.
@@ -84,7 +85,7 @@ template <typename UInt, std::uint32_t MaxSum>
 
 } // namespace
 
-QuantizationConfig QuantizationConfig::fromAabb(const Aabb3f& box,
+QuantizationConfig QuantizationConfig::fromAabb(const cyskalyr::Aabb& box,
                                                 PositionQuantizationMode mode) noexcept {
     QuantizationConfig cfg{};
     cfg.positionMode = mode;
@@ -93,8 +94,8 @@ QuantizationConfig QuantizationConfig::fromAabb(const Aabb3f& box,
         cfg.scale = {1.0f, 1.0f, 1.0f};
         return cfg;
     }
-    cfg.origin = box.min;
-    const Vec3 ext = box.extent();
+    cfg.origin = box.lower;
+    const cyskalyr::Vec3 ext = box.size();
     cfg.scale = {
         ext.x > kMinQuantizationExtent ? ext.x : 1.0f,
         ext.y > kMinQuantizationExtent ? ext.y : 1.0f,
@@ -103,7 +104,7 @@ QuantizationConfig QuantizationConfig::fromAabb(const Aabb3f& box,
     return cfg;
 }
 
-QuantizedPos16 quantizePosition16(const Vec3& pos, const QuantizationConfig& cfg) noexcept {
+QuantizedPos16 quantizePosition16(const cyskalyr::Vec3& pos, const QuantizationConfig& cfg) noexcept {
     constexpr std::uint32_t kMax16 = 65535u;
     QuantizedPos16 q{};
     q.x = static_cast<std::uint16_t>(quantizeAxis(pos.x, cfg.origin.x, cfg.scale.x, kMax16));
@@ -113,7 +114,7 @@ QuantizedPos16 quantizePosition16(const Vec3& pos, const QuantizationConfig& cfg
     return q;
 }
 
-Vec3 dequantizePosition16(const QuantizedPos16& q, const QuantizationConfig& cfg) noexcept {
+cyskalyr::Vec3 dequantizePosition16(const QuantizedPos16& q, const QuantizationConfig& cfg) noexcept {
     constexpr std::uint32_t kMax16 = 65535u;
     return {
         dequantizeAxis(q.x, cfg.origin.x, cfg.scale.x, kMax16),
@@ -122,7 +123,7 @@ Vec3 dequantizePosition16(const QuantizedPos16& q, const QuantizationConfig& cfg
     };
 }
 
-std::uint64_t quantizePosition21(const Vec3& pos, const QuantizationConfig& cfg) noexcept {
+std::uint64_t quantizePosition21(const cyskalyr::Vec3& pos, const QuantizationConfig& cfg) noexcept {
     constexpr std::uint32_t kMax21 = (1u << 21u) - 1u;
     const std::uint64_t qx = quantizeAxis(pos.x, cfg.origin.x, cfg.scale.x, kMax21);
     const std::uint64_t qy = quantizeAxis(pos.y, cfg.origin.y, cfg.scale.y, kMax21);
@@ -130,7 +131,7 @@ std::uint64_t quantizePosition21(const Vec3& pos, const QuantizationConfig& cfg)
     return (qx & 0x1FFFFFull) | ((qy & 0x1FFFFFull) << 21u) | ((qz & 0x1FFFFFull) << 42u);
 }
 
-Vec3 dequantizePosition21(std::uint64_t packed, const QuantizationConfig& cfg) noexcept {
+cyskalyr::Vec3 dequantizePosition21(std::uint64_t packed, const QuantizationConfig& cfg) noexcept {
     constexpr std::uint32_t kMax21 = (1u << 21u) - 1u;
     const auto qx = static_cast<std::uint32_t>(packed & 0x1FFFFFull);
     const auto qy = static_cast<std::uint32_t>((packed >> 21u) & 0x1FFFFFull);
@@ -142,27 +143,27 @@ Vec3 dequantizePosition21(std::uint64_t packed, const QuantizationConfig& cfg) n
     };
 }
 
-OctahedralNormal16 encodeOctahedralNormal(const Vec3& unitNormal) noexcept {
+OctahedralNormal16 encodeOctahedralNormal(const cyskalyr::Vec3& unitNormal) noexcept {
     // CySkalyr's octahedral SNORM16 pair, x in the low 16 bits: OctahedralNormal16's layout.
     const std::uint32_t packed = sk::packOctSnorm16(unitOrUp(unitNormal));
     return {static_cast<std::int16_t>(packed & 0xFFFFu), static_cast<std::int16_t>(packed >> 16u)};
 }
 
-Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept {
+cyskalyr::Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept {
     const std::uint32_t packed =
         static_cast<std::uint32_t>(static_cast<std::uint16_t>(encoded.x)) |
         (static_cast<std::uint32_t>(static_cast<std::uint16_t>(encoded.y)) << 16u);
-    return fromSk(sk::unpackOctSnorm16(packed));
+    return sk::unpackOctSnorm16(packed);
 }
 
-OctahedralNormal16 encodeOctahedralTangent(const Vec3& unitTangent, float sign,
+OctahedralNormal16 encodeOctahedralTangent(const cyskalyr::Vec3& unitTangent, float sign,
                                            std::uint16_t& outSignBit) noexcept {
     outSignBit = (sign < 0.0f) ? 1u : 0u;
     return encodeOctahedralNormal(unitTangent);
 }
 
-Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded, std::uint16_t signBit) noexcept {
-    const Vec3 t = decodeOctahedralNormal(encoded);
+cyskalyr::Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded, std::uint16_t signBit) noexcept {
+    const cyskalyr::Vec3 t = decodeOctahedralNormal(encoded);
     return {t.x, t.y, t.z, (signBit & 1u) ? -1.0f : 1.0f};
 }
 
@@ -182,7 +183,7 @@ float unorm16ToFloat(std::uint16_t value) noexcept {
     return sk::unpackUnorm16(value);
 }
 
-std::uint32_t packColorRgba8(const Vec4& rgba) noexcept {
+std::uint32_t packColorRgba8(const cyskalyr::Vec4& rgba) noexcept {
     const std::uint32_t r = sk::packUnorm8(finiteSaturate(rgba.x));
     const std::uint32_t g = sk::packUnorm8(finiteSaturate(rgba.y));
     const std::uint32_t b = sk::packUnorm8(finiteSaturate(rgba.z));
@@ -190,7 +191,7 @@ std::uint32_t packColorRgba8(const Vec4& rgba) noexcept {
     return r | (g << 8u) | (b << 16u) | (a << 24u);
 }
 
-Vec4 unpackColorRgba8(std::uint32_t packed) noexcept {
+cyskalyr::Vec4 unpackColorRgba8(std::uint32_t packed) noexcept {
     return {
         sk::unpackUnorm8(static_cast<std::uint8_t>(packed & 0xFFu)),
         sk::unpackUnorm8(static_cast<std::uint8_t>((packed >> 8u) & 0xFFu)),

@@ -43,14 +43,14 @@ cyprisme::RawMesh makeMultiMaterialScene() {
     };
 
     auto appendMesh = [&](const cyprisme::RawMesh& src, cyprisme::u32 matIdx,
-                          const cyprisme::Vec3& offset) {
+                          const cyskalyr::Vec3& offset) {
         const cyprisme::u32 baseV = static_cast<cyprisme::u32>(combined.positions.size());
         const cyprisme::u32 firstI = static_cast<cyprisme::u32>(combined.indices.size());
         for (std::size_t i = 0; i < src.positions.size(); ++i) {
             combined.positions.push_back(src.positions[i] + offset);
             combined.normals.push_back(i < src.normals.size() ? src.normals[i]
-                                                              : cyprisme::Vec3{0.0f, 0.0f, 1.0f});
-            combined.uv0.push_back(i < src.uv0.size() ? src.uv0[i] : cyprisme::Vec2{0.0f, 0.0f});
+                                                              : cyskalyr::Vec3{0.0f, 0.0f, 1.0f});
+            combined.uv0.push_back(i < src.uv0.size() ? src.uv0[i] : cyskalyr::Vec2{0.0f, 0.0f});
         }
         for (cyprisme::u32 idx : src.indices) {
             combined.indices.push_back(baseV + idx);
@@ -158,7 +158,7 @@ void testRtDescriptorsAndExtraction() {
     colOpts.weldClusterSeams = true;
     colOpts.weldEpsilon = 0.1f;
     colOpts.computeWorldPositions = true;
-    colOpts.worldTransform = cyprisme::Mat4d::translation({1.0e11, 5.0e9, -2.0e10}); // LWC 1 million km!
+    colOpts.worldTransform = cyskalyr::DMat4::fromTranslation({1.0e11, 5.0e9, -2.0e10}); // LWC 1 million km!
 
     auto colBaseRes = cyprisme::extractCollisionSource(asset, colOpts);
     CYPRISME_CHECK(colBaseRes.hasValue());

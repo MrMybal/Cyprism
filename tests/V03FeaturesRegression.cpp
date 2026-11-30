@@ -198,10 +198,10 @@ void testZeroCopyPageDecodeAndStreaming() {
         }
 
         // Batch position decode is bit-identical to the per-vertex path.
-        std::vector<cyprisme::Vec3> batch(ref->vertexCount);
+        std::vector<cyskalyr::Vec3> batch(ref->vertexCount);
         asset.decodePositions(*ref, batch);
         for (cyprisme::u32 v = 0; v < ref->vertexCount; ++v) {
-            const cyprisme::Vec3 one = asset.decodePosition(*ref, v);
+            const cyskalyr::Vec3 one = asset.decodePosition(*ref, v);
             CYPRISME_CHECK(std::memcmp(&one, &batch[v], sizeof(one)) == 0);
         }
     }

@@ -1,7 +1,14 @@
 #pragma once
 
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Vectors.h"
+#include <cyskalyr/geom/Aabb.h>
+#include <cyskalyr/geom/Frustum.h>
+#include <cyskalyr/geom/NormalCone.h>
+#include <cyskalyr/geom/Sphere.h>
+#include <cyskalyr/linear/Mat4.h>
+#include <cyskalyr/linear/Quat.h>
+#include <cyskalyr/linear/Vec2.h>
+#include <cyskalyr/linear/Vec3.h>
+#include <cyskalyr/linear/Vec4.h>
 #include <array>
 #include <cstdint>
 
@@ -17,11 +24,11 @@ struct QuantizationConfig {
     PositionQuantizationMode positionMode = PositionQuantizationMode::Unorm16;
     std::uint8_t uvUseFloat16 = 1;
     std::uint8_t reserved[2]{};
-    Vec3 origin{0.0f, 0.0f, 0.0f};
-    Vec3 scale{1.0f, 1.0f, 1.0f};
+    cyskalyr::Vec3 origin{0.0f, 0.0f, 0.0f};
+    cyskalyr::Vec3 scale{1.0f, 1.0f, 1.0f};
 
     [[nodiscard]] static QuantizationConfig fromAabb(
-        const Aabb3f& box, PositionQuantizationMode mode = PositionQuantizationMode::Unorm16) noexcept;
+        const cyskalyr::Aabb& box, PositionQuantizationMode mode = PositionQuantizationMode::Unorm16) noexcept;
 };
 
 struct QuantizedPos16 {
@@ -37,25 +44,25 @@ struct OctahedralNormal16 {
 };
 
 /// Quantize a position into 16-bit unsigned normalized coordinates relative to `cfg` (origin + scale).
-[[nodiscard]] QuantizedPos16 quantizePosition16(const Vec3& pos,
+[[nodiscard]] QuantizedPos16 quantizePosition16(const cyskalyr::Vec3& pos,
                                                 const QuantizationConfig& cfg) noexcept;
-[[nodiscard]] Vec3 dequantizePosition16(const QuantizedPos16& q,
+[[nodiscard]] cyskalyr::Vec3 dequantizePosition16(const QuantizedPos16& q,
                                         const QuantizationConfig& cfg) noexcept;
 
 /// Quantize a position into 21-bit per axis packed into a single uint64_t (bits [0..20]=x, [21..41]=y, [42..62]=z).
-[[nodiscard]] std::uint64_t quantizePosition21(const Vec3& pos,
+[[nodiscard]] std::uint64_t quantizePosition21(const cyskalyr::Vec3& pos,
                                                const QuantizationConfig& cfg) noexcept;
-[[nodiscard]] Vec3 dequantizePosition21(std::uint64_t packed,
+[[nodiscard]] cyskalyr::Vec3 dequantizePosition21(std::uint64_t packed,
                                         const QuantizationConfig& cfg) noexcept;
 
 /// Octahedral unit-vector encoding/decoding in SNORM16x2 (deterministic, <= 0.0001 max angular error).
-[[nodiscard]] OctahedralNormal16 encodeOctahedralNormal(const Vec3& unitNormal) noexcept;
-[[nodiscard]] Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept;
+[[nodiscard]] OctahedralNormal16 encodeOctahedralNormal(const cyskalyr::Vec3& unitNormal) noexcept;
+[[nodiscard]] cyskalyr::Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept;
 
 /// Octahedral tangent encoding with bitangent sign (+/-1) stored in bit 0 of signOut (or packed).
-[[nodiscard]] OctahedralNormal16 encodeOctahedralTangent(const Vec3& unitTangent, float sign,
+[[nodiscard]] OctahedralNormal16 encodeOctahedralTangent(const cyskalyr::Vec3& unitTangent, float sign,
                                                          std::uint16_t& outSignBit) noexcept;
-[[nodiscard]] Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded,
+[[nodiscard]] cyskalyr::Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded,
                                            std::uint16_t signBit) noexcept;
 
 /// IEEE-754 binary16 (fp16) conversion helpers (deterministic, denormals flushed to zero).
@@ -67,8 +74,8 @@ struct OctahedralNormal16 {
 [[nodiscard]] float unorm16ToFloat(std::uint16_t value) noexcept;
 
 /// RGBA8 UNORM packing/unpacking.
-[[nodiscard]] std::uint32_t packColorRgba8(const Vec4& rgba) noexcept;
-[[nodiscard]] Vec4 unpackColorRgba8(std::uint32_t packed) noexcept;
+[[nodiscard]] std::uint32_t packColorRgba8(const cyskalyr::Vec4& rgba) noexcept;
+[[nodiscard]] cyskalyr::Vec4 unpackColorRgba8(std::uint32_t packed) noexcept;
 
 /// Quantizes 4 bone weights to uint8_t such that their sum is EXACTLY 255 (largest-remainder method).
 [[nodiscard]] std::array<std::uint8_t, 4> quantizeSkinWeights8(

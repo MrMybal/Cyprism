@@ -1,5 +1,5 @@
 #include "cyprisme/runtime/DynamicRefit.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 #include "simd/SimdDispatch.h"
 
 #include <algorithm>
@@ -8,12 +8,10 @@
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::fromSk;
-using detail::toSk;
 
 void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& page,
-                          std::span<const Mat4> boneSkinMatrices,
-                          std::span<Vec3> outPositions) noexcept {
+                          std::span<const cyskalyr::Mat4> boneSkinMatrices,
+                          std::span<cyskalyr::Vec3> outPositions) noexcept {
     const std::size_t count = std::min<std::size_t>(page.vertexCount, outPositions.size());
     const bool hasSkin = page.hasSkinning && page.skinWeights.size() >= count &&
                          !boneSkinMatrices.empty();
@@ -24,10 +22,10 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
         return;
     }
 
-    const Mat4* bones = boneSkinMatrices.data();
+    const cyskalyr::Mat4* bones = boneSkinMatrices.data();
     const std::size_t boneCount = boneSkinMatrices.size();
     for (std::size_t v = 0; v < count; ++v) {
-        const Vec3 basePos = outPositions[v];
+        const cyskalyr::Vec3 basePos = outPositions[v];
         const auto& sw = page.skinWeights[v];
         const u16 bi[4] = {
             static_cast<u16>(sw.boneIndices01 & 0xFFFFu),
@@ -38,7 +36,7 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
         const u32 wq[4] = {sw.weights01 & 0xFFFFu, (sw.weights01 >> 16u) & 0xFFFFu,
                            sw.weights23 & 0xFFFFu, (sw.weights23 >> 16u) & 0xFFFFu};
 
-        Vec3 skinned{0.0f, 0.0f, 0.0f};
+        cyskalyr::Vec3 skinned{0.0f, 0.0f, 0.0f};
         float totalW = 0.0f;
         for (int k = 0; k < 4; ++k) {
             if (wq[k] == 0u) {
@@ -46,8 +44,8 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
             }
             const float w = static_cast<float>(wq[k]) / 65535.0f;
             const u16 boneIdx = bi[k];
-            const Vec3 tp = (boneIdx < boneCount)
-                                ? fromSk(sk::transformPoint(toSk(bones[boneIdx]), toSk(basePos)))
+            const cyskalyr::Vec3 tp = (boneIdx < boneCount)
+                                ? sk::transformPoint(bones[boneIdx], basePos)
                                 : basePos;
             skinned += tp * w;
             totalW += w;
@@ -57,7 +55,7 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
 }
 
 void applyMorphTargets(std::span<const MorphTargetData> morphTargets,
-                       std::span<const float> weights, std::span<Vec3> positions) noexcept {
+                       std::span<const float> weights, std::span<cyskalyr::Vec3> positions) noexcept {
     const std::size_t count = std::min(morphTargets.size(), weights.size());
     for (std::size_t i = 0; i < count; ++i) {
         const float w = weights[i];
@@ -74,10 +72,10 @@ void applyMorphTargets(std::span<const MorphTargetData> morphTargets,
 
 void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
                            std::span<const float> weights, u32 pageIndex,
-                           std::span<Vec3> positions) noexcept {
+                           std::span<cyskalyr::Vec3> positions) noexcept {
     const std::size_t count = std::min(morphTargets.size(), weights.size());
     const std::size_t vertexCount = positions.size();
-    Vec3* const out = positions.data();
+    cyskalyr::Vec3* const out = positions.data();
     for (std::size_t i = 0; i < count; ++i) {
         const float w = weights[i];
         if (w == 0.0f || !sk::isFinite(w)) {
@@ -175,9 +173,9 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
 
 } // namespace
 
-void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> deformedPositions,
+void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,
-                        std::span<Aabb3f> outAabbs, DynamicRefitScratch& scratch,
+                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
                         CpuBackend backend, bool recomputeNormalCones) noexcept {
     const auto kernels = simd::getKernelTable(backend);
     const std::size_t meshletCount = page.meshlets.size();
@@ -198,7 +196,7 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
         for (std::size_t v = 0; v < vc; ++v) {
             const u32 pv = page.meshletVertices[m.vertexOffset + v];
             if (pv < deformedPositions.size()) {
-                const Vec3& p = deformedPositions[pv];
+                const cyskalyr::Vec3& p = deformedPositions[pv];
                 scratch.tmpX[validCount] = p.x;
                 scratch.tmpY[validCount] = p.y;
                 scratch.tmpZ[validCount] = p.z;
@@ -213,7 +211,7 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
         kernels.pointBoundsSoa(scratch.tmpX.data(), scratch.tmpY.data(), scratch.tmpZ.data(),
                                validCount, bMin, bMax);
 
-        const Vec3 center{
+        const cyskalyr::Vec3 center{
             (bMin[0] + bMax[0]) * 0.5f,
             (bMin[1] + bMax[1]) * 0.5f,
             (bMin[2] + bMax[2]) * 0.5f,
@@ -224,8 +222,8 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
         const float radius = sk::sqrt(sk::max(maxDistSq, 0.0f)); // NaN gives 0, as std::max(0, NaN)
 
         if (mi < outAabbs.size()) {
-            outAabbs[mi].min = {bMin[0], bMin[1], bMin[2]};
-            outAabbs[mi].max = {bMax[0], bMax[1], bMax[2]};
+            outAabbs[mi].lower = {bMin[0], bMin[1], bMin[2]};
+            outAabbs[mi].upper = {bMax[0], bMax[1], bMax[2]};
         }
         if (mi < outBounds.size()) {
             outBounds[mi].boundingSphere = {center.x, center.y, center.z, radius};
@@ -241,19 +239,19 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
 
 namespace {
 
-void flattenPlanes(const FrustumPlanes& frustum, float planesFlat[24]) noexcept {
+void flattenPlanes(const cyskalyr::Frustum& frustum, float planesFlat[24]) noexcept {
     for (int p = 0; p < 6; ++p) {
-        planesFlat[p * 4 + 0] = frustum.planes[p].x;
-        planesFlat[p * 4 + 1] = frustum.planes[p].y;
-        planesFlat[p * 4 + 2] = frustum.planes[p].z;
-        planesFlat[p * 4 + 3] = frustum.planes[p].w;
+        planesFlat[p * 4 + 0] = frustum.planes[p].normal.x;
+        planesFlat[p * 4 + 1] = frustum.planes[p].normal.y;
+        planesFlat[p * 4 + 2] = frustum.planes[p].normal.z;
+        planesFlat[p * 4 + 3] = frustum.planes[p].d;
     }
 }
 
 } // namespace
 
 std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> bounds,
-                                     const FrustumPlanes& frustum, const Vec3& cameraLocalPos,
+                                     const cyskalyr::Frustum& frustum, const cyskalyr::Vec3& cameraLocalPos,
                                      bool enableConeCull, std::span<u32> outVisibleIndices,
                                      CpuBackend backend) noexcept {
     const std::size_t count = std::min(bounds.size(), outVisibleIndices.size());
@@ -292,8 +290,8 @@ std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> boun
     return written;
 }
 
-void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const FrustumPlanes& frustum,
-                       const Vec3& cameraLocalPos, bool enableConeCull,
+void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const cyskalyr::Frustum& frustum,
+                       const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,
                        std::span<u8> outVisibleMask, CpuBackend backend) noexcept {
     const std::size_t count = std::min(bounds.size(), outVisibleMask.size());
     if (count == 0u) {

@@ -28,11 +28,11 @@ cyprisme::RawMesh makeSkinnedCylinderWithMorph(cyprisme::u32 rings, cyprisme::u3
         cyprisme::MaterialSlot{"skinned_mat", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
 
     // 3-bone spine hierarchy along Z (up) in [0, 400] cm
-    cyprisme::SkeletonBone b0{"root", -1, cyprisme::Mat4::identity(), cyprisme::Mat4::identity()};
-    cyprisme::SkeletonBone b1{"mid", 0, cyprisme::Mat4::translation({0.0f, 0.0f, -200.0f}),
-                              cyprisme::Mat4::translation({0.0f, 0.0f, 200.0f})};
-    cyprisme::SkeletonBone b2{"tip", 1, cyprisme::Mat4::translation({0.0f, 0.0f, -400.0f}),
-                              cyprisme::Mat4::translation({0.0f, 0.0f, 200.0f})};
+    cyprisme::SkeletonBone b0{"root", -1, cyskalyr::Mat4::identity(), cyskalyr::Mat4::identity()};
+    cyprisme::SkeletonBone b1{"mid", 0, cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, -200.0f}),
+                              cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, 200.0f})};
+    cyprisme::SkeletonBone b2{"tip", 1, cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, -400.0f}),
+                              cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, 200.0f})};
     mesh.skeleton = {b0, b1, b2};
 
     cyprisme::MorphTargetData inflate{};
@@ -58,7 +58,7 @@ cyprisme::RawMesh makeSkinnedCylinderWithMorph(cyprisme::u32 rings, cyprisme::u3
         for (cyprisme::u32 s = 0; s < sectors; ++s) {
             const float u = static_cast<float>(s) / static_cast<float>(sectors);
             const float theta = u * 2.0f * cyprisme::testutil::kPi;
-            const cyprisme::Vec3 radial{cyskalyr::cos(theta), cyskalyr::sin(theta), 0.0f};
+            const cyskalyr::Vec3 radial{cyskalyr::cos(theta), cyskalyr::sin(theta), 0.0f};
             const cyprisme::u32 vid = static_cast<cyprisme::u32>(mesh.positions.size());
 
             mesh.positions.push_back({radial.x * radius, radial.y * radius, z});
@@ -127,16 +127,16 @@ void testSkeletalCookingAndSimdRefitParity() {
 
     // Bend the upper bones significantly (about the horizontal Y axis) to deform the cylinder
     const float angle = 0.7f;
-    const cyprisme::Quat bend1{0.0f, -cyskalyr::sin(angle * 0.5f), 0.0f, cyskalyr::cos(angle * 0.5f)};
-    const cyprisme::Quat bend2{0.0f, -cyskalyr::sin(angle), 0.0f, cyskalyr::cos(angle)};
-    const cyprisme::Mat4 boneMats[3] = {
-        cyprisme::Mat4::identity(),
-        cyprisme::mat4FromTrs({50.0f, 0.0f, 20.0f}, bend1, {1.0f, 1.0f, 1.0f}),
-        cyprisme::mat4FromTrs({150.0f, 40.0f, -30.0f}, bend2, {1.1f, 1.1f, 1.0f}),
+    const cyskalyr::Quat bend1{0.0f, -cyskalyr::sin(angle * 0.5f), 0.0f, cyskalyr::cos(angle * 0.5f)};
+    const cyskalyr::Quat bend2{0.0f, -cyskalyr::sin(angle), 0.0f, cyskalyr::cos(angle)};
+    const cyskalyr::Mat4 boneMats[3] = {
+        cyskalyr::Mat4::identity(),
+        cyskalyr::Mat4::fromTRS({50.0f, 0.0f, 20.0f}, cyskalyr::normalizeOr(bend1, cyskalyr::Quat::identity(), 1.0e-10f), {1.0f, 1.0f, 1.0f}),
+        cyskalyr::Mat4::fromTRS({150.0f, 40.0f, -30.0f}, cyskalyr::normalizeOr(bend2, cyskalyr::Quat::identity(), 1.0e-10f), {1.1f, 1.1f, 1.0f}),
     };
 
     const auto& page = asset.pages[0];
-    std::vector<cyprisme::Vec3> deformed(page.vertexCount);
+    std::vector<cyskalyr::Vec3> deformed(page.vertexCount);
     cyprisme::evaluatePageSkinning(asset, page, boneMats, deformed);
 
     const float morphWeights[1] = {0.8f};
@@ -144,7 +144,7 @@ void testSkeletalCookingAndSimdRefitParity() {
 
     const std::size_t mCount = page.meshlets.size();
     std::vector<cyprisme::gpu::GpuMeshletBounds> refBounds(mCount);
-    std::vector<cyprisme::Aabb3f> refAabbs(mCount);
+    std::vector<cyskalyr::Aabb> refAabbs(mCount);
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
@@ -154,15 +154,16 @@ void testSkeletalCookingAndSimdRefitParity() {
     // Every deformed vertex must lie inside its refitted meshlet sphere and AABB!
     for (std::size_t mi = 0; mi < mCount; ++mi) {
         const auto& m = page.meshlets[mi];
-        const cyprisme::Vec3 c{refBounds[mi].boundingSphere.x, refBounds[mi].boundingSphere.y,
+        const cyskalyr::Vec3 c{refBounds[mi].boundingSphere.x, refBounds[mi].boundingSphere.y,
                                refBounds[mi].boundingSphere.z};
         const float r = refBounds[mi].boundingSphere.w;
         CYPRISME_CHECK(r > 0.0f);
         for (cyprisme::u32 v = 0; v < m.vertexCount; ++v) {
             const cyprisme::u32 pv = page.meshletVertices[m.vertexOffset + v];
-            const cyprisme::Vec3& p = deformed[pv];
-            CYPRISME_CHECK(cyprisme::length(p - c) <= r + 1e-2f);
-            CYPRISME_CHECK(refAabbs[mi].contains(p, 1e-3f));
+            const cyskalyr::Vec3& p = deformed[pv];
+            CYPRISME_CHECK(cyskalyr::length(p - c) <= r + 1e-2f);
+            const cyskalyr::Vec3 slack{1e-3f, 1e-3f, 1e-3f};
+            CYPRISME_CHECK(cyskalyr::contains(cyskalyr::Aabb{refAabbs[mi].lower - slack, refAabbs[mi].upper + slack}, p));
         }
     }
 
@@ -174,20 +175,20 @@ void testSkeletalCookingAndSimdRefitParity() {
         const float y = -8.0f + static_cast<float>((i / 15) % 9) * 2.0f;
         const float z = -2.0f - static_cast<float>(i % 7) * 3.0f;
         cullInput[i].boundingSphere = {x, y, z, 0.75f};
-        const cyprisme::Vec3 ax =
-            cyprisme::normalizeSafe({std::sin(static_cast<float>(i)), 0.1f, std::cos(static_cast<float>(i))});
+        const cyskalyr::Vec3 ax =
+            cyskalyr::normalizeOr({std::sin(static_cast<float>(i)), 0.1f, std::cos(static_cast<float>(i))}, cyskalyr::Vec3::up(), 1.0e-10f);
         cullInput[i].normalCone = {ax.x, ax.y, ax.z, (i % 3 == 0) ? 0.25f : 1.0f};
     }
 
-    cyprisme::FrustumPlanes frustum{};
+    cyskalyr::Frustum frustum{};
     // Box frustum: x in [-6, 6], y in [-5, 5], z in [-15, -1]
-    frustum.planes[0] = {1.0f, 0.0f, 0.0f, 6.0f};
-    frustum.planes[1] = {-1.0f, 0.0f, 0.0f, 6.0f};
-    frustum.planes[2] = {0.0f, 1.0f, 0.0f, 5.0f};
-    frustum.planes[3] = {0.0f, -1.0f, 0.0f, 5.0f};
-    frustum.planes[4] = {0.0f, 0.0f, -1.0f, -1.0f};
-    frustum.planes[5] = {0.0f, 0.0f, 1.0f, 15.0f};
-    const cyprisme::Vec3 camPos{0.0f, 0.0f, 0.0f};
+    frustum.planes[0] = {{1.0f, 0.0f, 0.0f}, 6.0f};
+    frustum.planes[1] = {{-1.0f, 0.0f, 0.0f}, 6.0f};
+    frustum.planes[2] = {{0.0f, 1.0f, 0.0f}, 5.0f};
+    frustum.planes[3] = {{0.0f, -1.0f, 0.0f}, 5.0f};
+    frustum.planes[4] = {{0.0f, 0.0f, -1.0f}, -1.0f};
+    frustum.planes[5] = {{0.0f, 0.0f, 1.0f}, 15.0f};
+    const cyskalyr::Vec3 camPos{0.0f, 0.0f, 0.0f};
 
     std::vector<cyprisme::u8> refMask(kCullBatch, 0u);
     cyprisme::cullMeshletsBatch(cullInput, frustum, camPos, true, refMask,
@@ -211,7 +212,7 @@ void testSkeletalCookingAndSimdRefitParity() {
             continue;
         }
         std::vector<cyprisme::gpu::GpuMeshletBounds> simdBounds(mCount);
-        std::vector<cyprisme::Aabb3f> simdAabbs(mCount);
+        std::vector<cyskalyr::Aabb> simdAabbs(mCount);
         cyprisme::refitMeshletBounds(page, deformed, simdBounds, simdAabbs, scratch, backend);
         for (std::size_t mi = 0; mi < mCount; ++mi) {
             CYPRISME_CHECK(std::fabs(simdBounds[mi].boundingSphere.x - refBounds[mi].boundingSphere.x) < 1e-5f);
@@ -275,9 +276,9 @@ void testMorphTargetsArePageLocal() {
         const float w[1] = {1.0f};
         std::size_t moved = 0;
         for (const auto& page : asset.pages) {
-            std::vector<cyprisme::Vec3> base(page.vertexCount);
+            std::vector<cyskalyr::Vec3> base(page.vertexCount);
             asset.decodePositions(page, base);
-            std::vector<cyprisme::Vec3> morphed = base;
+            std::vector<cyskalyr::Vec3> morphed = base;
             cyprisme::applyPageMorphTargets(asset.morphTargets, w, page.pageIndex, morphed);
             for (std::size_t v = 0; v < base.size(); ++v) {
                 const float ex = base[v].z > 0.0f ? base[v].x * 0.25f : 0.0f;
@@ -303,7 +304,7 @@ void testRefitNormalConesAreConservative() {
     }
     const auto& asset = cooked.value().asset;
     const auto& page = asset.pages[0];
-    std::vector<cyprisme::Vec3> deformed(page.vertexCount);
+    std::vector<cyskalyr::Vec3> deformed(page.vertexCount);
     asset.decodePositions(page, deformed);
     for (auto& v : deformed) { // twist about the up axis (Z) + non-uniform scale
         const float a = 0.0015f * v.z;
@@ -312,22 +313,22 @@ void testRefitNormalConesAreConservative() {
     }
     const std::size_t mCount = page.meshlets.size();
     std::vector<cyprisme::gpu::GpuMeshletBounds> bounds(mCount);
-    std::vector<cyprisme::Aabb3f> aabbs(mCount);
+    std::vector<cyskalyr::Aabb> aabbs(mCount);
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
     cyprisme::refitMeshletBounds(page, deformed, bounds, aabbs, scratch,
                                  cyprisme::CpuBackend::automatic, true);
 
-    const cyprisme::Vec3 cams[] = {{0, 900, 0}, {700, 0, 200}, {-300, 300, 600}, {0, 50, -800}, {100, 0, 20}};
+    const cyskalyr::Vec3 cams[] = {{0, 900, 0}, {700, 0, 200}, {-300, 300, 600}, {0, 50, -800}, {100, 0, 20}};
     std::size_t culled = 0;
     for (const auto& cam : cams) {
         for (std::size_t mi = 0; mi < mCount; ++mi) {
             const auto& b = bounds[mi];
-            const cyprisme::Vec3 center{b.boundingSphere.x, b.boundingSphere.y, b.boundingSphere.z};
-            const cyprisme::Vec3 delta = center - cam;
-            const cyprisme::Vec3 axis{b.normalCone.x, b.normalCone.y, b.normalCone.z};
-            if (!(cyprisme::dot(delta, axis) >=
-                  b.normalCone.w * cyprisme::length(delta) + b.boundingSphere.w)) {
+            const cyskalyr::Vec3 center{b.boundingSphere.x, b.boundingSphere.y, b.boundingSphere.z};
+            const cyskalyr::Vec3 delta = center - cam;
+            const cyskalyr::Vec3 axis{b.normalCone.x, b.normalCone.y, b.normalCone.z};
+            if (!(cyskalyr::dot(delta, axis) >=
+                  b.normalCone.w * cyskalyr::length(delta) + b.boundingSphere.w)) {
                 continue;
             }
             ++culled;
@@ -337,11 +338,11 @@ void testRefitNormalConesAreConservative() {
                 const auto& p0 = deformed[page.meshletVertices[m.vertexOffset + tri[0]]];
                 const auto& p1 = deformed[page.meshletVertices[m.vertexOffset + tri[1]]];
                 const auto& p2 = deformed[page.meshletVertices[m.vertexOffset + tri[2]]];
-                const cyprisme::Vec3 nrm = cyprisme::cross(p1 - p0, p2 - p0);
+                const cyskalyr::Vec3 nrm = cyskalyr::cross(p1 - p0, p2 - p0);
                 // Front facing would be dot(n, cam - p0) > 0 (tolerance relative to the magnitudes).
-                const cyprisme::Vec3 toCam = cam - p0;
-                CYPRISME_CHECK(cyprisme::dot(nrm, toCam) <=
-                               1e-6f * cyprisme::length(nrm) * cyprisme::length(toCam));
+                const cyskalyr::Vec3 toCam = cam - p0;
+                CYPRISME_CHECK(cyskalyr::dot(nrm, toCam) <=
+                               1e-6f * cyskalyr::length(nrm) * cyskalyr::length(toCam));
             }
         }
     }
@@ -354,10 +355,10 @@ void testRefitNormalConesAreConservative() {
     CYPRISME_CHECK(cooked2.hasValue());
     if (cooked2) {
         const auto& p2 = cooked2.value().asset.pages[0];
-        std::vector<cyprisme::Vec3> pos(p2.vertexCount);
+        std::vector<cyskalyr::Vec3> pos(p2.vertexCount);
         cooked2.value().asset.decodePositions(p2, pos);
         std::vector<cyprisme::gpu::GpuMeshletBounds> b2(p2.meshlets.size());
-        std::vector<cyprisme::Aabb3f> a2(p2.meshlets.size());
+        std::vector<cyskalyr::Aabb> a2(p2.meshlets.size());
         cyprisme::refitMeshletBounds(p2, pos, b2, a2, scratch, cyprisme::CpuBackend::automatic, true);
         for (std::size_t mi = 0; mi < p2.meshlets.size(); ++mi) {
             CYPRISME_CHECK(p2.meshlets[mi].normalCone.w == 1.0f);

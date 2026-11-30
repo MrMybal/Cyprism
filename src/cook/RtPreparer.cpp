@@ -23,7 +23,7 @@ Status prepareRtMetadata(CyprismeAsset& asset, const RtPrepareSettings& settings
         while (cursor < mCount) {
             const u32 startFlags = page.meshlets[cursor].flags;
             u32 len = 0;
-            Aabb3f groupBox = Aabb3f::empty();
+            cyskalyr::Aabb groupBox = cyskalyr::Aabb{};
 
             while (cursor + len < mCount && len < groupSpan &&
                    page.meshlets[cursor + len].flags == startFlags) {

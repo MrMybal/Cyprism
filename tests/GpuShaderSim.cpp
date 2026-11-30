@@ -44,7 +44,7 @@ static int gFail = 0;
 
 static_assert(sizeof(K::cyprisme_gpu_GpuDagNode_0) == sizeof(gpu::GpuDagNode));
 static_assert(sizeof(K::cyprisme_gpu_GpuClusterGroup_0) == sizeof(gpu::GpuClusterGroup));
-static_assert(sizeof(Vector<float, 4>) == sizeof(BoundingSphere));
+static_assert(sizeof(Vector<float, 4>) == sizeof(cyskalyr::Sphere));
 
 template <typename T, typename S>
 static T* asT(std::vector<S>& v) { return reinterpret_cast<T*>(v.data()); }
@@ -62,7 +62,7 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     std::vector<gpu::GpuDagNode> nodes = a.dagNodes;
     std::vector<gpu::GpuClusterGroup> groups = a.dagGroups;
     std::vector<u32> createdBy = a.dagTraversal.nodeCreatedByGroup;
-    std::vector<BoundingSphere> spheres = a.dagTraversal.groupCullSpheres;
+    std::vector<cyskalyr::Sphere> spheres = a.dagTraversal.groupCullSpheres;
     std::vector<u32> resident((pageCount + 31) / 32, 0u);
     for (u32 p = 0; p < pageCount; ++p)
         if (!mask || (*mask)[p]) resident[p >> 5] |= 1u << (p & 31);
@@ -93,8 +93,8 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     c.view_0.enableFrustumCull_0 = v.enableFrustumCull ? 1u : 0u;
     c.view_0.enableConeCull_0 = 0u;
     for (int i = 0; i < 6; ++i)
-        c.frustum_0.planes_0[i] = Vector<float, 4>{v.frustum.planes[i].x, v.frustum.planes[i].y,
-                                                   v.frustum.planes[i].z, v.frustum.planes[i].w};
+        c.frustum_0.planes_0[i] = Vector<float, 4>{v.frustum.planes[i].normal.x, v.frustum.planes[i].normal.y,
+                                                   v.frustum.planes[i].normal.z, v.frustum.planes[i].d};
     c.rootNodeStart_0 = a.dagTraversal.rootNodeStart;
     c.nodeCount_0 = nodeCount;
     c.groupCount_0 = groupCount;
@@ -155,7 +155,7 @@ static void testRefitShader() {
     auto ck = cookMesh(testutil::makeTorus(128, 64, 300.0f, 80.0f), cs);
     const auto& asset = ck.value().asset;
     const auto& page = asset.pages[0];
-    std::vector<Vec3> pos(page.vertexCount);
+    std::vector<cyskalyr::Vec3> pos(page.vertexCount);
     asset.decodePositions(page, pos);
     for (auto& v : pos) { // twist about the up axis (Z), stretch along X, squash along Z
         const float a = 0.0015f * v.z;
@@ -164,7 +164,7 @@ static void testRefitShader() {
     }
     const std::size_t mc = page.meshlets.size();
     std::vector<gpu::GpuMeshletBounds> cpu(mc);
-    std::vector<Aabb3f> aabbs(mc);
+    std::vector<cyskalyr::Aabb> aabbs(mc);
     DynamicRefitScratch scratch;
     refitMeshletBounds(page, pos, cpu, aabbs, scratch, CpuBackend::scalar, true);
 
@@ -223,7 +223,7 @@ int main() {
         std::vector<u32> stamps(a.dagGroups.size(), 0u);
         std::vector<u8> mask(a.pageTable.size(), 1u);
         for (std::size_t i = 1; i < mask.size(); i += 3) mask[i] = 0u;
-        const Vec3 cams[] = {{0, 250.0f, 0}, {300, 120.0f, 40.0f}, {0, 1500, 300}, {0, 6000, 800}, {0, 60000, 1000}, {-100, 30.0f, 20.0f}};
+        const cyskalyr::Vec3 cams[] = {{0, 250.0f, 0}, {300, 120.0f, 40.0f}, {0, 1500, 300}, {0, 6000, 800}, {0, 60000, 1000}, {-100, 30.0f, 20.0f}};
         for (const auto& cam : cams)
             for (int variant = 0; variant < 8; ++variant) {
                 DagViewParams v{};
@@ -232,12 +232,12 @@ int main() {
                 v.maxErrorPixels = (variant & 1) ? 4.0f : 1.0f;
                 const bool useMask = (variant & 2) != 0;
                 v.enableFrustumCull = (variant & 4) != 0;
-                v.frustum.planes[0] = {1, 0, 0, 50.0f};
-                v.frustum.planes[1] = {0, 0, 1, 200};
-                v.frustum.planes[2] = {0, 0, -1, 200};
-                v.frustum.planes[3] = {0, 1, 0, 5000};
-                v.frustum.planes[4] = {0, -1, 0, 5000};
-                v.frustum.planes[5] = {-1, 0, 0, 5000};
+                v.frustum.planes[0] = {{1, 0, 0}, 50.0f};
+                v.frustum.planes[1] = {{0, 0, 1}, 200};
+                v.frustum.planes[2] = {{0, 0, -1}, 200};
+                v.frustum.planes[3] = {{0, 1, 0}, 5000};
+                v.frustum.planes[4] = {{0, -1, 0}, 5000};
+                v.frustum.planes[5] = {{-1, 0, 0}, 5000};
                 const auto g = runGpu(a, v, useMask ? &mask : nullptr, stamp++, stamps);
                 maxPasses = std::max<std::size_t>(maxPasses, g.passes);
                 std::vector<u32> creq;
@@ -259,7 +259,7 @@ int main() {
                         const auto& n = a.dagNodes[ni];
                         const auto* p = a.findResidentPage(n.pageIndex);
                         const auto& m = p->meshlets[n.childOffset];
-                        if (v.frustum.intersectsSphere({{m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z}, m.boundingSphere.w}))
+                        if (cyskalyr::overlaps(v.frustum, cyskalyr::Sphere{{m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z}, m.boundingSphere.w}))
                             filtered.push_back(ni);
                     }
                     CHECK(filtered == cOn);

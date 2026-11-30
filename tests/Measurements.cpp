@@ -24,9 +24,9 @@ int main() {
 
     // Generate a 128x64 torus (16,384 triangles, 8,192 vertices)
     const auto torus = cyprisme::testutil::makeTorus(128, 64, 400.0f, 100.0f);
-    const std::size_t rawBytes = torus.positions.size() * sizeof(cyprisme::Vec3) +
-                                 torus.normals.size() * sizeof(cyprisme::Vec3) +
-                                 torus.uv0.size() * sizeof(cyprisme::Vec2) +
+    const std::size_t rawBytes = torus.positions.size() * sizeof(cyskalyr::Vec3) +
+                                 torus.normals.size() * sizeof(cyskalyr::Vec3) +
+                                 torus.uv0.size() * sizeof(cyskalyr::Vec2) +
                                  torus.indices.size() * sizeof(cyprisme::u32);
 
     // 1. Cooking benchmark (with Cluster DAG + RT + Proxies)
@@ -123,12 +123,12 @@ int main() {
         }
     }
     const auto& page0 = *refitPage;
-    std::vector<cyprisme::Vec3> deformed(page0.vertexCount);
+    std::vector<cyskalyr::Vec3> deformed(page0.vertexCount);
     for (cyprisme::u32 v = 0; v < page0.vertexCount; ++v) {
         deformed[v] = loadedAsset.decodePosition(page0, v);
     }
     std::vector<cyprisme::gpu::GpuMeshletBounds> boundsOut(page0.meshlets.size());
-    std::vector<cyprisme::Aabb3f> aabbsOut(page0.meshlets.size());
+    std::vector<cyskalyr::Aabb> aabbsOut(page0.meshlets.size());
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
@@ -152,13 +152,13 @@ int main() {
         cullBatch[i].boundingSphere = {static_cast<float>(i % 64) - 32.0f, 0.0f, -10.0f, 1.0f};
         cullBatch[i].normalCone = {0.0f, 0.0f, 1.0f, 0.3f};
     }
-    cyprisme::FrustumPlanes frustum{};
-    frustum.planes[0] = {1.0f, 0.0f, 0.0f, 20.0f};
-    frustum.planes[1] = {-1.0f, 0.0f, 0.0f, 20.0f};
-    frustum.planes[2] = {0.0f, 1.0f, 0.0f, 20.0f};
-    frustum.planes[3] = {0.0f, -1.0f, 0.0f, 20.0f};
-    frustum.planes[4] = {0.0f, 0.0f, -1.0f, -1.0f};
-    frustum.planes[5] = {0.0f, 0.0f, 1.0f, 100.0f};
+    cyskalyr::Frustum frustum{};
+    frustum.planes[0] = {{1.0f, 0.0f, 0.0f}, 20.0f};
+    frustum.planes[1] = {{-1.0f, 0.0f, 0.0f}, 20.0f};
+    frustum.planes[2] = {{0.0f, 1.0f, 0.0f}, 20.0f};
+    frustum.planes[3] = {{0.0f, -1.0f, 0.0f}, 20.0f};
+    frustum.planes[4] = {{0.0f, 0.0f, -1.0f}, -1.0f};
+    frustum.planes[5] = {{0.0f, 0.0f, 1.0f}, 100.0f};
     std::vector<cyprisme::u8> mask(kCullN, 0u);
 
     constexpr int kCullIters = 1000;

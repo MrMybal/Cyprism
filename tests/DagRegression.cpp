@@ -18,6 +18,11 @@
 
 namespace {
 
+/// `outer` contains `inner`, with a tolerance (cm) for the rounding of the radii.
+bool encloses(const cyskalyr::Sphere& outer, const cyskalyr::Sphere& inner, float eps) {
+    return cyskalyr::length(inner.center - outer.center) + inner.radius <= outer.radius + eps;
+}
+
 int gFailures = 0;
 
 void check(bool condition, const char* expr, int line) {
@@ -39,7 +44,7 @@ struct QuantKey {
     bool operator==(const QuantKey& o) const noexcept = default;
 };
 
-QuantKey makePosKey(const cyprisme::Vec3& p) noexcept {
+QuantKey makePosKey(const cyskalyr::Vec3& p) noexcept {
     // 1e-4 precision key matching Unorm16 quantization grid
     return {
         static_cast<cyprisme::i64>(std::llround(static_cast<double>(p.x) * 1000.0)),
@@ -53,7 +58,7 @@ QuantKey makePosKey(const cyprisme::Vec3& p) noexcept {
 std::size_t countOpenEdgesInCut(const cyprisme::CyprismeAsset& asset,
                                 const std::vector<cyprisme::SelectedClusterRef>& cut) {
     std::map<QuantKey, cyprisme::u32> vertMap;
-    auto getVid = [&](const cyprisme::Vec3& p) -> cyprisme::u32 {
+    auto getVid = [&](const cyskalyr::Vec3& p) -> cyprisme::u32 {
         const QuantKey k = makePosKey(p);
         auto it = vertMap.find(k);
         if (it != vertMap.end()) {
@@ -150,15 +155,15 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
     // 1. Verify monotonic errors & strict parent bounding sphere enclosure on every DAG node
     for (const auto& node : asset.dagNodes) {
         CYPRISME_CHECK(node.parentError > node.error);
-        const cyprisme::BoundingSphere selfS{
+        const cyskalyr::Sphere selfS{
             {node.boundingSphere.x, node.boundingSphere.y, node.boundingSphere.z},
             node.boundingSphere.w,
         };
-        const cyprisme::BoundingSphere parentS{
+        const cyskalyr::Sphere parentS{
             {node.parentBoundingSphere.x, node.parentBoundingSphere.y, node.parentBoundingSphere.z},
             node.parentBoundingSphere.w,
         };
-        CYPRISME_CHECK(parentS.encloses(selfS, 0.1f));
+        CYPRISME_CHECK(encloses(parentS, selfS, 0.1f));
     }
 
     // 2. Verify ZERO CRACKS / ZERO HOLES across a wide range of camera distances & mixed-LOD cuts!
@@ -166,7 +171,7 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
     scratch.reserveForAsset(asset);
     const std::size_t initialCap = scratch.selectedClusters.capacity();
 
-    const cyprisme::Vec3 cameraPositions[] = {
+    const cyskalyr::Vec3 cameraPositions[] = {
         // Cyngine frame, cm: the torus lies in the XY plane (Z up).
         {0.0f, 500.0f, 0.0f},       // Very close (mostly LOD 0)
         {350.0f, 150.0f, 50.0f},    // Asymmetric side view (mixed LODs across near & far side of torus!)
@@ -313,14 +318,14 @@ void testHierarchicalTraversalMatchesFlat() {
                 CYPRISME_CHECK(page != nullptr);
                 if (page) {
                     const auto& m = page->meshlets[node.childOffset];
-                    const cyprisme::BoundingSphere ms{
+                    const cyskalyr::Sphere ms{
                         {m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z},
                         m.boundingSphere.w};
-                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(ms, 0.1f));
+                    CYPRISME_CHECK(encloses(trav.groupCullSpheres[g], ms, 0.1f));
                 }
                 const cyprisme::u32 cg = trav.nodeCreatedByGroup[n];
                 if (cg != cyprisme::kInvalidId) {
-                    CYPRISME_CHECK(trav.groupCullSpheres[g].encloses(trav.groupCullSpheres[cg], 0.1f));
+                    CYPRISME_CHECK(encloses(trav.groupCullSpheres[g], trav.groupCullSpheres[cg], 0.1f));
                 }
             }
         }
@@ -330,7 +335,7 @@ void testHierarchicalTraversalMatchesFlat() {
             mask[i] = 0u;
         }
 
-        const cyprisme::Vec3 cams[] = {
+        const cyskalyr::Vec3 cams[] = {
             {0.0f, 250.0f, 0.0f}, {300.0f, 120.0f, 40.0f}, {0.0f, 1500.0f, 300.0f}, {0.0f, 6000.0f, 800.0f},
             {0.0f, 60000.0f, 1000.0f}, {-100.0f, 30.0f, 20.0f},
         };
@@ -351,12 +356,12 @@ void testHierarchicalTraversalMatchesFlat() {
                 // Without frustum: identical selection and requests (as sets).
                 for (int frustum = 0; frustum < 2; ++frustum) {
                     view.enableFrustumCull = frustum != 0;
-                    view.frustum.planes[0] = {1.0f, 0.0f, 0.0f, 50.0f}; // x > -50
-                    view.frustum.planes[1] = {0.0f, 0.0f, 1.0f, 200.0f};
-                    view.frustum.planes[2] = {0.0f, 0.0f, -1.0f, 200.0f};
-                    view.frustum.planes[3] = {0.0f, 1.0f, 0.0f, 5000.0f};
-                    view.frustum.planes[4] = {0.0f, -1.0f, 0.0f, 5000.0f};
-                    view.frustum.planes[5] = {-1.0f, 0.0f, 0.0f, 5000.0f};
+                    view.frustum.planes[0] = {{1.0f, 0.0f, 0.0f}, 50.0f}; // x > -50
+                    view.frustum.planes[1] = {{0.0f, 0.0f, 1.0f}, 200.0f};
+                    view.frustum.planes[2] = {{0.0f, 0.0f, -1.0f}, 200.0f};
+                    view.frustum.planes[3] = {{0.0f, 1.0f, 0.0f}, 5000.0f};
+                    view.frustum.planes[4] = {{0.0f, -1.0f, 0.0f}, 5000.0f};
+                    view.frustum.planes[5] = {{-1.0f, 0.0f, 0.0f}, 5000.0f};
 
                     view.forceFlatTraversal = false;
                     cyprisme::selectDagCut(asset, view, hs);

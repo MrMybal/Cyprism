@@ -16,7 +16,7 @@
 #endif
 
 #include "cyprisme/io/GltfImporter.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <array>
@@ -28,10 +28,11 @@
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::fromSk;
-using detail::toSk;
 
 namespace {
+
+/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
+constexpr float kMinDirectionLength = 1.0e-10f;
 
 struct CgltfDeleter {
     void operator()(cgltf_data* data) const noexcept {
@@ -107,7 +108,7 @@ struct BakedTransform {
 }
 
 /// m * v computed in double precision, rounded to float.
-[[nodiscard]] inline Vec3 mul3x3(const sk::DMat3& m, float x, float y, float z) noexcept {
+[[nodiscard]] inline cyskalyr::Vec3 mul3x3(const sk::DMat3& m, float x, float y, float z) noexcept {
     const sk::DVec3 r = m * sk::DVec3{x, y, z};
     return {static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.z)};
 }
@@ -451,37 +452,37 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
     };
 
     dst.positions.resize(baseVertex + vCount);
-    ensureStream(dst.normals, fromSk(detail::kUp), hasNorm);
-    ensureStream(dst.tangents, Vec4{1.0f, 0.0f, 0.0f, 1.0f}, hasTan);
-    ensureStream(dst.uv0, Vec2{0.0f, 0.0f}, hasUv0);
-    ensureStream(dst.uv1, Vec2{0.0f, 0.0f}, hasUv1);
-    ensureStream(dst.colors, Vec4{1.0f, 1.0f, 1.0f, 1.0f}, hasCol);
+    ensureStream(dst.normals, cyskalyr::Vec3::up(), hasNorm);
+    ensureStream(dst.tangents, cyskalyr::Vec4{1.0f, 0.0f, 0.0f, 1.0f}, hasTan);
+    ensureStream(dst.uv0, cyskalyr::Vec2{0.0f, 0.0f}, hasUv0);
+    ensureStream(dst.uv1, cyskalyr::Vec2{0.0f, 0.0f}, hasUv1);
+    ensureStream(dst.colors, cyskalyr::Vec4{1.0f, 1.0f, 1.0f, 1.0f}, hasCol);
     ensureStream(dst.skinBoneIndices, std::array<u16, 4>{0, 0, 0, 0}, d.hasSkin);
     ensureStream(dst.skinBoneWeights, std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}, d.hasSkin);
 
     for (std::size_t i = 0; i < vCount; ++i) {
         const float* p = d.positions.data() + i * 3u;
-        Vec3 pos{p[0], p[1], p[2]};
+        cyskalyr::Vec3 pos{p[0], p[1], p[2]};
         if (xf) {
-            const sk::DVec3 tp = sk::transformPoint(xf->world, sk::DVec3(toSk(pos)));
+            const sk::DVec3 tp = sk::transformPoint(xf->world, sk::DVec3(pos));
             pos = {static_cast<float>(tp.x), static_cast<float>(tp.y), static_cast<float>(tp.z)};
         }
         dst.positions[baseVertex + i] = pos;
 
         if (hasNorm) {
             const float* n = d.normals.data() + i * 3u;
-            Vec3 nv{n[0], n[1], n[2]};
+            cyskalyr::Vec3 nv{n[0], n[1], n[2]};
             if (xf) {
                 nv = mul3x3(xf->normal, n[0], n[1], n[2]);
             }
-            dst.normals[baseVertex + i] = detail::normalizeOr(nv, detail::kUp);
+            dst.normals[baseVertex + i] = cyskalyr::normalizeOr(nv, cyskalyr::Vec3::up(), kMinDirectionLength);
         }
         if (hasTan) {
             const float* t = d.tangents.data() + i * 4u;
-            Vec3 tv{t[0], t[1], t[2]};
+            cyskalyr::Vec3 tv{t[0], t[1], t[2]};
             float w = t[3] < 0.0f ? -1.0f : 1.0f;
             if (xf) {
-                tv = detail::normalizeOr(mul3x3(xf->linear, t[0], t[1], t[2]), sk::Vec3{1.0f, 0.0f, 0.0f});
+                tv = cyskalyr::normalizeOr(mul3x3(xf->linear, t[0], t[1], t[2]), sk::Vec3{1.0f, 0.0f, 0.0f}, kMinDirectionLength);
                 w = xf->flipWinding ? -w : w;
             }
             dst.tangents[baseVertex + i] = {tv.x, tv.y, tv.z, w};
@@ -525,8 +526,8 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
                 if (!hasDp && !hasDn) {
                     continue;
                 }
-                Vec3 tdp{dp[0], dp[1], dp[2]};
-                Vec3 tdn{dn[0], dn[1], dn[2]};
+                cyskalyr::Vec3 tdp{dp[0], dp[1], dp[2]};
+                cyskalyr::Vec3 tdn{dn[0], dn[1], dn[2]};
                 if (xf) {
                     // Deltas are directions: linear part only, no translation.
                     if (hasDp) {
@@ -537,13 +538,13 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
                             // Exact at weight 1: transformed morphed normal minus transformed base
                             // normal (the inverse-transpose is not length preserving).
                             const float* n = d.normals.data() + i * 3u;
-                            const Vec3 base = dst.normals[baseVertex + i];
-                            const Vec3 morphed = detail::normalizeOr(
-                                mul3x3(xf->normal, n[0] + dn[0], n[1] + dn[1], n[2] + dn[2]), toSk(base));
+                            const cyskalyr::Vec3 base = dst.normals[baseVertex + i];
+                            const cyskalyr::Vec3 morphed = cyskalyr::normalizeOr(
+                                mul3x3(xf->normal, n[0] + dn[0], n[1] + dn[1], n[2] + dn[2]), base, kMinDirectionLength);
                             tdn = {morphed.x - base.x, morphed.y - base.y, morphed.z - base.z};
                         } else {
                             const float s = static_cast<float>(xf->normalDeltaScale);
-                            const Vec3 v = mul3x3(xf->normal, dn[0], dn[1], dn[2]);
+                            const cyskalyr::Vec3 v = mul3x3(xf->normal, dn[0], dn[1], dn[2]);
                             tdn = {v.x * s, v.y * s, v.z * s};
                         }
                     }
@@ -610,11 +611,12 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         }
         // Bone matrices map glTF space to glTF space: conjugated by the change of frame.
         if (j < ibmCount) {
-            Mat4 ibmGltf{};
-            std::memcpy(ibmGltf.m, ibm.data() + j * 16u, 16u * sizeof(float));
-            bone.inverseBindMatrix = fromSk(sk::matrixFromFrame(sk::kGltfFrame, toSk(ibmGltf)));
+            const float* e = ibm.data() + j * 16u; // glTF matrices are stored by columns
+            const cyskalyr::Mat4 ibmGltf{{e[0], e[1], e[2], e[3]}, {e[4], e[5], e[6], e[7]},
+                                         {e[8], e[9], e[10], e[11]}, {e[12], e[13], e[14], e[15]}};
+            bone.inverseBindMatrix = sk::matrixFromFrame(sk::kGltfFrame, ibmGltf);
         }
-        bone.bindLocalMatrix = fromSk(sk::Mat4(sk::matrixFromFrame(sk::kGltfFrame, localMatrix(joint))));
+        bone.bindLocalMatrix = sk::Mat4(sk::matrixFromFrame(sk::kGltfFrame, localMatrix(joint)));
         outBones[j] = std::move(bone);
     }
 }
@@ -646,7 +648,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         entry.name = node.name ? std::string(node.name)
                                : (node.mesh->name ? std::string(node.mesh->name)
                                                   : ("mesh_" + std::to_string(n)));
-        entry.worldTransform = fromSk(sk::matrixFromFrame(sk::kGltfFrame, worldXform));
+        entry.worldTransform = sk::matrixFromFrame(sk::kGltfFrame, worldXform);
         entry.mesh.materials = materials;
         if (node.skin) {
             extractSkin(node.skin, entry.mesh.skeleton);

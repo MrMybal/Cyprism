@@ -1,5 +1,5 @@
 #include "cyprisme/runtime/GeometryExtract.h"
-#include "detail/Skalyr.h"
+#include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <limits>
@@ -7,10 +7,11 @@
 
 namespace cyprisme {
 namespace sk = cyskalyr;
-using detail::fromSk;
-using detail::toSk;
 
 namespace {
+
+/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
+constexpr float kMinDirectionLength = 1.0e-10f;
 
 /// Inverse of the weld cell used when the caller passes weldEpsilon <= 0 (1 / 0.01 cm).
 constexpr double kFallbackWeldInverse = 1.0e2;
@@ -103,7 +104,7 @@ private:
     return static_cast<i64>(sk::round(x));
 }
 
-[[nodiscard]] WeldKey makeWeldKey(const Vec3& p, double invEps) noexcept {
+[[nodiscard]] WeldKey makeWeldKey(const cyskalyr::Vec3& p, double invEps) noexcept {
     return {
         roundHalfAwayFromZero(static_cast<double>(p.x) * invEps),
         roundHalfAwayFromZero(static_cast<double>(p.y) * invEps),
@@ -236,7 +237,7 @@ void buildSubmeshRanges(const std::vector<u16>& triMats, const std::vector<Surfa
 Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
                                                  const CollisionExtractOptions& options) {
     ExtractedGeometry out{};
-    out.localAabb = Aabb3f::empty();
+    out.localAabb = cyskalyr::Aabb{};
 
     const bool useProxy = (options.sourceMode == CollisionSourceMode::CookedCollisionProxy &&
                            !asset.collisionProxy.empty());
@@ -251,7 +252,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
                                                        : kFallbackWeldInverse;
     WeldTable weldTable;
 
-    auto emitVertex = [&](const Vec3& p) -> u32 {
+    auto emitVertex = [&](const cyskalyr::Vec3& p) -> u32 {
         if (!options.weldClusterSeams) {
             const u32 id = static_cast<u32>(out.positions.size());
             out.positions.push_back(p);
@@ -269,7 +270,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
         return id;
     };
 
-    auto emitTriangle = [&](const Vec3& p0, const Vec3& p1, const Vec3& p2, u16 matId,
+    auto emitTriangle = [&](const cyskalyr::Vec3& p0, const cyskalyr::Vec3& p1, const cyskalyr::Vec3& p2, u16 matId,
                             SurfaceFlags sf) {
         if (hasFlag(sf, SurfaceFlags::RenderOnly) || !hasFlag(sf, SurfaceFlags::BlocksCollision)) {
             return;
@@ -396,10 +397,10 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
     }
 
     if (options.computeWorldPositions) {
-        const sk::DMat4 worldTransform = toSk(options.worldTransform);
+        const sk::DMat4 worldTransform = options.worldTransform;
         out.worldPositions.resize(out.positions.size());
         for (std::size_t i = 0; i < out.positions.size(); ++i) {
-            const sk::DVec3 world = sk::transformPoint(worldTransform, sk::DVec3(toSk(out.positions[i])));
+            const sk::DVec3 world = sk::transformPoint(worldTransform, sk::DVec3(out.positions[i]));
             out.worldPositions[i] = {world.x, world.y, world.z};
         }
     }
@@ -411,7 +412,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
 Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
     const CyprismeAsset& asset, const VisibilityExtractOptions& options) {
     ExtractedVisibilityGeometry out{};
-    out.localAabb = Aabb3f::empty();
+    out.localAabb = cyskalyr::Aabb{};
 
     const bool useProxy = (options.sourceMode == VisibilitySourceMode::VisibilityProxy &&
                            !asset.visibilityProxy.empty());
@@ -426,7 +427,7 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
                                                        : kFallbackWeldInverse;
     WeldTable weldTable;
 
-    auto emitVertex = [&](const Vec3& p) -> u32 {
+    auto emitVertex = [&](const cyskalyr::Vec3& p) -> u32 {
         if (!options.weldClusterSeams) {
             const u32 id = static_cast<u32>(out.positions.size());
             out.positions.push_back(p);
@@ -444,8 +445,8 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
         return id;
     };
 
-    auto emitVisTriangle = [&](const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec2& uv0,
-                               const Vec2& uv1, const Vec2& uv2, bool hasUv, u16 matId,
+    auto emitVisTriangle = [&](const cyskalyr::Vec3& p0, const cyskalyr::Vec3& p1, const cyskalyr::Vec3& p2, const cyskalyr::Vec2& uv0,
+                               const cyskalyr::Vec2& uv1, const cyskalyr::Vec2& uv2, bool hasUv, u16 matId,
                                SurfaceFlags sf) {
         if (!hasFlag(sf, SurfaceFlags::BlocksVisibility)) {
             return;
@@ -467,9 +468,9 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
             out.alphaTestTriangles.push_back({triIndex, matId, uv0, uv1, uv2});
         }
         if (options.includeFaceNormals) {
-            const sk::Vec3 a = toSk(p0);
-            out.faceNormals.push_back(fromSk(sk::normalizeOr(sk::cross(toSk(p1) - a, toSk(p2) - a),
-                                                             detail::kUp, detail::kMinDirectionLength)));
+            const sk::Vec3 a = p0;
+            out.faceNormals.push_back(sk::normalizeOr(sk::cross(p1 - a, p2 - a),
+                                                             cyskalyr::Vec3::up(), kMinDirectionLength));
         }
     };
 
@@ -491,9 +492,9 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
                 t < proxy.triangleFlags.size() ? proxy.triangleFlags[t]
                                                : SurfaceFlags::DefaultOpaque;
             emitVisTriangle(proxy.positions[a], proxy.positions[b], proxy.positions[c],
-                            proxyHasUv ? proxy.uv0[a] : Vec2{},
-                            proxyHasUv ? proxy.uv0[b] : Vec2{},
-                            proxyHasUv ? proxy.uv0[c] : Vec2{}, proxyHasUv, matId, sf);
+                            proxyHasUv ? proxy.uv0[a] : cyskalyr::Vec2{},
+                            proxyHasUv ? proxy.uv0[b] : cyskalyr::Vec2{},
+                            proxyHasUv ? proxy.uv0[c] : cyskalyr::Vec2{}, proxyHasUv, matId, sf);
         }
     } else {
         const u32 lod = (options.sourceMode == VisibilitySourceMode::DagLevel) ? options.dagLevel : 0u;
@@ -525,9 +526,9 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
                 const u32 v2 = page.meshletVertices[m.vertexOffset + l2];
                 emitVisTriangle(asset.decodePosition(page, v0), asset.decodePosition(page, v1),
                                 asset.decodePosition(page, v2),
-                                canReadUv ? asset.decodeUv0(page, v0) : Vec2{},
-                                canReadUv ? asset.decodeUv0(page, v1) : Vec2{},
-                                canReadUv ? asset.decodeUv0(page, v2) : Vec2{}, canReadUv,
+                                canReadUv ? asset.decodeUv0(page, v0) : cyskalyr::Vec2{},
+                                canReadUv ? asset.decodeUv0(page, v1) : cyskalyr::Vec2{},
+                                canReadUv ? asset.decodeUv0(page, v2) : cyskalyr::Vec2{}, canReadUv,
                                 static_cast<u16>(m.materialIndex), sf);
             }
         }

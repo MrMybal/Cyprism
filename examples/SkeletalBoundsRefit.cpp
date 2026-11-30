@@ -10,9 +10,9 @@ int main() {
     cyprisme::RawMesh cyl{};
     cyl.materials.push_back({"character", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
     cyl.skeleton = {
-        {"root", -1, cyprisme::Mat4::identity(), cyprisme::Mat4::identity()},
-        {"upper", 0, cyprisme::Mat4::translation({0.0f, 0.0f, -100.0f}),
-         cyprisme::Mat4::translation({0.0f, 0.0f, 100.0f})},
+        {"root", -1, cyskalyr::Mat4::identity(), cyskalyr::Mat4::identity()},
+        {"upper", 0, cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, -100.0f}),
+         cyskalyr::Mat4::fromTranslation({0.0f, 0.0f, 100.0f})},
     };
     constexpr cyprisme::u32 kRings = 12, kSectors = 12;
     constexpr float kPi = 3.14159265358979323846f;
@@ -42,15 +42,15 @@ int main() {
     const auto& asset = cooked.value().asset;
     const auto& page = asset.pages[0];
 
-    const cyprisme::Mat4 pose[2] = {
-        cyprisme::Mat4::identity(),
-        cyprisme::mat4FromTrs({30.0f, 0.0f, 10.0f}, cyprisme::Quat::identity(), {1.0f, 1.0f, 1.0f}),
+    const cyskalyr::Mat4 pose[2] = {
+        cyskalyr::Mat4::identity(),
+        cyskalyr::Mat4::fromTRS({30.0f, 0.0f, 10.0f}, cyskalyr::normalizeOr(cyskalyr::Quat::identity(), cyskalyr::Quat::identity(), 1.0e-10f), {1.0f, 1.0f, 1.0f}),
     };
-    std::vector<cyprisme::Vec3> deformed(page.vertexCount);
+    std::vector<cyskalyr::Vec3> deformed(page.vertexCount);
     cyprisme::evaluatePageSkinning(asset, page, pose, deformed);
 
     std::vector<cyprisme::gpu::GpuMeshletBounds> bounds(page.meshlets.size());
-    std::vector<cyprisme::Aabb3f> aabbs(page.meshlets.size());
+    std::vector<cyskalyr::Aabb> aabbs(page.meshlets.size());
     cyprisme::DynamicRefitScratch scratch;
     scratch.reserveForMaxMeshletVertices(256);
 
