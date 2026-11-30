@@ -1,12 +1,15 @@
 #include "cyprisme/cook/SkeletalCooker.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <vector>
 
 namespace cyprisme {
 namespace {
+
+/// Normal deltas shorter than this are dropped (unit-less: normals are directions).
+constexpr float kMorphNormalDeltaEpsilon = 1.0e-6f;
 
 /// Rewrites every morph target in page-local vertex space, grouped by page (see
 /// `MorphTargetData::pageDeltaOffsets`). O(page vertices + emitted deltas) per asset/target.
@@ -146,9 +149,9 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                 info.lastBoneIndex = bonesUsed.empty() ? 0u : static_cast<u32>(bonesUsed.back());
 
                 // Conservative envelope sphere enclosing the bind-pose meshlet
-                const BoundingSphere tight = BoundingSphere::fromAabb(box);
-                const float r = std::max(tight.radius, m.boundingSphere.w) *
-                                std::max(1.0f, settings.envelopeMarginScale);
+                const BoundingSphere tight = detail::sphereOfBox(box);
+                const float r = cyskalyr::max(tight.radius, m.boundingSphere.w) *
+                                cyskalyr::max(1.0f, settings.envelopeMarginScale);
                 info.envelopeSphere = {tight.center.x, tight.center.y, tight.center.z, r};
 
                 asset.skeletal.meshletBoneIndices.insert(asset.skeletal.meshletBoneIndices.end(),
@@ -162,7 +165,9 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
     asset.morphTargets.clear();
     if (!mesh.morphTargets.empty()) {
         asset.meshFlags |= MeshFlags::HasMorphTargets;
+        // Position deltas are lengths (settings.morphDeltaEpsilon); normal deltas have no unit.
         const float epsSq = settings.morphDeltaEpsilon * settings.morphDeltaEpsilon;
+        const float normalEpsSq = kMorphNormalDeltaEpsilon * kMorphNormalDeltaEpsilon;
         asset.morphTargets.reserve(mesh.morphTargets.size());
 
         for (const auto& srcMt : mesh.morphTargets) {
@@ -171,7 +176,8 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
             dstMt.defaultWeight = srcMt.defaultWeight;
             dstMt.deltas.reserve(srcMt.deltas.size());
             for (const auto& d : srcMt.deltas) {
-                if (lengthSq(d.positionDelta) > epsSq || lengthSq(d.normalDelta) > epsSq) {
+                if (cyskalyr::lengthSquared(detail::toSk(d.positionDelta)) > epsSq ||
+                    cyskalyr::lengthSquared(detail::toSk(d.normalDelta)) > normalEpsSq) {
                     dstMt.deltas.push_back(d);
                 }
             }

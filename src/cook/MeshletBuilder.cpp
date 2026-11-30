@@ -1,9 +1,9 @@
 #include "cyprisme/cook/MeshletBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
+#include "detail/Skalyr.h"
 #include "meshoptimizer.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -372,7 +372,7 @@ Result<MeshletPageData> packClustersIntoPage(
             const u32 g = localToGlobal[l];
             gpu::GpuVertexAttribQuantized attr{};
 
-            const Vec3 n = hasNormals ? sourceMesh.normals[g] : Vec3{0.0f, 1.0f, 0.0f};
+            const Vec3 n = hasNormals ? sourceMesh.normals[g] : detail::fromSk(detail::kUp);
             const auto nOct = encodeOctahedralNormal(n);
             attr.normalOctPacked = packSnorm16Pair(nOct.x, nOct.y);
 

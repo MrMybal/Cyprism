@@ -1,12 +1,15 @@
 #include "cyprisme/runtime/DynamicRefit.h"
+#include "detail/Skalyr.h"
 #include "simd/SimdDispatch.h"
 
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <cmath>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::fromSk;
+using detail::toSk;
 
 void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& page,
                           std::span<const Mat4> boneSkinMatrices,
@@ -43,7 +46,9 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
             }
             const float w = static_cast<float>(wq[k]) / 65535.0f;
             const u16 boneIdx = bi[k];
-            const Vec3 tp = (boneIdx < boneCount) ? transformPoint(bones[boneIdx], basePos) : basePos;
+            const Vec3 tp = (boneIdx < boneCount)
+                                ? fromSk(sk::transformPoint(toSk(bones[boneIdx]), toSk(basePos)))
+                                : basePos;
             skinned += tp * w;
             totalW += w;
         }
@@ -56,7 +61,7 @@ void applyMorphTargets(std::span<const MorphTargetData> morphTargets,
     const std::size_t count = std::min(morphTargets.size(), weights.size());
     for (std::size_t i = 0; i < count; ++i) {
         const float w = weights[i];
-        if (w == 0.0f || !std::isfinite(w)) {
+        if (w == 0.0f || !sk::isFinite(w)) {
             continue;
         }
         for (const auto& d : morphTargets[i].deltas) {
@@ -75,7 +80,7 @@ void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
     Vec3* const out = positions.data();
     for (std::size_t i = 0; i < count; ++i) {
         const float w = weights[i];
-        if (w == 0.0f || !std::isfinite(w)) {
+        if (w == 0.0f || !sk::isFinite(w)) {
             continue;
         }
         for (const auto& d : morphTargets[i].pageDeltas(pageIndex)) {
@@ -133,10 +138,10 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
         sz += cz;
     }
     const float slen2 = sx * sx + sy * sy + sz * sz;
-    if (!(slen2 > 0.0f) || !std::isfinite(slen2)) {
+    if (!(slen2 > 0.0f) || !sk::isFinite(slen2)) {
         return kDisabled;
     }
-    const float inv = 1.0f / std::sqrt(slen2);
+    const float inv = 1.0f / sk::sqrt(slen2);
     const float ax = sx * inv, ay = sy * inv, az = sz * inv;
     // min over faces of cos^2(normal, axis) = d^2 / l2, kept as the fraction bestD2 / bestL2 and
     // compared by cross-multiplication in double (no division, no overflow).
@@ -157,15 +162,15 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
             bestL2 = static_cast<double>(l2);
         }
     }
-    if (!std::isfinite(bestD2) || !std::isfinite(bestL2)) {
+    if (!sk::isFinite(bestD2) || !sk::isFinite(bestL2)) {
         return kDisabled;
     }
     // Same threshold as meshoptimizer: wider cones almost never cull; margin for rounding.
-    const float mindp = static_cast<float>(std::sqrt(bestD2 / bestL2)) - 1e-4f;
+    const float mindp = static_cast<float>(sk::sqrt(bestD2 / bestL2)) - 1e-4f;
     if (!(mindp > 0.1f)) {
         return kDisabled;
     }
-    return {ax, ay, az, std::sqrt(1.0f - mindp * mindp)};
+    return {ax, ay, az, sk::sqrt(1.0f - mindp * mindp)};
 }
 
 } // namespace
@@ -216,7 +221,7 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const Vec3> defor
         const float maxDistSq = kernels.maxDistSqSoa(
             scratch.tmpX.data(), scratch.tmpY.data(), scratch.tmpZ.data(), validCount, center.x,
             center.y, center.z);
-        const float radius = std::sqrt(std::max(0.0f, maxDistSq));
+        const float radius = sk::sqrt(sk::max(maxDistSq, 0.0f)); // NaN gives 0, as std::max(0, NaN)
 
         if (mi < outAabbs.size()) {
             outAabbs[mi].min = {bMin[0], bMin[1], bMin[2]};

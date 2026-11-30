@@ -1,10 +1,26 @@
 #include "cyprisme/runtime/DagSelector.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::toSk;
+
+namespace {
+
+[[nodiscard]] inline sk::Sphere sphereOf(const gpu::Float4& s) noexcept {
+    return {{s.x, s.y, s.z}, s.w};
+}
+
+/// Every triangle of the meshlet faces away from the camera (the meshlet's normal cone).
+[[nodiscard]] inline bool facesAway(const gpu::GpuMeshlet& m, const sk::Vec3& camera) noexcept {
+    const sk::NormalCone cone{{m.normalCone.x, m.normalCone.y, m.normalCone.z}, m.normalCone.w};
+    return sk::facesAway(cone, sphereOf(m.boundingSphere), camera);
+}
+
+} // namespace
 
 float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricError,
                                   const DagViewParams& view) noexcept {
@@ -14,14 +30,16 @@ float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricE
     if (geometricError >= std::numeric_limits<float>::max() * 0.5f) {
         return std::numeric_limits<float>::max();
     }
-    const float centerDist = length(sphere.center - view.cameraLocalPos);
-    const float surfDist = std::max(centerDist - sphere.radius, view.nearDistance);
+    const float centerDist = sk::length(toSk(sphere.center) - toSk(view.cameraLocalPos));
+    const float surfDist = sk::max(centerDist - sphere.radius, view.nearDistance);
     return (geometricError / surfDist) * view.projectionScale;
 }
 
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept {
     scratch.clear();
+    const sk::Frustum frustum = toSk(view.frustum);
+    const sk::Vec3 camera = toSk(view.cameraLocalPos);
 
     // Non-DAG fallback: select all resident LOD0 meshlets
     if (asset.dagNodes.empty()) {
@@ -32,23 +50,11 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
             }
             for (u32 mIdx = 0; mIdx < static_cast<u32>(page.meshlets.size()); ++mIdx) {
                 const auto& m = page.meshlets[mIdx];
-                if (view.enableFrustumCull) {
-                    const BoundingSphere bs{{m.boundingSphere.x, m.boundingSphere.y,
-                                             m.boundingSphere.z},
-                                            m.boundingSphere.w};
-                    if (!view.frustum.intersectsSphere(bs)) {
-                        continue;
-                    }
+                if (view.enableFrustumCull && !sk::overlaps(frustum, sphereOf(m.boundingSphere))) {
+                    continue;
                 }
-                if (view.enableConeCull) {
-                    const Vec3 delta{m.boundingSphere.x - view.cameraLocalPos.x,
-                                     m.boundingSphere.y - view.cameraLocalPos.y,
-                                     m.boundingSphere.z - view.cameraLocalPos.z};
-                    const float dist = length(delta);
-                    const Vec3 axis{m.normalCone.x, m.normalCone.y, m.normalCone.z};
-                    if (dot(delta, axis) >= m.normalCone.w * dist + m.boundingSphere.w) {
-                        continue;
-                    }
+                if (view.enableConeCull && facesAway(m, camera)) {
+                    continue;
                 }
                 scratch.selectedClusters.push_back({page.pageIndex, mIdx, kInvalidId, page.lodMin});
             }
@@ -100,24 +106,11 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                                           : asset.findResidentPage(node.pageIndex);
         if (page && node.childOffset < page->meshlets.size()) {
             const auto& m = page->meshlets[node.childOffset];
-            if (view.enableFrustumCull) {
-                const BoundingSphere mSphere{
-                    {m.boundingSphere.x, m.boundingSphere.y, m.boundingSphere.z},
-                    m.boundingSphere.w,
-                };
-                if (!view.frustum.intersectsSphere(mSphere)) {
-                    return;
-                }
+            if (view.enableFrustumCull && !sk::overlaps(frustum, sphereOf(m.boundingSphere))) {
+                return;
             }
-            if (view.enableConeCull) {
-                const Vec3 delta{m.boundingSphere.x - view.cameraLocalPos.x,
-                                 m.boundingSphere.y - view.cameraLocalPos.y,
-                                 m.boundingSphere.z - view.cameraLocalPos.z};
-                const float dist = length(delta);
-                const Vec3 axis{m.normalCone.x, m.normalCone.y, m.normalCone.z};
-                if (dot(delta, axis) >= m.normalCone.w * dist + m.boundingSphere.w) {
-                    return;
-                }
+            if (view.enableConeCull && facesAway(m, camera)) {
+                return;
             }
         }
         scratch.selectedClusters.push_back({node.pageIndex, node.childOffset, ni, node.lodLevel});
@@ -201,7 +194,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     while (!stack.empty()) {
         const u32 g = stack.back();
         stack.pop_back();
-        if (view.enableFrustumCull && !view.frustum.intersectsSphere(trav.groupCullSpheres[g])) {
+        if (view.enableFrustumCull && !sk::overlaps(frustum, toSk(trav.groupCullSpheres[g]))) {
             continue; // every meshlet below is outside the frustum
         }
         const auto& grp = asset.dagGroups[g];

@@ -270,7 +270,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(CYPRISME_BUILD_CLI)
     add_executable(cyprisme_cli cli/main.cpp)
-    target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme)
+    target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme CySkalyr::CySkalyr)
     cyprisme_apply_strict_warnings(cyprisme_cli)
     cyprisme_apply_sanitizer(cyprisme_cli)
     cyprisme_copy_runtime_dlls(cyprisme_cli)

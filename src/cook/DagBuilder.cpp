@@ -1,9 +1,9 @@
 #include "cyprisme/cook/DagBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
+#include "detail/Skalyr.h"
 #include "meshoptimizer.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <numeric>
 #include <utility>
@@ -11,6 +11,9 @@
 
 namespace cyprisme {
 namespace {
+
+/// A parent group's error exceeds its children's by at least this length.
+constexpr float kMinErrorStep = 1.0e-6f;
 
 // Per-cluster DAG metadata. Geometry lives in a parallel `std::vector<BuiltCluster>` so it can be
 // handed to the page packer without a deep copy.
@@ -62,7 +65,7 @@ struct DagGroupRecord {
     BoundingSphere out{{mb.center[0], mb.center[1], mb.center[2]}, mb.radius};
     // Guarantee mathematically strict containment of every child sphere (no float rounding shortfall)
     for (const auto& s : spheres) {
-        const float req = length(s.center - out.center) + s.radius;
+        const float req = cyskalyr::length(detail::toSk(s.center) - detail::toSk(out.center)) + s.radius;
         if (req > out.radius) {
             out.radius = req;
         }
@@ -149,7 +152,7 @@ void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupS
     const std::size_t mergedCount = s.mergedIndices.size();
     const std::size_t mergedTriCount = mergedCount / 3u;
     const std::size_t targetTris = std::max<std::size_t>(
-        1u, static_cast<std::size_t>(std::floor(static_cast<float>(mergedTriCount) *
+        1u, static_cast<std::size_t>(cyskalyr::floor(static_cast<float>(mergedTriCount) *
                                                 ctx.simplifyTargetRatio)));
     const std::size_t targetIndexCount = targetTris * 3u;
 
@@ -170,10 +173,10 @@ void simplifyGroup(const SimplifyContext& ctx, const DagGroupRecord& grp, GroupS
     }
 
     out.progress = true;
-    const float absErr = std::isfinite(resultError) ? std::max(0.0f, resultError) : 0.0f;
-    // Strictly monotonic error guarantee
-    const float eps = std::max(1e-6f, maxChildError * 1e-4f);
-    out.groupError = std::max(maxChildError + eps, maxChildError + absErr);
+    const float absErr = cyskalyr::isFinite(resultError) ? cyskalyr::max(resultError, 0.0f) : 0.0f;
+    // Strictly monotonic error guarantee: at least kMinErrorStep (a length) above every child.
+    const float eps = cyskalyr::max(kMinErrorStep, maxChildError * 1e-4f);
+    out.groupError = cyskalyr::max(maxChildError + eps, maxChildError + absErr);
 
     // Compact the simplified triangles into a dense local vertex space (sorted, so the mapping is
     // monotonic) so meshopt temporaries scale with the group size instead of the mesh size.

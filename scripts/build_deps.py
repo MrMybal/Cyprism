@@ -44,7 +44,7 @@ def variant_name(config: str, shared: bool, asan: bool, android_abi: str | None 
 
 
 def build_deps(config: str, shared: bool = False, asan: bool = False, cyngine_root: Path | None = None,
-               android_ndk: str | None = None, android_api: str = "26") -> Path:
+               android_ndk: str | None = None, android_api: str = "28") -> Path:
     """Returns the install prefix holding CySokl and CySkalyr for this variant (building them if needed).
 
     With android_ndk, both are cross-compiled for arm64-v8a with Cyprisme's own toolchain file, so
@@ -120,7 +120,7 @@ def main() -> int:
     parser.add_argument("--asan", action="store_true", help="AddressSanitizer")
     parser.add_argument("--cyngine-root", default=None, help="directory holding CySokl/ and CySkalyr/ (default: ..)")
     parser.add_argument("--android-ndk", default=None, help="cross-compile for Android arm64-v8a with this NDK")
-    parser.add_argument("--android-api", default="26")
+    parser.add_argument("--android-api", default="28")
     args = parser.parse_args()
     prefix = build_deps(args.config, args.shared, args.asan, Path(args.cyngine_root) if args.cyngine_root else None,
                         args.android_ndk, args.android_api)

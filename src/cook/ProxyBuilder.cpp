@@ -1,8 +1,8 @@
 #include "cyprisme/cook/ProxyBuilder.h"
+#include "detail/Skalyr.h"
 #include "meshoptimizer.h"
 
 #include <algorithm>
-#include <cmath>
 #include <vector>
 
 namespace cyprisme {
@@ -152,9 +152,9 @@ namespace {
 
         // Simplify toward targetTriangleRatio & targetError
         const std::size_t inTris = localIdx.size() / 3u;
-        const float ratio = std::clamp(settings.targetTriangleRatio, 0.05f, 1.0f);
+        const float ratio = cyskalyr::clamp(settings.targetTriangleRatio, 0.05f, 1.0f);
         const std::size_t targetTris = std::max<std::size_t>(
-            1u, static_cast<std::size_t>(std::floor(static_cast<float>(inTris) * ratio)));
+            1u, static_cast<std::size_t>(cyskalyr::floor(static_cast<float>(inTris) * ratio)));
         std::size_t simpCount = localIdx.size();
 
         if (targetTris < inTris) {

@@ -1,4 +1,5 @@
 #include "cyprisme/runtime/Asset.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
 
@@ -94,7 +95,7 @@ void CyprismeAsset::decodePositions(const MeshletPageData& page,
 
 Vec3 CyprismeAsset::decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept {
     if (vertexIndex >= page.attributes.size()) {
-        return {0.0f, 1.0f, 0.0f};
+        return detail::fromSk(detail::kUp);
     }
     const u32 packed = page.attributes[vertexIndex].normalOctPacked;
     OctahedralNormal16 oct{};

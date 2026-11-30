@@ -13,7 +13,8 @@ from build_deps import android_needs_own_deps, build_deps
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Cyprisme for Android ARM64")
     parser.add_argument("--ndk", default=os.environ.get("ANDROID_NDK_HOME", ""), help="Path to Android NDK")
-    parser.add_argument("--api", default="26", help="Android API level (default: 26)")
+    parser.add_argument("--api", default="28",
+                        help="Android API level (default: 28, as CySkalyr; std::aligned_alloc needs 28)")
     parser.add_argument("--config", default="Release", choices=["Debug", "Release"])
     parser.add_argument("--tests", action="store_true", help="Also build the tests (to push to a device)")
     parser.add_argument("--cyskalyr-prefix", default=None, help="Install prefix holding CySkalyr and CySokl for Android")

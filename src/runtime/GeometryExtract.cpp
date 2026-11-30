@@ -1,12 +1,19 @@
 #include "cyprisme/runtime/GeometryExtract.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
-#include <cmath>
 #include <limits>
 #include <vector>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::fromSk;
+using detail::toSk;
+
 namespace {
+
+/// Weld cell size used when the caller passes weldEpsilon <= 0 (its inverse, in 1 / length unit).
+constexpr double kFallbackWeldInverse = 1.0e4;
 
 struct WeldKey {
     i64 x = 0;
@@ -87,20 +94,13 @@ private:
     std::size_t count_ = 0;
 };
 
-/// Exactly `std::llround` (round half away from zero) for |x| < 2^63, without the library call
-/// (this runs 3x per triangle corner). `x - trunc(x)` is exact in double, so ties match bit-for-bit.
+/// Round half away from zero (cyskalyr::round, exact). NaN and |x| >= 9.2e18 do not fit an i64:
+/// they saturate, instead of the unspecified result of std::llround.
 [[nodiscard]] inline i64 roundHalfAwayFromZero(double x) noexcept {
-    if (!(std::fabs(x) < 9.2e18)) {
-        return static_cast<i64>(std::llround(x)); // NaN / out of range: keep library behavior
+    if (!(sk::abs(x) < 9.2e18)) {
+        return x > 0.0 ? std::numeric_limits<i64>::max() : std::numeric_limits<i64>::min();
     }
-    i64 i = static_cast<i64>(x); // truncates toward zero
-    const double frac = x - static_cast<double>(i);
-    if (frac >= 0.5) {
-        ++i;
-    } else if (frac <= -0.5) {
-        --i;
-    }
-    return i;
+    return static_cast<i64>(sk::round(x));
 }
 
 [[nodiscard]] WeldKey makeWeldKey(const Vec3& p, double invEps) noexcept {
@@ -178,7 +178,7 @@ struct ClusterSelectionItem {
     std::vector<float> candidateErrors;
     candidateErrors.push_back(0.0f);
     for (const auto& node : asset.dagNodes) {
-        if (std::isfinite(node.error)) {
+        if (sk::isFinite(node.error)) {
             candidateErrors.push_back(node.error);
         }
     }
@@ -248,7 +248,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
     }
 
     const double invEps = (options.weldEpsilon > 0.0f) ? (1.0 / static_cast<double>(options.weldEpsilon))
-                                                       : 1e4;
+                                                       : kFallbackWeldInverse;
     WeldTable weldTable;
 
     auto emitVertex = [&](const Vec3& p) -> u32 {
@@ -396,10 +396,11 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
     }
 
     if (options.computeWorldPositions) {
+        const sk::DMat4 worldTransform = toSk(options.worldTransform);
         out.worldPositions.resize(out.positions.size());
         for (std::size_t i = 0; i < out.positions.size(); ++i) {
-            out.worldPositions[i] =
-                WorldPos::fromVec3d(transformPoint(options.worldTransform, out.positions[i]));
+            const sk::DVec3 world = sk::transformPoint(worldTransform, sk::DVec3(toSk(out.positions[i])));
+            out.worldPositions[i] = {world.x, world.y, world.z};
         }
     }
 
@@ -422,7 +423,7 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
     }
 
     const double invEps = (options.weldEpsilon > 0.0f) ? (1.0 / static_cast<double>(options.weldEpsilon))
-                                                       : 1e4;
+                                                       : kFallbackWeldInverse;
     WeldTable weldTable;
 
     auto emitVertex = [&](const Vec3& p) -> u32 {
@@ -466,7 +467,9 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
             out.alphaTestTriangles.push_back({triIndex, matId, uv0, uv1, uv2});
         }
         if (options.includeFaceNormals) {
-            out.faceNormals.push_back(normalizeSafe(cross(p1 - p0, p2 - p0), {0.0f, 1.0f, 0.0f}));
+            const sk::Vec3 a = toSk(p0);
+            out.faceNormals.push_back(fromSk(sk::normalizeOr(sk::cross(toSk(p1) - a, toSk(p2) - a),
+                                                             detail::kUp, detail::kMinDirectionLength)));
         }
     };
 

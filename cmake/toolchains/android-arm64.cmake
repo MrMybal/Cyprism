@@ -10,7 +10,7 @@ endif()
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ANDROID_NDK_HOME)
 
 set(ANDROID_ABI "arm64-v8a" CACHE STRING "Android ABI")
-set(ANDROID_PLATFORM "android-26" CACHE STRING "Android API level")
+set(ANDROID_PLATFORM "android-28" CACHE STRING "Android API level")
 set(ANDROID_STL "c++_static" CACHE STRING "Android C++ STL")
 
 include("${ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake")

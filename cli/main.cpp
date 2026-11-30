@@ -8,7 +8,7 @@
 #include "cyprisme/io/GltfImporter.h"
 #endif
 
-#include <cmath>
+#include <cyskalyr/core/Scalar.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -181,7 +181,7 @@ int cmdValidate(int argc, char** argv) {
                     return 1;
                 }
                 const auto p = asset.decodePosition(page, pv);
-                if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) {
+                if (!cyskalyr::isFinite(p.x) || !cyskalyr::isFinite(p.y) || !cyskalyr::isFinite(p.z)) {
                     std::fprintf(stderr, "INVALID: Non-finite vertex position\n");
                     return 1;
                 }

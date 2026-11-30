@@ -1,37 +1,38 @@
 #include "cyprisme/quantize/Quantize.h"
-#include "meshoptimizer.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
-#include <cmath>
 #include <numeric>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::fromSk;
+using detail::toSk;
+
 namespace {
 
-[[nodiscard]] inline float clamp01(float v) noexcept {
-    if (!std::isfinite(v)) {
-        return 0.0f;
-    }
-    return std::clamp(v, 0.0f, 1.0f);
+/// An axis of the bounds shorter than this is not scaled (length, in the unit of the positions).
+constexpr float kMinQuantizationExtent = 1.0e-12f;
+
+/// Unit vectors that cannot be normalised (zero, NaN, infinite) are stored as +Z.
+[[nodiscard]] inline sk::Vec3 unitOrUp(const Vec3& v) noexcept {
+    return sk::normalizeOr(toSk(v), sk::Vec3{0.0f, 0.0f, 1.0f}, detail::kMinDirectionLength);
 }
 
-[[nodiscard]] inline float clampNeg1Pos1(float v) noexcept {
-    if (!std::isfinite(v)) {
-        return 0.0f;
-    }
-    return std::clamp(v, -1.0f, 1.0f);
+/// [0, 1], every non-finite value (NaN and the infinities) mapped to 0 as before.
+[[nodiscard]] inline float finiteSaturate(float v) noexcept {
+    return sk::isFinite(v) ? sk::saturate(v) : 0.0f;
 }
 
 [[nodiscard]] inline std::uint32_t quantizeAxis(float value, float origin, float scale,
                                                 std::uint32_t maxCode) noexcept {
-    if (scale <= 0.0f || !std::isfinite(scale)) {
+    if (scale <= 0.0f || !sk::isFinite(scale)) {
         return 0u;
     }
-    const double t =
-        std::clamp((static_cast<double>(value) - static_cast<double>(origin)) /
-                       static_cast<double>(scale),
-                   0.0, 1.0);
-    return static_cast<std::uint32_t>(std::floor(t * static_cast<double>(maxCode) + 0.5));
+    const double t = sk::clamp((static_cast<double>(value) - static_cast<double>(origin)) /
+                                   static_cast<double>(scale),
+                               0.0, 1.0);
+    return static_cast<std::uint32_t>(sk::floor(t * static_cast<double>(maxCode) + 0.5));
 }
 
 [[nodiscard]] inline float dequantizeAxis(std::uint32_t code, float origin, float scale,
@@ -46,7 +47,7 @@ template <typename UInt, std::uint32_t MaxSum>
     std::array<double, 4> clean{};
     double sum = 0.0;
     for (std::size_t i = 0; i < 4; ++i) {
-        const double w = (std::isfinite(weights[i]) && weights[i] > 0.0f)
+        const double w = (sk::isFinite(weights[i]) && weights[i] > 0.0f)
                              ? static_cast<double>(weights[i])
                              : 0.0;
         clean[i] = w;
@@ -63,7 +64,7 @@ template <typename UInt, std::uint32_t MaxSum>
     std::uint32_t intSum = 0;
     for (std::size_t i = 0; i < 4; ++i) {
         const double scaled = (clean[i] / sum) * static_cast<double>(MaxSum);
-        const auto floored = static_cast<std::uint32_t>(std::floor(scaled));
+        const auto floored = static_cast<std::uint32_t>(sk::floor(scaled));
         result[i] = static_cast<UInt>(floored);
         remainders[i] = scaled - static_cast<double>(floored);
         intSum += floored;
@@ -95,9 +96,9 @@ QuantizationConfig QuantizationConfig::fromAabb(const Aabb3f& box,
     cfg.origin = box.min;
     const Vec3 ext = box.extent();
     cfg.scale = {
-        ext.x > 1e-12f ? ext.x : 1.0f,
-        ext.y > 1e-12f ? ext.y : 1.0f,
-        ext.z > 1e-12f ? ext.z : 1.0f,
+        ext.x > kMinQuantizationExtent ? ext.x : 1.0f,
+        ext.y > kMinQuantizationExtent ? ext.y : 1.0f,
+        ext.z > kMinQuantizationExtent ? ext.z : 1.0f,
     };
     return cfg;
 }
@@ -142,31 +143,16 @@ Vec3 dequantizePosition21(std::uint64_t packed, const QuantizationConfig& cfg) n
 }
 
 OctahedralNormal16 encodeOctahedralNormal(const Vec3& unitNormal) noexcept {
-    const Vec3 n = normalizeSafe(unitNormal, {0.0f, 0.0f, 1.0f});
-    const float invL1 = 1.0f / (std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z));
-    float ox = n.x * invL1;
-    float oy = n.y * invL1;
-    if (n.z < 0.0f) {
-        const float foldX = (1.0f - std::fabs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
-        const float foldY = (1.0f - std::fabs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
-        ox = foldX;
-        oy = foldY;
-    }
-    const auto sx = static_cast<std::int16_t>(
-        std::lround(clampNeg1Pos1(ox) * 32767.0f));
-    const auto sy = static_cast<std::int16_t>(
-        std::lround(clampNeg1Pos1(oy) * 32767.0f));
-    return {sx, sy};
+    // CySkalyr's octahedral SNORM16 pair, x in the low 16 bits: OctahedralNormal16's layout.
+    const std::uint32_t packed = sk::packOctSnorm16(unitOrUp(unitNormal));
+    return {static_cast<std::int16_t>(packed & 0xFFFFu), static_cast<std::int16_t>(packed >> 16u)};
 }
 
 Vec3 decodeOctahedralNormal(const OctahedralNormal16& encoded) noexcept {
-    const float fx = std::clamp(static_cast<float>(encoded.x) / 32767.0f, -1.0f, 1.0f);
-    const float fy = std::clamp(static_cast<float>(encoded.y) / 32767.0f, -1.0f, 1.0f);
-    Vec3 n{fx, fy, 1.0f - std::fabs(fx) - std::fabs(fy)};
-    const float t = std::max(-n.z, 0.0f);
-    n.x += (n.x >= 0.0f) ? -t : t;
-    n.y += (n.y >= 0.0f) ? -t : t;
-    return normalizeSafe(n, {0.0f, 0.0f, 1.0f});
+    const std::uint32_t packed =
+        static_cast<std::uint32_t>(static_cast<std::uint16_t>(encoded.x)) |
+        (static_cast<std::uint32_t>(static_cast<std::uint16_t>(encoded.y)) << 16u);
+    return fromSk(sk::unpackOctSnorm16(packed));
 }
 
 OctahedralNormal16 encodeOctahedralTangent(const Vec3& unitTangent, float sign,
@@ -181,36 +167,35 @@ Vec4 decodeOctahedralTangent(const OctahedralNormal16& encoded, std::uint16_t si
 }
 
 std::uint16_t floatToHalf(float value) noexcept {
-    return meshopt_quantizeHalf(value);
+    return sk::floatToHalfBits(value); // IEEE binary16, ties to even, subnormals kept (as a GPU)
 }
 
 float halfToFloat(std::uint16_t half) noexcept {
-    return meshopt_dequantizeHalf(half);
+    return sk::halfBitsToFloat(half);
 }
 
 std::uint16_t floatToUnorm16(float value) noexcept {
-    return static_cast<std::uint16_t>(std::floor(clamp01(value) * 65535.0f + 0.5f));
+    return sk::packUnorm16(finiteSaturate(value));
 }
 
 float unorm16ToFloat(std::uint16_t value) noexcept {
-    return static_cast<float>(value) / 65535.0f;
+    return sk::unpackUnorm16(value);
 }
 
 std::uint32_t packColorRgba8(const Vec4& rgba) noexcept {
-    const auto r = static_cast<std::uint32_t>(std::floor(clamp01(rgba.x) * 255.0f + 0.5f));
-    const auto g = static_cast<std::uint32_t>(std::floor(clamp01(rgba.y) * 255.0f + 0.5f));
-    const auto b = static_cast<std::uint32_t>(std::floor(clamp01(rgba.z) * 255.0f + 0.5f));
-    const auto a = static_cast<std::uint32_t>(std::floor(clamp01(rgba.w) * 255.0f + 0.5f));
+    const std::uint32_t r = sk::packUnorm8(finiteSaturate(rgba.x));
+    const std::uint32_t g = sk::packUnorm8(finiteSaturate(rgba.y));
+    const std::uint32_t b = sk::packUnorm8(finiteSaturate(rgba.z));
+    const std::uint32_t a = sk::packUnorm8(finiteSaturate(rgba.w));
     return r | (g << 8u) | (b << 16u) | (a << 24u);
 }
 
 Vec4 unpackColorRgba8(std::uint32_t packed) noexcept {
-    constexpr float kInv255 = 1.0f / 255.0f;
     return {
-        static_cast<float>(packed & 0xFFu) * kInv255,
-        static_cast<float>((packed >> 8u) & 0xFFu) * kInv255,
-        static_cast<float>((packed >> 16u) & 0xFFu) * kInv255,
-        static_cast<float>((packed >> 24u) & 0xFFu) * kInv255,
+        sk::unpackUnorm8(static_cast<std::uint8_t>(packed & 0xFFu)),
+        sk::unpackUnorm8(static_cast<std::uint8_t>((packed >> 8u) & 0xFFu)),
+        sk::unpackUnorm8(static_cast<std::uint8_t>((packed >> 16u) & 0xFFu)),
+        sk::unpackUnorm8(static_cast<std::uint8_t>((packed >> 24u) & 0xFFu)),
     };
 }
 

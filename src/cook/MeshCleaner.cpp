@@ -1,27 +1,30 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/ParallelFor.h"
+#include "detail/Skalyr.h"
 #include "meshoptimizer.h"
 
-#include <functional>
-
 #include <algorithm>
-#include <cmath>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::fromSk;
+using detail::toSk;
+
 namespace {
 
 [[nodiscard]] inline bool isFiniteVec2(const Vec2& v) noexcept {
-    return std::isfinite(v.x) && std::isfinite(v.y);
+    return sk::isFinite(v.x) && sk::isFinite(v.y);
 }
 
 [[nodiscard]] inline bool isFiniteVec3(const Vec3& v) noexcept {
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+    return sk::isFinite(v.x) && sk::isFinite(v.y) && sk::isFinite(v.z);
 }
 
 [[nodiscard]] inline bool isFiniteVec4(const Vec4& v) noexcept {
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::isfinite(v.w);
+    return sk::isFinite(v.x) && sk::isFinite(v.y) && sk::isFinite(v.z) && sk::isFinite(v.w);
 }
 
 void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
@@ -362,7 +365,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     // Sanitize non-finite optional attributes to deterministic defaults
     for (auto& n : work.normals) {
         if (!isFiniteVec3(n)) {
-            n = {0.0f, 1.0f, 0.0f};
+            n = fromSk(detail::kUp);
         }
     }
     for (auto& t : work.tangents) {
@@ -426,10 +429,9 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                     ++stats.removedDegenerateTriangles;
                     continue;
                 }
-                const Vec3 e1 = p1 - p0;
-                const Vec3 e2 = p2 - p0;
-                const float areaSq = lengthSq(cross(e1, e2));
-                if (!std::isfinite(areaSq) || areaSq <= settings.degenerateAreaEpsilon) {
+                const sk::Vec3 a = toSk(p0);
+                const float areaSq = sk::lengthSquared(sk::cross(toSk(p1) - a, toSk(p2) - a));
+                if (!sk::isFinite(areaSq) || areaSq <= settings.degenerateAreaEpsilon) {
                     ++stats.removedDegenerateTriangles;
                     continue;
                 }
@@ -460,19 +462,19 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             const u32 i0 = work.indices[i + 0u];
             const u32 i1 = work.indices[i + 1u];
             const u32 i2 = work.indices[i + 2u];
-            const Vec3 fn = cross(work.positions[i1] - work.positions[i0],
-                                  work.positions[i2] - work.positions[i0]);
+            const sk::Vec3 a = toSk(work.positions[i0]);
+            const Vec3 fn = fromSk(sk::cross(toSk(work.positions[i1]) - a, toSk(work.positions[i2]) - a));
             work.normals[i0] += fn;
             work.normals[i1] += fn;
             work.normals[i2] += fn;
         }
         for (auto& n : work.normals) {
-            n = normalizeSafe(n, {0.0f, 1.0f, 0.0f});
+            n = detail::normalizeOr(n, detail::kUp);
         }
         stats.generatedNormals = true;
     } else {
         for (auto& n : work.normals) {
-            n = normalizeSafe(n, {0.0f, 1.0f, 0.0f});
+            n = detail::normalizeOr(n, detail::kUp);
         }
     }
 
@@ -490,13 +492,15 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                                 [&](std::size_t chunk, u32) {
         const std::size_t vEnd = std::min(work.positions.size(), (chunk + 1u) * kFinalizeChunk);
         for (std::size_t v = chunk * kFinalizeChunk; v < vEnd; ++v) {
-            const Vec3& n = work.normals[v];
+            const sk::Vec3 n = toSk(work.normals[v]);
+            const sk::Vec3 t = toSk(accumT[v]);
             // Gram-Schmidt orthogonalize against normal
-            const Vec3 tOrtho = accumT[v] - n * dot(n, accumT[v]);
-            Vec3 fallback = (std::fabs(n.x) < 0.9f) ? Vec3{1.0f, 0.0f, 0.0f}
-                                                    : Vec3{0.0f, 1.0f, 0.0f};
-            fallback = normalizeSafe(cross(n, fallback), {1.0f, 0.0f, 0.0f});
-            const Vec3 tUnit = normalizeSafe(tOrtho, fallback);
+            const sk::Vec3 tOrtho = t - n * sk::dot(n, t);
+            const sk::Vec3 helper = (sk::abs(n.x) < 0.9f) ? sk::Vec3{1.0f, 0.0f, 0.0f}
+                                                          : sk::Vec3{0.0f, 1.0f, 0.0f};
+            const sk::Vec3 fallback = sk::normalizeOr(sk::cross(n, helper), sk::Vec3{1.0f, 0.0f, 0.0f},
+                                                      detail::kMinDirectionLength);
+            const Vec3 tUnit = fromSk(sk::normalizeOr(tOrtho, fallback, detail::kMinDirectionLength));
             const float sign = (accumSign[v] < 0.0f) ? -1.0f : 1.0f;
             work.tangents[v] = {tUnit.x, tUnit.y, tUnit.z, sign};
         }

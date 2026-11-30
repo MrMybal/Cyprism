@@ -1,4 +1,5 @@
 #include "cyprisme/rt/AccelerationDesc.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
 #include <map>
@@ -126,7 +127,7 @@ std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset
             desc.meshletCount = cg.meshletCount;
             desc.surfaceFlags = cg.surfaceFlags;
             desc.localAabb = cg.localAabb;
-            desc.boundingSphere = BoundingSphere::fromAabb(cg.localAabb);
+            desc.boundingSphere = detail::sphereOfBox(cg.localAabb);
 
             if (const auto* page = asset.findResidentPage(cg.pageIndex)) {
                 for (u32 k = 0; k < cg.meshletCount; ++k) {
@@ -162,7 +163,7 @@ std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset
                     asset.decodePosition(page, page.meshletVertices[m.vertexOffset + v]));
             }
         }
-        desc.boundingSphere = BoundingSphere::fromAabb(desc.localAabb);
+        desc.boundingSphere = detail::sphereOfBox(desc.localAabb);
         out.push_back(desc);
     }
     return out;

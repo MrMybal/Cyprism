@@ -16,10 +16,10 @@
 #endif
 
 #include "cyprisme/io/GltfImporter.h"
+#include "detail/Skalyr.h"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -27,6 +27,10 @@
 #include <vector>
 
 namespace cyprisme {
+namespace sk = cyskalyr;
+using detail::fromSk;
+using detail::toSk;
+
 namespace {
 
 struct CgltfDeleter {
@@ -39,123 +43,62 @@ struct CgltfDeleter {
 
 using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
-[[nodiscard]] Mat4d mat4dFromTrs(const cgltf_node* node) noexcept {
+/// The local matrix of a node: its matrix, or T * R * S with the rotation normalised (a rotation
+/// no longer than 1e-12 is the identity).
+[[nodiscard]] sk::DMat4 localMatrix(const cgltf_node* node) noexcept {
     if (node->has_matrix) {
-        Mat4d m{};
-        for (int i = 0; i < 16; ++i) {
-            m.m[i] = static_cast<double>(node->matrix[i]);
-        }
-        return m;
+        const cgltf_float* e = node->matrix;
+        return {{e[0], e[1], e[2], e[3]}, {e[4], e[5], e[6], e[7]}, {e[8], e[9], e[10], e[11]},
+                {e[12], e[13], e[14], e[15]}};
     }
-
-    const double tx = node->has_translation ? static_cast<double>(node->translation[0]) : 0.0;
-    const double ty = node->has_translation ? static_cast<double>(node->translation[1]) : 0.0;
-    const double tz = node->has_translation ? static_cast<double>(node->translation[2]) : 0.0;
-
-    const double sx = node->has_scale ? static_cast<double>(node->scale[0]) : 1.0;
-    const double sy = node->has_scale ? static_cast<double>(node->scale[1]) : 1.0;
-    const double sz = node->has_scale ? static_cast<double>(node->scale[2]) : 1.0;
-
-    double qx = node->has_rotation ? static_cast<double>(node->rotation[0]) : 0.0;
-    double qy = node->has_rotation ? static_cast<double>(node->rotation[1]) : 0.0;
-    double qz = node->has_rotation ? static_cast<double>(node->rotation[2]) : 0.0;
-    double qw = node->has_rotation ? static_cast<double>(node->rotation[3]) : 1.0;
-    const double qLen = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-    if (qLen > 1e-12) {
-        qx /= qLen;
-        qy /= qLen;
-        qz /= qLen;
-        qw /= qLen;
-    } else {
-        qx = qy = qz = 0.0;
-        qw = 1.0;
-    }
-
-    const double xx = qx * qx, yy = qy * qy, zz = qz * qz;
-    const double xy = qx * qy, xz = qx * qz, yz = qy * qz;
-    const double wx = qw * qx, wy = qw * qy, wz = qw * qz;
-
-    Mat4d r{};
-    r.m[0] = (1.0 - 2.0 * (yy + zz)) * sx;
-    r.m[1] = (2.0 * (xy + wz)) * sx;
-    r.m[2] = (2.0 * (xz - wy)) * sx;
-    r.m[3] = 0.0;
-
-    r.m[4] = (2.0 * (xy - wz)) * sy;
-    r.m[5] = (1.0 - 2.0 * (xx + zz)) * sy;
-    r.m[6] = (2.0 * (yz + wx)) * sy;
-    r.m[7] = 0.0;
-
-    r.m[8] = (2.0 * (xz + wy)) * sz;
-    r.m[9] = (2.0 * (yz - wx)) * sz;
-    r.m[10] = (1.0 - 2.0 * (xx + yy)) * sz;
-    r.m[11] = 0.0;
-
-    r.m[12] = tx;
-    r.m[13] = ty;
-    r.m[14] = tz;
-    r.m[15] = 1.0;
-    return r;
+    const auto component = [](bool has, const cgltf_float* v, int i, double fallback) noexcept {
+        return has ? static_cast<double>(v[i]) : fallback;
+    };
+    const sk::DVec3 t{component(node->has_translation, node->translation, 0, 0.0),
+                      component(node->has_translation, node->translation, 1, 0.0),
+                      component(node->has_translation, node->translation, 2, 0.0)};
+    const sk::DVec3 s{component(node->has_scale, node->scale, 0, 1.0),
+                      component(node->has_scale, node->scale, 1, 1.0),
+                      component(node->has_scale, node->scale, 2, 1.0)};
+    const sk::DQuat q{component(node->has_rotation, node->rotation, 0, 0.0),
+                      component(node->has_rotation, node->rotation, 1, 0.0),
+                      component(node->has_rotation, node->rotation, 2, 0.0),
+                      component(node->has_rotation, node->rotation, 3, 1.0)};
+    return sk::DMat4::fromTRS(t, sk::normalizeOr(q, sk::DQuat::identity(), 1.0e-12), s);
 }
 
-[[nodiscard]] Mat4d computeNodeWorldTransformDouble(const cgltf_node* node) noexcept {
-    Mat4d local = mat4dFromTrs(node);
-    if (!node->parent) {
-        return local;
-    }
-    return multiply(computeNodeWorldTransformDouble(node->parent), local);
+[[nodiscard]] sk::DMat4 worldMatrix(const cgltf_node* node) noexcept {
+    const sk::DMat4 local = localMatrix(node);
+    return node->parent ? worldMatrix(node->parent) * local : local;
 }
 
-/// Everything needed to bake a node world transform into vertex data, derived once per node so the
+/// Everything needed to bake a transform into vertex data, derived once per node so the
 /// per-vertex loops only do multiply-adds (no matrix inversion, no branches on the matrix).
 struct BakedTransform {
-    Mat4d world = Mat4d::identity(); ///< Positions (affine, double precision).
-    double linear[9] = {};           ///< Upper 3x3, column-major: tangents, position deltas.
-    double normal[9] = {};           ///< Inverse-transpose of the upper 3x3, column-major: normals.
-    double normalDeltaScale = 1.0;   ///< cbrt(|det|): keeps normal deltas unit-consistent.
-    bool flipWinding = false;        ///< det < 0: mirror transform, triangles must be re-wound.
+    sk::DMat4 world{};             ///< Positions (affine, double precision).
+    sk::DMat3 linear{};            ///< Upper 3x3: tangents, position deltas.
+    sk::DMat3 normal{sk::DVec3{}, sk::DVec3{}, sk::DVec3{}}; ///< Inverse-transpose (zero if singular).
+    double normalDeltaScale = 1.0; ///< cbrt(|det|): keeps normal deltas unit-consistent.
+    bool flipWinding = false;      ///< det < 0: mirror transform, triangles must be re-wound.
 };
 
-[[nodiscard]] BakedTransform makeBakedTransform(const Mat4d& world) noexcept {
+[[nodiscard]] BakedTransform makeBakedTransform(const sk::DMat4& world) noexcept {
     BakedTransform bt{};
     bt.world = world;
-    for (int c = 0; c < 3; ++c) {
-        for (int r = 0; r < 3; ++r) {
-            bt.linear[c * 3 + r] = world.m[c * 4 + r];
-        }
-    }
-    const double* a0 = bt.linear + 0;
-    const double* a1 = bt.linear + 3;
-    const double* a2 = bt.linear + 6;
-    // Columns of the cofactor matrix (== det * inverse-transpose): a1 x a2, a2 x a0, a0 x a1.
-    const auto cross = [](const double* u, const double* v, double* out) noexcept {
-        out[0] = u[1] * v[2] - u[2] * v[1];
-        out[1] = u[2] * v[0] - u[0] * v[2];
-        out[2] = u[0] * v[1] - u[1] * v[0];
-    };
-    cross(a1, a2, bt.normal + 0);
-    cross(a2, a0, bt.normal + 3);
-    cross(a0, a1, bt.normal + 6);
-    const double det = a0[0] * bt.normal[0] + a0[1] * bt.normal[1] + a0[2] * bt.normal[2];
-    if (std::isfinite(det) && std::fabs(det) > 1e-300) {
-        const double invDet = 1.0 / det;
-        for (double& e : bt.normal) {
-            e *= invDet;
-        }
+    bt.linear = sk::DMat3{world.c0.xyz(), world.c1.xyz(), world.c2.xyz()};
+    const double det = sk::determinant(bt.linear);
+    if (sk::isFinite(det) && sk::abs(det) > 1e-300) {
+        bt.normal = sk::transpose(sk::inverse(bt.linear));
         bt.flipWinding = det < 0.0;
-        bt.normalDeltaScale = std::cbrt(std::fabs(det));
+        bt.normalDeltaScale = sk::cbrt(sk::abs(det));
     }
     return bt;
 }
 
-/// out = M3 * v (M3 column-major 3x3), computed in double precision.
-[[nodiscard]] inline Vec3 mul3x3(const double* m3, float x, float y, float z) noexcept {
-    const double dx = static_cast<double>(x);
-    const double dy = static_cast<double>(y);
-    const double dz = static_cast<double>(z);
-    return {static_cast<float>(m3[0] * dx + m3[3] * dy + m3[6] * dz),
-            static_cast<float>(m3[1] * dx + m3[4] * dy + m3[7] * dz),
-            static_cast<float>(m3[2] * dx + m3[5] * dy + m3[8] * dz)};
+/// m * v computed in double precision, rounded to float.
+[[nodiscard]] inline Vec3 mul3x3(const sk::DMat3& m, float x, float y, float z) noexcept {
+    const sk::DVec3 r = m * sk::DVec3{x, y, z};
+    return {static_cast<float>(r.x), static_cast<float>(r.y), static_cast<float>(r.z)};
 }
 
 [[nodiscard]] SurfaceFlags mapGltfMaterialFlags(const cgltf_material* mat) noexcept {
@@ -496,7 +439,7 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
     };
 
     dst.positions.resize(baseVertex + vCount);
-    ensureStream(dst.normals, Vec3{0.0f, 1.0f, 0.0f}, hasNorm);
+    ensureStream(dst.normals, fromSk(detail::kUp), hasNorm);
     ensureStream(dst.tangents, Vec4{1.0f, 0.0f, 0.0f, 1.0f}, hasTan);
     ensureStream(dst.uv0, Vec2{0.0f, 0.0f}, hasUv0);
     ensureStream(dst.uv1, Vec2{0.0f, 0.0f}, hasUv1);
@@ -508,7 +451,7 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
         const float* p = d.positions.data() + i * 3u;
         Vec3 pos{p[0], p[1], p[2]};
         if (xf) {
-            const Vec3d tp = transformPoint(xf->world, pos);
+            const sk::DVec3 tp = sk::transformPoint(xf->world, sk::DVec3(toSk(pos)));
             pos = {static_cast<float>(tp.x), static_cast<float>(tp.y), static_cast<float>(tp.z)};
         }
         dst.positions[baseVertex + i] = pos;
@@ -519,14 +462,14 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
             if (xf) {
                 nv = mul3x3(xf->normal, n[0], n[1], n[2]);
             }
-            dst.normals[baseVertex + i] = normalizeSafe(nv, {0.0f, 1.0f, 0.0f});
+            dst.normals[baseVertex + i] = detail::normalizeOr(nv, detail::kUp);
         }
         if (hasTan) {
             const float* t = d.tangents.data() + i * 4u;
             Vec3 tv{t[0], t[1], t[2]};
             float w = t[3] < 0.0f ? -1.0f : 1.0f;
             if (xf) {
-                tv = normalizeSafe(mul3x3(xf->linear, t[0], t[1], t[2]), {1.0f, 0.0f, 0.0f});
+                tv = detail::normalizeOr(mul3x3(xf->linear, t[0], t[1], t[2]), sk::Vec3{1.0f, 0.0f, 0.0f});
                 w = xf->flipWinding ? -w : w;
             }
             dst.tangents[baseVertex + i] = {tv.x, tv.y, tv.z, w};
@@ -583,10 +526,8 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
                             // normal (the inverse-transpose is not length preserving).
                             const float* n = d.normals.data() + i * 3u;
                             const Vec3 base = dst.normals[baseVertex + i];
-                            const Vec3 morphed =
-                                normalizeSafe(mul3x3(xf->normal, n[0] + dn[0], n[1] + dn[1],
-                                                     n[2] + dn[2]),
-                                              base);
+                            const Vec3 morphed = detail::normalizeOr(
+                                mul3x3(xf->normal, n[0] + dn[0], n[1] + dn[1], n[2] + dn[2]), toSk(base));
                             tdn = {morphed.x - base.x, morphed.y - base.y, morphed.z - base.z};
                         } else {
                             const float s = static_cast<float>(xf->normalDeltaScale);
@@ -658,10 +599,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         if (j < ibmCount) {
             std::memcpy(bone.inverseBindMatrix.m, ibm.data() + j * 16u, 16u * sizeof(float));
         }
-        const Mat4d localD = mat4dFromTrs(joint);
-        for (int e = 0; e < 16; ++e) {
-            bone.bindLocalMatrix.m[e] = static_cast<float>(localD.m[e]);
-        }
+        bone.bindLocalMatrix = fromSk(sk::Mat4(localMatrix(joint)));
         outBones[j] = std::move(bone);
     }
 }
@@ -679,7 +617,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
             continue;
         }
         foundMeshNode = true;
-        const Mat4d worldXform = computeNodeWorldTransformDouble(&node);
+        const sk::DMat4 worldXform = worldMatrix(&node);
         // glTF 2.0 (3.7.3.3): the transform of a node that instantiates a skinned mesh is ignored;
         // only the joint hierarchy places the vertices. Keep skinned meshes in bind space.
         const BakedTransform baked = makeBakedTransform(worldXform);
@@ -690,7 +628,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         entry.name = node.name ? std::string(node.name)
                                : (node.mesh->name ? std::string(node.mesh->name)
                                                   : ("mesh_" + std::to_string(n)));
-        entry.worldTransform = worldXform;
+        entry.worldTransform = fromSk(worldXform);
         entry.mesh.materials = materials;
         if (node.skin) {
             extractSkin(node.skin, entry.mesh.skeleton);
