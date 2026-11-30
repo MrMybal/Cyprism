@@ -318,6 +318,8 @@ if(CYPRISME_BUILD_TESTS)
         else()
             target_compile_options(cyprisme_gpu_shader_sim PRIVATE -w)
         endif()
+        # Same sanitizer as the libraries it links: MSVC refuses to mix ASan and non-ASan objects.
+        cyprisme_apply_sanitizer(cyprisme_gpu_shader_sim)
         add_test(NAME cyprisme_gpu_shader_sim COMMAND cyprisme_gpu_shader_sim)
     else()
         message(STATUS "Cyprisme: slangc not found, GPU shader simulation test disabled")

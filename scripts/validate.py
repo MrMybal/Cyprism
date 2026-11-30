@@ -8,6 +8,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from build import find_cmake, ROOT, run
@@ -52,10 +53,12 @@ def verify_slang_if_available() -> None:
     # CyprismeDagTraversal.slang includes CyprismeCulling.slang and CyprismeShared.slang; compiling
     # each entry point to SPIR-V checks the whole library.
     shader = shader_dir / "CyprismeDagTraversal.slang"
-    for entry in ("cyprismeDagTraversalBegin", "cyprismeDagTraverseRoots",
-                  "cyprismeDagPrepareNextPass", "cyprismeDagTraverseGroups"):
-        run([slangc, str(shader), "-I", str(inc_dir), "-I", str(shader_dir), "-entry", entry,
-             "-stage", "compute", "-target", "spirv", "-o", os.devnull])
+    # slangc refuses to write to os.devnull on Windows ("nul"): write into a temporary directory.
+    with tempfile.TemporaryDirectory() as out_dir:
+        for entry in ("cyprismeDagTraversalBegin", "cyprismeDagTraverseRoots",
+                      "cyprismeDagPrepareNextPass", "cyprismeDagTraverseGroups"):
+            run([slangc, str(shader), "-I", str(inc_dir), "-I", str(shader_dir), "-entry", entry,
+                 "-stage", "compute", "-target", "spirv", "-o", str(Path(out_dir) / f"{entry}.spv")])
     print("[OK] Cyprisme Slang shaders compiled cleanly to SPIR-V with slangc", flush=True)
 
 
