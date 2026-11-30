@@ -55,7 +55,7 @@ void testVersionAndTypes() {
     CYPRISME_CHECK(v.major == CYPRISME_VERSION_MAJOR);
     CYPRISME_CHECK(v.minor == CYPRISME_VERSION_MINOR);
     CYPRISME_CHECK(v.formatMajor == 2);
-    CYPRISME_CHECK(std::strcmp(cyprisme::versionString(), "0.3.0") == 0);
+    CYPRISME_CHECK(std::strcmp(cyprisme::versionString(), "0.4.0") == 0);
 
     cyprisme::MeshletId invalidId{};
     CYPRISME_CHECK(!invalidId.valid());

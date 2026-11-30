@@ -122,7 +122,7 @@ et scalar. Consulter les [instructions de validation](docs/Validation.md).
 ### Intégration CMake
 
 ```cmake
-find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.4 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 

@@ -5,32 +5,43 @@ CySkalyr's install prefixes (../CySkalyr/build/install, install-shared, install-
 Release libraries. That is enough everywhere except where the compiler refuses to mix them with
 the build being made: MSVC in Debug (debug CRT, iterator debug level) and MSVC with ASan
 (annotated containers); and Android while CySokl's own Android prefix predates 0.2. For those,
-this script builds both libraries from the sibling checkouts,
-out of tree, into build/deps/<variant>/ of THIS repository, and prints the prefix to pass as
+this script builds both libraries from the LAST COMMIT of the sibling checkouts (git archive HEAD,
+never their working tree, which may hold work in progress), out of tree, into
+build/deps/<variant>/ of THIS repository, and prints the prefix to pass as
 -DCYPRISME_CYSKALYR_PREFIX. Nothing is written inside the CySokl or CySkalyr checkouts. A variant
-is rebuilt only when the sources of either library changed.
+is rebuilt only when the last commit of either library changed; build/deps/<variant>/commits.txt
+names the commits it was built from.
 """
 
 import argparse
-import hashlib
+import io
 import platform
 import shutil
+import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 from build import ROOT, find_cmake, run
 
 
-def source_fingerprint(*sources: Path) -> str:
-    digest = hashlib.sha256()
-    for source in sources:
-        files = [source / "CMakeLists.txt", *sorted((source / "cmake").rglob("*")),
-                 *sorted((source / "include").rglob("*.h")), *sorted((source / "src").rglob("*"))]
-        for path in files:
-            if path.is_file():
-                digest.update(f"{source.name}/{path.relative_to(source).as_posix()}".encode())
-                digest.update(path.read_bytes())
-    return digest.hexdigest()
+def git(repo: Path, *args: str) -> bytes:
+    # safe.directory: a checkout may belong to another local account (sandboxed agents).
+    return subprocess.run(["git", "-c", f"safe.directory={repo.as_posix()}", "-C", str(repo), *args],
+                          check=True, capture_output=True).stdout
+
+
+def head_commit(repo: Path) -> str:
+    return git(repo, "rev-parse", "HEAD").decode().strip()
+
+
+def export_commit(repo: Path, commit: str, dest: Path) -> None:
+    """Writes the tree of `commit` to `dest`; the working tree is never read."""
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", "--format=tar", commit))) as tar:
+        tar.extractall(dest, filter="data")
 
 
 def variant_name(config: str, shared: bool, asan: bool, android_abi: str | None = None) -> str:
@@ -50,24 +61,34 @@ def build_deps(config: str, shared: bool = False, asan: bool = False, cyngine_ro
     With android_ndk, both are cross-compiled for arm64-v8a with Cyprisme's own toolchain file, so
     that the STL and the API level are the ones Cyprisme uses."""
     root = (cyngine_root or ROOT.parent).resolve()
-    cysokl_src, cyskalyr_src = root / "CySokl", root / "CySkalyr"
-    for src in (cysokl_src, cyskalyr_src):
-        if not (src / "CMakeLists.txt").exists():
-            raise SystemExit(f"error: sources not found at {src}")
+    for name in ("CySokl", "CySkalyr"):
+        if not (root / name / "CMakeLists.txt").exists():
+            raise SystemExit(f"error: sources not found at {root / name}")
     android_abi = "arm64-v8a" if android_ndk else None
     variant_dir = ROOT / "build" / "deps" / variant_name(config, shared, asan, android_abi)
     prefix = variant_dir / "prefix"
-    stamp = variant_dir / "fingerprint.txt"
-    fingerprint = source_fingerprint(cysokl_src, cyskalyr_src)
-    if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == fingerprint and \
+    stamp = variant_dir / "commits.txt"
+    commits = {name: head_commit(root / name) for name in ("CySokl", "CySkalyr")}
+    described = ", ".join(f"{name} {commit[:10]}" for name, commit in commits.items())
+    fingerprint = "".join(f"{name} {commit}\n" for name, commit in commits.items())
+    if stamp.exists() and stamp.read_text(encoding="utf-8") == fingerprint and \
             (prefix / "lib" / "cmake" / "CySkalyr" / "CySkalyrConfig.cmake").exists():
-        print(f"[deps] {variant_dir.name}: up to date", flush=True)
+        print(f"[deps] {variant_dir.name}: up to date ({described})", flush=True)
         return prefix
 
-    print(f"[deps] building {variant_dir.name} into {variant_dir}", flush=True)
-    for stale in (variant_dir / "cysokl", variant_dir / "cyskalyr", prefix):
-        if stale.exists():
+    print(f"[deps] building {variant_dir.name} into {variant_dir} from {described}", flush=True)
+    for stale in (variant_dir / "src", variant_dir / "cysokl", variant_dir / "cyskalyr", prefix, stamp,
+                  variant_dir / "fingerprint.txt"):
+        if stale.is_dir():
             shutil.rmtree(stale)
+        elif stale.exists():
+            stale.unlink()
+    # The sources of the last commits, never the working trees.
+    cysokl_src = variant_dir / "src" / "CySokl"
+    cyskalyr_src = variant_dir / "src" / "CySkalyr"
+    export_commit(root / "CySokl", commits["CySokl"], cysokl_src)
+    export_commit(root / "CySkalyr", commits["CySkalyr"], cyskalyr_src)
+
     cmake = find_cmake()
     on = lambda flag: "ON" if flag else "OFF"  # noqa: E731
     cross: list[str] = []
@@ -87,7 +108,7 @@ def build_deps(config: str, shared: bool = False, asan: bool = False, cyngine_ro
          *cross])
     run([cmake, "--build", str(variant_dir / "cyskalyr"), "--config", config, "--parallel"])
     run([cmake, "--install", str(variant_dir / "cyskalyr"), "--config", config, "--prefix", str(prefix)])
-    stamp.write_text(fingerprint + "\n", encoding="utf-8")
+    stamp.write_text(fingerprint, encoding="utf-8")
     return prefix
 
 

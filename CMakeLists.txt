@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Cyprisme VERSION 0.3.0 LANGUAGES CXX)
+project(Cyprisme VERSION 0.4.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC needs a separate Cyprisme ABI/dispatch implementation")
@@ -297,7 +297,9 @@ install(TARGETS ${CYPRISME_EXPORT_TARGETS}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# The former maths of Cyprisme (cyprisme/math/) are no longer part of the API: not installed.
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    PATTERN "cyprisme/math" EXCLUDE)
 install(DIRECTORY shaders/ DESTINATION ${CMAKE_INSTALL_DATADIR}/Cyprisme/shaders OPTIONAL)
 install(EXPORT CyprismeTargets
     NAMESPACE Cyprisme::
