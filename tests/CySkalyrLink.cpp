@@ -39,7 +39,7 @@ int main() {
                 unsigned{cysokl::linkedVersion().minor}, unsigned{cysokl::linkedVersion().patch});
 
     CYPRISME_CHECK(linked == cyskalyr::kCySkalyrVersion);
-    CYPRISME_CHECK(cyskalyr::kCySkalyrVersion.major == 0 && cyskalyr::kCySkalyrVersion.minor == 7);
+    CYPRISME_CHECK(cyskalyr::kCySkalyrVersion.major == 0 && cyskalyr::kCySkalyrVersion.minor == 8);
     // One CySokl per process: the one CySkalyr was built against is the one linked here.
     CYPRISME_CHECK(cyskalyr::builtAgainstCySoklVersion() == cysokl::linkedVersion());
     CYPRISME_CHECK(cysokl::linkedVersion() == cysokl::kCySoklVersion);

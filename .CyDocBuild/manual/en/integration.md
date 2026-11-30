@@ -5,7 +5,7 @@ description: Choose targets and install a relocatable package for another applic
 section: Manual
 parent: overview
 order: 20
-revision: 2
+revision: 3
 ---
 
 ## Choose a target {#targets}
@@ -42,7 +42,7 @@ cmake --install build/default --config Release --prefix build/install
 ```
 
 Configure the consumer with `CMAKE_PREFIX_PATH` set to the absolute
-installation prefixes of Cyprisme, CySkalyr 0.7 and CySokl 0.2, in the flavour
+installation prefixes of Cyprisme, CySkalyr 0.8 and CySokl 0.2, in the flavour
 (static or shared) Cyprisme was built with, then:
 
 ```cmake

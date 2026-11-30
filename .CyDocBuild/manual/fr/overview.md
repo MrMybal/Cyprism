@@ -4,7 +4,7 @@ title: Cyprisme
 description: Préparer, charger progressivement et réutiliser la géométrie 3D avec la bibliothèque C++20.
 section: Manuel
 order: 0
-sourceRevision: 2
+sourceRevision: 3
 next: quickstart
 ---
 
@@ -51,7 +51,7 @@ le haut, main gauche) et en centimètres. Les fichiers au format 1.x (mètres,
 se lit directement depuis `Documentation.html`, avec recherche et deux langues.
 
 La compilation des sources nécessite CMake, un compilateur C++20 et les paquets
-installés de **CySkalyr 0.7** et **CySokl 0.2**. Windows, Linux et Android ARM64
+installés de **CySkalyr 0.8** et **CySokl 0.2**. Windows, Linux et Android ARM64
 sont compilés et testés ; macOS dispose d’une configuration CI mais n’a pas été
 compilé avec CySkalyr. Ces configurations ne garantissent pas tous les
 compilateurs, processeurs ou appareils. Consulter les

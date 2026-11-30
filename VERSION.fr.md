@@ -22,7 +22,7 @@ refusés.
   `FrustumPlanes` -> `cyskalyr::Frustum` ; `NormalCone` -> `cyskalyr::NormalCone`. Les grands
   mondes utilisent `toCameraRelative` et `SectorCoord` de CySkalyr (secteurs de 65 536 cm). Les
   en-têtes `cyprisme/math/` sont supprimés.
-- **CMake :** `find_package(Cyprisme 0.4)` ; `CMAKE_PREFIX_PATH` doit aussi contenir CySkalyr 0.7
+- **CMake :** `find_package(Cyprisme 0.4)` ; `CMAKE_PREFIX_PATH` doit aussi contenir CySkalyr 0.8
   et CySokl 0.2, dans la variante (statique ou partagée) utilisée pour compiler Cyprisme.
 - **Refit :** appeler `refitMeshletBounds` sans `CpuBackend` ; l’ancienne surcharge est dépréciée
   et disparaît en 0.5.0. Dimensionner le scratch avec `DynamicRefitScratch::reserveForPage`.
@@ -31,9 +31,11 @@ refusés.
 
 - **CySkalyr partout :** tous les calculs internes utilisent les fonctions exactes de CySkalyr ;
   les résultats sont identiques au bit près sous Windows, Linux (GCC, Clang, ASan) et Android ARM64.
-- **Refit sur le kernel par lots de CySkalyr** (`boundsOfPointRanges`, un appel par page) : -22 %
-  par meshlet sur x86-64 AVX-512, +9 % sur ARM64 NEON (Quest 3). Le culling garde les kernels de
-  Cyprisme.
+- **Refit sur le kernel par lots de CySkalyr** (`boundsOfPointRanges`, un appel par page) : environ
+  -20 % par meshlet sur x86-64 AVX-512, +4 % sur ARM64 NEON (Quest 3) avec CySkalyr 0.8. Le culling
+  garde les kernels de Cyprisme : mêmes masques que `cullSpheresAndCones` de CySkalyr 0.8 sur des
+  enregistrements, un peu plus rapides pour le masque d’octets (0,9 contre 1,1 ns par meshlet en
+  AVX-512, 5,6 contre 5,9 en NEON).
 - **Validation :** `cyprisme_cyskalyr_link` vérifie CySkalyr et CySokl liés ;
   `scripts/build_deps.py` construit leurs variantes Debug et ASan depuis leur dernier commit.
 - **Soudure sur `roundToI64` de CySkalyr 0.7** (une seule conversion, définie pour toute entrée) :

@@ -5,7 +5,7 @@ description: Diagnostiquer les échecs de compilation, lecture, streaming et int
 section: Manuel
 parent: overview
 order: 90
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Compilation ou paquet introuvable {#build}
@@ -16,7 +16,7 @@ Visual Studio 2022 et de CMake. Pour les presets Ninja, rendre Ninja disponible.
 
 Si `find_package` ne trouve pas Cyprisme ou CySkalyr, exécuter d’abord
 `cmake --install`, puis renseigner dans `CMAKE_PREFIX_PATH` du consommateur les
-préfixes d’installation de Cyprisme, CySkalyr 0.7 et CySokl 0.2, dans la
+préfixes d’installation de Cyprisme, CySkalyr 0.8 et CySokl 0.2, dans la
 variante (statique ou partagée) utilisée pour compiler Cyprisme. Faire
 correspondre les bibliothèques runtime Debug et Release avec MSVC : les
 compilations Debug et ASan demandent les variantes que construit

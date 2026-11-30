@@ -4,7 +4,7 @@ title: Cyprisme
 description: Prepare, stream and reuse 3D geometry with the C++20 library.
 section: Manual
 order: 0
-revision: 2
+revision: 3
 next: quickstart
 ---
 
@@ -49,7 +49,7 @@ uses **CyDoc 0.2.0** and can be read directly from `Documentation.html`,
 including search and both languages.
 
 Build from source with CMake and a C++20 compiler, against installed
-**CySkalyr 0.7** and **CySokl 0.2** packages. Windows, Linux and Android ARM64
+**CySkalyr 0.8** and **CySokl 0.2** packages. Windows, Linux and Android ARM64
 are built and tested; macOS has a CI definition but has not been built with
 CySkalyr. These configurations do not provide a guarantee for every compiler,
 CPU or device. See the [build requirements](doc:quickstart#requirements) and

@@ -19,7 +19,7 @@ the units and the file format change; files of format 1.x are refused.
   `FrustumPlanes` -> `cyskalyr::Frustum`; `NormalCone` -> `cyskalyr::NormalCone`. Large worlds use
   CySkalyr's `toCameraRelative` and `SectorCoord` (65,536 cm sectors). The `cyprisme/math/`
   headers are removed.
-- **CMake**: `find_package(Cyprisme 0.4)`; `CMAKE_PREFIX_PATH` must also hold CySkalyr 0.7 and
+- **CMake**: `find_package(Cyprisme 0.4)`; `CMAKE_PREFIX_PATH` must also hold CySkalyr 0.8 and
   CySokl 0.2, in the flavour (static or shared) Cyprisme was built with.
 - **Refit**: call `refitMeshletBounds` without `CpuBackend`; the former overload is deprecated
   and goes in 0.5.0. Size the scratch with `DynamicRefitScratch::reserveForPage`.
@@ -28,8 +28,10 @@ the units and the file format change; files of format 1.x are refused.
 
 - **CySkalyr everywhere**: every internal computation uses CySkalyr's exact functions; results
   are the same bits on Windows, Linux (GCC, Clang, ASan) and Android ARM64.
-- **Refit on CySkalyr's batch kernel** (`boundsOfPointRanges`, one call per page): -22 % per
-  meshlet on x86-64 AVX-512, +9 % on ARM64 NEON (Quest 3). Culling keeps Cyprisme's kernels.
+- **Refit on CySkalyr's batch kernel** (`boundsOfPointRanges`, one call per page): about -20 %
+  per meshlet on x86-64 AVX-512, +4 % on ARM64 NEON (Quest 3) with CySkalyr 0.8. Culling keeps
+  Cyprisme's kernels: the same masks as CySkalyr 0.8's `cullSpheresAndCones` on records, a little
+  faster for the byte mask (0.9 against 1.1 ns per meshlet on AVX-512, 5.6 against 5.9 on NEON).
 - **Validation**: `cyprisme_cyskalyr_link` checks the linked CySkalyr and CySokl;
   `scripts/build_deps.py` builds their Debug and ASan variants from their last commit.
 - **Seam welding on CySkalyr 0.7's `roundToI64`** (one conversion, defined for every input):

@@ -26,7 +26,7 @@
 
 ## Completed Milestones (v0.4.0) — move to CySkalyr
 
-- [x] **CySkalyr 0.7 / CySokl 0.2**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
+- [x] **CySkalyr 0.8 / CySokl 0.2**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
 - [x] **Cyngine's frame and unit**: +X forward, +Y right, +Z up, left-handed, centimetres; glTF converted once at import (`cyskalyr::kGltfFrame`).
 - [x] **`.cyprisme` format 2.0**: files of format 1.x are refused with `UnsupportedVersion` (re-cook them from their source).
 - [x] **CySkalyr types in the public API**: `cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`; Cyprisme's own `cyprisme/math/` headers are removed.
