@@ -34,6 +34,16 @@ def run(cmd: list[str]) -> None:
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
+def cyskalyr_args(config: str, shared: bool, asan: bool, prefix: str | None) -> list[str]:
+    """CMake arguments selecting the CySkalyr flavour; builds a build/deps/ variant when MSVC needs one."""
+    from build_deps import build_deps, needs_own_deps
+    if prefix is None and needs_own_deps(config, asan):
+        prefix = str(build_deps(config, shared, asan))
+    args = [f"-DCYPRISME_CYSKALYR_SHARED={'ON' if shared else 'OFF'}"]
+    args.append(f"-DCYPRISME_CYSKALYR_PREFIX={Path(prefix).resolve().as_posix() if prefix else ''}")
+    return args
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build Cyprisme")
     parser.add_argument("--preset", default=None, help="CMake configure preset")
@@ -45,6 +55,11 @@ def main() -> int:
     parser.add_argument("--scalar", action="store_true", help="Disable SIMD (CYPRISME_ENABLE_SIMD=OFF)")
     parser.add_argument("--asan", action="store_true", help="Enable CYPRISME_SANITIZE_ADDRESS=ON")
     parser.add_argument("--no-gltf", action="store_true", help="Disable Cyprisme::Gltf")
+    parser.add_argument("--cyskalyr-shared", action="store_true",
+                        help="Link the shared CySkalyr / CySokl (CYPRISME_CYSKALYR_SHARED=ON)")
+    parser.add_argument("--cyskalyr-prefix", default=None,
+                        help="Install prefix holding CySkalyr and CySokl (default: the sibling checkouts, "
+                             "or build/deps/ for MSVC Debug and ASan)")
     args = parser.parse_args()
 
     cmake = find_cmake()
@@ -63,6 +78,7 @@ def main() -> int:
             cfg_cmd.append("-DCYPRISME_SANITIZE_ADDRESS=ON")
         if args.no_gltf:
             cfg_cmd.append("-DCYPRISME_BUILD_GLTF=OFF")
+        cfg_cmd += cyskalyr_args(args.config, args.cyskalyr_shared, args.asan, args.cyskalyr_prefix)
         run(cfg_cmd)
         run([cmake, "--build", "--preset", args.preset, "--config", args.config])
         return 0
@@ -79,6 +95,7 @@ def main() -> int:
         f"-DCYPRISME_ENABLE_SIMD={'OFF' if args.scalar else 'ON'}",
         f"-DCYPRISME_SANITIZE_ADDRESS={'ON' if args.asan else 'OFF'}",
         f"-DCYPRISME_BUILD_GLTF={'OFF' if args.no_gltf else 'ON'}",
+        *cyskalyr_args(args.config, args.cyskalyr_shared, args.asan, args.cyskalyr_prefix),
     ]
     run(cfg_cmd)
     run([cmake, "--build", str(build_dir), "--config", args.config, "--parallel"])

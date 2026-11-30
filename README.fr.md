@@ -71,9 +71,17 @@ portables utilisent Ninja. Les configurations CI couvrent Windows, Linux et macO
 Un script Android ARM64 est fourni ; ARM64EC n’est pas pris en charge. Ces
 configurations ne garantissent pas tous les compilateurs ou appareils.
 
-Les dépendances C++ sont incluses et ne demandent aucun téléchargement pendant
-la compilation CMake. Télécharger ou cloner les sources, puis compiler la
-bibliothèque et la CLI optionnelle.
+Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.6** (maths) et
+**CySokl 0.2** (fondations), trouvées comme paquets CMake installés. Sans
+`CMAKE_PREFIX_PATH`, la compilation utilise les préfixes d’installation des
+dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `build/install-linux`,
+leurs variantes `-shared` avec `CYPRISME_CYSKALYR_SHARED=ON`). Ces préfixes
+contiennent des bibliothèques Release : les compilations MSVC Debug et ASan
+utilisent des variantes que `scripts/build_deps.py` construit dans `build/deps/`
+(les scripts d’aide l’appellent eux-mêmes). Les autres dépendances C++ sont
+incluses et ne demandent aucun téléchargement pendant la compilation CMake.
+Télécharger ou cloner les sources, puis compiler la bibliothèque et la CLI
+optionnelle.
 
 Pour lire le manuel, extraire l’archive complète des sources et ouvrir
 [`Documentation/Documentation.html`](Documentation/Documentation.html#/fr/overview).
@@ -118,8 +126,10 @@ find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
-Renseigner le préfixe d’installation dans `CMAKE_PREFIX_PATH`, ou utiliser
-`add_subdirectory(external/Cyprism)` pour intégrer les sources.
+Renseigner dans `CMAKE_PREFIX_PATH` les préfixes d’installation de Cyprisme,
+CySkalyr et CySokl (dans la variante statique ou partagée utilisée pour compiler
+Cyprisme), ou utiliser `add_subdirectory(external/Cyprism)` pour intégrer les
+sources.
 
 | Cible | Rôle |
 | --- | --- |

@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from build import find_cmake, ROOT, run
+from build import cyskalyr_args, find_cmake, ROOT, run
 
 
 def find_ctest(cmake_path: str) -> str:
@@ -66,6 +66,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate Cyprisme repository")
     parser.add_argument("--config", default="Release", choices=["Debug", "Release"])
     parser.add_argument("--run-measurements", action="store_true", help="Also run cyprisme_measurements")
+    parser.add_argument("--cyskalyr-shared", action="store_true", help="Link the shared CySkalyr / CySokl")
+    parser.add_argument("--cyskalyr-prefix", default=None, help="Install prefix holding CySkalyr and CySokl")
     args = parser.parse_args()
 
     verify_third_party_manifest()
@@ -74,7 +76,9 @@ def main() -> int:
     cmake = find_cmake()
     ctest = find_ctest(cmake)
 
-    build_dir = ROOT / "build" / "validate"
+    # One build directory per flavour: the CySkalyr libraries differ (MSVC Debug, shared).
+    suffix = ("-debug" if args.config == "Debug" else "") + ("-shared" if args.cyskalyr_shared else "")
+    build_dir = ROOT / "build" / f"validate{suffix}"
     cfg_cmd = [
         cmake,
         "-S", str(ROOT),
@@ -86,6 +90,7 @@ def main() -> int:
         "-DCYPRISME_BUILD_CLI=ON",
         "-DCYPRISME_BUILD_GLTF=ON",
         "-DCYPRISME_ENABLE_SIMD=ON",
+        *cyskalyr_args(args.config, args.cyskalyr_shared, False, args.cyskalyr_prefix),
     ]
     run(cfg_cmd)
     run([cmake, "--build", str(build_dir), "--config", args.config, "--parallel"])

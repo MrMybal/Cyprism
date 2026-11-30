@@ -18,6 +18,80 @@ option(CYPRISME_ENABLE_SIMD "Build architecture-specific SIMD kernels" ON)
 option(CYPRISME_ENABLE_AVX512 "Build optional x64 AVX-512 kernels" ON)
 option(CYPRISME_ENABLE_SVE "Build optional ARM64 Linux/Android scalable SVE kernels" ON)
 option(CYPRISME_SANITIZE_ADDRESS "Enable AddressSanitizer/UBSan for validation builds" OFF)
+option(CYPRISME_CYSKALYR_SHARED "Link the shared CySkalyr and CySokl libraries instead of the static ones" OFF)
+
+# ---------------------------------------------------------------------------
+# CySkalyr (Cyngine's maths) and CySokl (its foundation library)
+# ---------------------------------------------------------------------------
+# Located, in this order, by:
+#   1. CYPRISME_CYSKALYR_PREFIX: one prefix holding both packages (what scripts/build_deps.py
+#      writes for MSVC Debug and ASan builds);
+#   2. CySkalyr_DIR / CySokl_DIR, or CMAKE_PREFIX_PATH naming CySkalyr;
+#   3. otherwise a Cyngine checkout is assumed: the install prefixes of the sibling CySkalyr and
+#      CySokl repositories, picked by platform and by CYPRISME_CYSKALYR_SHARED (named as CySkalyr's
+#      scripts name them). They hold Release libraries.
+set(CYPRISME_CYSKALYR_PREFIX "" CACHE PATH "Install prefix holding both CySkalyr and CySokl (optional)")
+cmake_path(GET CMAKE_CURRENT_SOURCE_DIR PARENT_PATH _cyp_parent_dir)
+set(CYPRISME_CYNGINE_ROOT "${_cyp_parent_dir}" CACHE PATH
+    "Directory holding the CySkalyr and CySokl checkouts (used when they are not located otherwise)")
+if(CYPRISME_CYSKALYR_PREFIX)
+    set(_cyp_dir_pattern "${CYPRISME_CYSKALYR_PREFIX}/lib/cmake/<lib>")
+else()
+    if(ANDROID)
+        set(_cyp_prefix_name "install-android-${CMAKE_ANDROID_ARCH_ABI}")
+    elseif(WIN32)
+        set(_cyp_prefix_name "install")
+    else()
+        set(_cyp_prefix_name "install-linux")
+    endif()
+    if(CYPRISME_CYSKALYR_SHARED)
+        string(APPEND _cyp_prefix_name "-shared")
+    endif()
+    set(_cyp_dir_pattern "${CYPRISME_CYNGINE_ROOT}/<lib>/build/${_cyp_prefix_name}/lib/cmake/<lib>")
+endif()
+if(DEFINED CYPRISME_PREFIX_PATTERN_USED AND NOT CYPRISME_PREFIX_PATTERN_USED STREQUAL _cyp_dir_pattern)
+    # The prefix or the flavour changed since the last configure: forget what was found before.
+    unset(CySkalyr_DIR CACHE)
+    unset(CySokl_DIR CACHE)
+    unset(CYPRISME_PREFIX_PATTERN_USED CACHE)
+endif()
+if(CYPRISME_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCHES "CySkalyr"))
+    foreach(_cyp_lib IN ITEMS CySkalyr CySokl)
+        string(REPLACE "<lib>" "${_cyp_lib}" _cyp_dir "${_cyp_dir_pattern}")
+        if(EXISTS "${_cyp_dir}/${_cyp_lib}Config.cmake")
+            set(${_cyp_lib}_DIR "${_cyp_dir}" CACHE PATH "Directory containing ${_cyp_lib}Config.cmake" FORCE)
+            set(CYPRISME_PREFIX_PATTERN_USED "${_cyp_dir_pattern}" CACHE INTERNAL "")
+        elseif(CYPRISME_CYSKALYR_PREFIX)
+            message(FATAL_ERROR "CYPRISME_CYSKALYR_PREFIX=${CYPRISME_CYSKALYR_PREFIX} has no ${_cyp_lib} package")
+        endif()
+    endforeach()
+endif()
+find_package(CySkalyr 0.6 CONFIG REQUIRED)
+get_target_property(_cyp_cyskalyr_type CySkalyr::CySkalyr TYPE)
+if(CYPRISME_CYSKALYR_SHARED AND NOT _cyp_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "CYPRISME_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyp_cyskalyr_type} "
+                        "CySkalyr: point CySkalyr_DIR and CySokl_DIR at a shared install prefix.")
+elseif(NOT CYPRISME_CYSKALYR_SHARED AND _cyp_cyskalyr_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "CYPRISME_CYSKALYR_SHARED is OFF but ${CySkalyr_DIR} holds a shared CySkalyr: "
+                        "turn the option ON or point CySkalyr_DIR and CySokl_DIR at a static install prefix.")
+endif()
+message(STATUS "Cyprisme: CySkalyr ${CySkalyr_VERSION} (${_cyp_cyskalyr_type}) from ${CySkalyr_DIR}, "
+               "CySokl ${CySokl_VERSION} from ${CySokl_DIR}")
+get_target_property(_cyp_cyskalyr_configs CySkalyr::CySkalyr IMPORTED_CONFIGURATIONS)
+if(MSVC AND NOT "DEBUG" IN_LIST _cyp_cyskalyr_configs)
+    message(STATUS "Cyprisme: this CySkalyr has no Debug build; MSVC Debug and ASan builds of Cyprisme need "
+                   "-DCYPRISME_CYSKALYR_PREFIX=<prefix printed by scripts/build_deps.py>")
+endif()
+
+# Executables linked to the shared CySkalyr on Windows need its DLL and CySokl's next to them.
+function(cyprisme_copy_runtime_dlls target_name)
+    if(WIN32 AND CYPRISME_CYSKALYR_SHARED)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
+            COMMAND_EXPAND_LISTS)
+    endif()
+endfunction()
 
 function(cyprisme_apply_strict_warnings target_name)
     if(MSVC)
@@ -113,6 +187,8 @@ target_include_directories(CyprismeRuntime
         ${CMAKE_CURRENT_SOURCE_DIR}/src
         ${CMAKE_CURRENT_SOURCE_DIR}/third_party/meshoptimizer/src
 )
+# PRIVATE until the public headers use CySkalyr's types (migration phase 3).
+target_link_libraries(CyprismeRuntime PRIVATE CySkalyr::CySkalyr)
 cyprisme_configure_simd(CyprismeRuntime)
 cyprisme_apply_strict_warnings(CyprismeRuntime)
 cyprisme_apply_sanitizer(CyprismeRuntime)
@@ -141,7 +217,7 @@ set_target_properties(CyprismeCook PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 target_compile_features(CyprismeCook PUBLIC cxx_std_20)
-target_link_libraries(CyprismeCook PUBLIC Cyprisme::Runtime)
+target_link_libraries(CyprismeCook PUBLIC Cyprisme::Runtime PRIVATE CySkalyr::CySkalyr)
 target_include_directories(CyprismeCook
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -166,7 +242,7 @@ if(CYPRISME_BUILD_GLTF)
         POSITION_INDEPENDENT_CODE ON
     )
     target_compile_features(CyprismeGltf PUBLIC cxx_std_20)
-    target_link_libraries(CyprismeGltf PUBLIC Cyprisme::Cook)
+    target_link_libraries(CyprismeGltf PUBLIC Cyprisme::Cook PRIVATE CySkalyr::CySkalyr)
     target_include_directories(CyprismeGltf
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -197,7 +273,14 @@ if(CYPRISME_BUILD_CLI)
     target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme)
     cyprisme_apply_strict_warnings(cyprisme_cli)
     cyprisme_apply_sanitizer(cyprisme_cli)
+    cyprisme_copy_runtime_dlls(cyprisme_cli)
     install(TARGETS cyprisme_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(CYPRISME_CYSKALYR_SHARED)
+        # The installed tool runs on its own: ship the shared libraries it loads.
+        install(IMPORTED_RUNTIME_ARTIFACTS CySkalyr::CySkalyr CySokl::CySokl
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -257,6 +340,7 @@ if(CYPRISME_BUILD_TESTS)
         target_include_directories(${test_name} PRIVATE src)
         cyprisme_apply_strict_warnings(${test_name})
         cyprisme_apply_sanitizer(${test_name})
+        cyprisme_copy_runtime_dlls(${test_name})
         add_test(NAME ${test_name} COMMAND ${test_name})
     endfunction()
 
@@ -271,6 +355,11 @@ if(CYPRISME_BUILD_TESTS)
     if(CYPRISME_BUILD_GLTF)
         cyprisme_add_test(cyprisme_gltf_regression tests/GltfRegression.cpp)
     endif()
+    # CySkalyr is wired in: headers and linked library agree, the float environment is strict.
+    cyprisme_add_test(cyprisme_cyskalyr_link tests/CySkalyrLink.cpp)
+    target_link_libraries(cyprisme_cyskalyr_link PRIVATE CySkalyr::CySkalyr)
+    target_compile_definitions(cyprisme_cyskalyr_link PRIVATE
+        CYPRISME_EXPECT_CYSKALYR_SHARED=$<BOOL:${CYPRISME_CYSKALYR_SHARED}>)
 
     # Reference Slang shaders run on the CPU: slangc compiles them to C++ and the test checks them
     # against the C++ runtime (DAG traversal, refit + normal cone). Optional: needs slangc.
@@ -320,6 +409,7 @@ if(CYPRISME_BUILD_TESTS)
         endif()
         # Same sanitizer as the libraries it links: MSVC refuses to mix ASan and non-ASan objects.
         cyprisme_apply_sanitizer(cyprisme_gpu_shader_sim)
+        cyprisme_copy_runtime_dlls(cyprisme_gpu_shader_sim)
         add_test(NAME cyprisme_gpu_shader_sim COMMAND cyprisme_gpu_shader_sim)
     else()
         message(STATUS "Cyprisme: slangc not found, GPU shader simulation test disabled")
@@ -335,12 +425,14 @@ if(CYPRISME_BUILD_MEASUREMENTS)
     target_include_directories(cyprisme_measurements PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_measurements)
     cyprisme_apply_sanitizer(cyprisme_measurements)
+    cyprisme_copy_runtime_dlls(cyprisme_measurements)
 
     # Performance regression guard: ratio/complexity checks, fails on algorithmic regressions.
     add_executable(cyprisme_perf_guard tests/PerfGuard.cpp)
     target_link_libraries(cyprisme_perf_guard PRIVATE Cyprisme::Cyprisme)
     target_include_directories(cyprisme_perf_guard PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_perf_guard)
+    cyprisme_copy_runtime_dlls(cyprisme_perf_guard)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -356,5 +448,6 @@ if(CYPRISME_BUILD_EXAMPLES)
         target_link_libraries(cyprisme_example_${ex_name} PRIVATE Cyprisme::Cyprisme)
         cyprisme_apply_strict_warnings(cyprisme_example_${ex_name})
         cyprisme_apply_sanitizer(cyprisme_example_${ex_name})
+        cyprisme_copy_runtime_dlls(cyprisme_example_${ex_name})
     endforeach()
 endif()

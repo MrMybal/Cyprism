@@ -6,12 +6,14 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.3.0** (`.
 
 ## 1. Installed Package Location & CMake Integration
 
-- **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`.
+- **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`, plus
+  the prefixes of **CySkalyr 0.6** and **CySokl 0.2**: `CyprismeConfig.cmake` calls
+  `find_dependency(CySkalyr 0.6)`. Use the flavour (static or shared) Cyprisme was built with.
 - **MSVC configurations**: install `Release` (`Cyprisme*.lib`) and `Debug` (`Cyprisme*d.lib`) separately when consumers need both `/MD` and `/MDd`.
 
 ```cmake
 # Configure consumer with:
-#   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>"
+#   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
 find_package(Cyprisme CONFIG REQUIRED)
 

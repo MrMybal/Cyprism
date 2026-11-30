@@ -67,7 +67,14 @@ presets use Ninja. CI configurations cover Windows, Linux and macOS. An Android
 ARM64 helper is supplied; ARM64EC is unsupported. These configurations do not
 guarantee every compiler or device.
 
-C++ dependencies are vendored and require no downloads during CMake builds.
+Cyprisme is built on two Cyngine libraries: **CySkalyr 0.6** (maths) and
+**CySokl 0.2** (foundation), found as installed CMake packages. Without
+`CMAKE_PREFIX_PATH`, the build uses the install prefixes of sibling `CySkalyr/`
+and `CySokl/` checkouts (`build/install`, `build/install-linux`, their `-shared`
+variants with `CYPRISME_CYSKALYR_SHARED=ON`). Those prefixes hold Release
+libraries: MSVC Debug and ASan builds use variants that `scripts/build_deps.py`
+builds into `build/deps/` (the helper scripts call it themselves). Every other
+C++ dependency is vendored and requires no download during CMake builds.
 Download or clone the sources, then compile the library and optional CLI.
 
 To read the manual, extract the complete source ZIP and open
@@ -112,7 +119,8 @@ find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
-Set `CMAKE_PREFIX_PATH` to the installation prefix, or use
+Set `CMAKE_PREFIX_PATH` to the installation prefixes of Cyprisme, CySkalyr and
+CySokl (in the static or shared flavour Cyprisme was built with), or use
 `add_subdirectory(external/Cyprism)` when embedding the source.
 
 | Target | Purpose |
