@@ -5,14 +5,16 @@ description: Transformer les entrées RawMesh en fichiers compressés détermini
 section: Manuel
 parent: overview
 order: 30
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Préparer les entrées {#input}
 
 Utiliser `RawMesh` de `<cyprisme/cook/MeshCleaner.h>` ou importer glTF avec
 `<cyprisme/io/GltfImporter.h>`. Fournir les indices des triangles et les
-positions locales au maillage. Conserver les affectations de matériaux et les
+positions locales au maillage, dans le repère de Cyngine et en centimètres ;
+l’importeur glTF convertit lui-même depuis le repère glTF. Une face avant
+vérifie : `cross(b - a, c - a)` sort de la surface. Conserver les affectations de matériaux et les
 indicateurs de surface pour la géométrie de collision ou de visibilité.
 
 Le préparateur nettoie les entrées invalides et dégénérées, construit les
@@ -30,7 +32,7 @@ Cet exemple crée un triangle et l’enregistre sur disque :
 
 int main() {
     cyprisme::RawMesh raw{};
-    raw.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    raw.positions = {{0, 0, 0}, {100, 0, 0}, {0, 100, 0}}; // cm, face vers +Z
     raw.indices = {0, 1, 2};
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;

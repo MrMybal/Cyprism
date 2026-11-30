@@ -5,7 +5,7 @@ description: Select resident geometry and integrate asynchronous page loading.
 section: Manual
 parent: overview
 order: 40
-revision: 1
+revision: 2
 ---
 
 ## Read an asset {#read}
@@ -30,7 +30,9 @@ information from memory without decoding the geometry.
 ## Select and schedule {#selection}
 
 `selectDagCut` in `<cyprisme/runtime/DagSelector.h>` selects a cut using view
-parameters, projected error and current residency. Keep reusable
+parameters, projected error and current residency. `DagViewParams::cameraLocalPos`
+is the camera in the mesh's local space, in centimetres: compute it from f64
+world positions with `cyskalyr::toCameraRelative`. Keep reusable
 `DagSelectionScratch` storage rather than allocating it every frame.
 `PageStreamer::planFrame` produces a load/eviction plan for requested pages
 under the memory budget. Root page 0 remains pinned.

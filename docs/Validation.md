@@ -1,28 +1,40 @@
 # Cyprisme Validation & Testing
 
-All validation targets are opt-in (`CYPRISME_BUILD_TESTS=ON`, `CYPRISME_BUILD_MEASUREMENTS=ON`, `CYPRISME_BUILD_EXAMPLES=ON`, `CYPRISME_SANITIZE_ADDRESS=ON`) and fully self-contained offline using procedural geometry.
+All validation targets are opt-in (`CYPRISME_BUILD_TESTS=ON`, `CYPRISME_BUILD_MEASUREMENTS=ON`, `CYPRISME_BUILD_EXAMPLES=ON`, `CYPRISME_SANITIZE_ADDRESS=ON`) and fully self-contained offline using procedural geometry. Test meshes are built in Cyngine's frame (centimetres, +Z up) with CySkalyr's exact `sin` / `cos`, so their results are the same bits on every platform.
 
 ## Test Suites
 
 | Test Executable | Category | Coverage |
 | --- | --- | --- |
-| `cyprisme_contracts` | Contracts | `sizeof`/`alignof`/`offsetof` 16B C++↔Slang ABI checks, XXH64 test vectors, `Status`/`Result<T>`, `LinearArena`, XSAVE CPU policy, SIMD AABB parity. |
-| `cyprisme_foundation_regression` | Regression | LWC precision at 100M km and galactic `SectorCoord`, bounding sphere enclosure, 16/21-bit position quantization bounds, octahedral normal/tangent error, exact sum-preserving skin weights. |
-| `cyprisme_meshlet_regression` | Regression | NaN/degenerate cleanup, normal/tangent generation, meshlet bounds, all 3 quantization modes, position-only fast read, `UserChunks`, corruption checksum detection, bit-for-bit determinism. |
-| `cyprisme_dag_regression` | Regression | Multi-level Cluster DAG, error monotonicity, parent sphere enclosure, **topological zero-crack / zero-hole verification** across mixed-LOD camera cuts, zero-allocation `DagSelector`, `PageStreamer` LRU + Page 0 pinning, determinism. |
-| `cyprisme_skeletal_dynamic_regression` | Regression | Skinned cylinder + morph target cooking/round-trip, CPU skinning/morph evaluation, SIMD vs Scalar parity on `refitMeshletBounds` and `cullMeshletsBatch`. |
-| `cyprisme_rt_and_extract_regression` | Regression | BLAS/Cluster-BLAS/CLAS/DynamicRefit descriptors, seam-welded watertight collision extraction (LOD0, DAG budget, Proxy), LWC `WorldPos` extraction, selective `AlphaTested` UV visibility extraction, zero-copy `visitTriangles`, proxies-only partial `.cyprisme` read. |
-| `cyprisme_gltf_regression` | Regression | Procedural GLB 2.0 import, `double` node transforms, `alphaMode`/`doubleSided` → `SurfaceFlags` mapping. |
+| `cyprisme_contracts` | Contracts | `sizeof`/`alignof`/`offsetof` 16B C++↔Slang ABI checks, XXH64 test vectors, `Status`/`Result<T>`, `LinearArena`, XSAVE CPU policy, culling kernel parity across the compiled instruction sets. |
+| `cyprisme_foundation_regression` | Regression | 16/21-bit position quantization bounds, octahedral normal/tangent error, UV/color packing, exact sum-preserving skin weights. |
+| `cyprisme_meshlet_regression` | Regression | NaN/degenerate cleanup, normal/tangent generation, meshlet bounds, all 3 quantization modes, position-only fast read, `UserChunks`, corruption checksum detection, refusal of format 1.x files, bit-for-bit determinism, outward-facing test meshes. |
+| `cyprisme_dag_regression` | Regression | Multi-level Cluster DAG, error monotonicity, parent sphere enclosure, **topological zero-crack / zero-hole verification** across mixed-LOD camera cuts, zero-allocation `DagSelector`, top-down vs flat traversal, `PageStreamer` LRU + Page 0 pinning, determinism. |
+| `cyprisme_skeletal_dynamic_regression` | Regression | Skinned cylinder + morph target cooking/round-trip, page-local morph deltas, CPU skinning/morph evaluation, `refitMeshletBounds` giving the same bits with CySkalyr capped to each instruction set, conservative refit normal cones, `cullMeshletsBatch` parity. |
+| `cyprisme_rt_and_extract_regression` | Regression | BLAS/Cluster-BLAS/CLAS/DynamicRefit descriptors, seam-welded watertight collision extraction (LOD0, DAG budget, Proxy), f64 `worldPositions` far from the origin, selective `AlphaTested` UV visibility extraction, zero-copy `visitTriangles`, proxies-only partial `.cyprisme` read. |
+| `cyprisme_gltf_regression` | Regression | Procedural GLB 2.0 import into Cyngine's frame, nested / scaled / mirrored node transforms (winding flip), skinned nodes, sparse morph targets, malformed files, `alphaMode`/`doubleSided` → `SurfaceFlags`, debug GLB round trip. |
 | `cyprisme_v02_features_regression` | Regression | Opacity micromaps, async page loading and GLB debug export. |
 | `cyprisme_v03_features_regression` | Regression | Memory-mapped page I/O and deterministic batch cooking. |
-| `cyprisme_measurements` | Measurements | Reproducible benchmarks for cooking, compression ratio, decompression throughput, SIMD refit/culling speedup, and geometry extraction. |
+| `cyprisme_cyskalyr_link` | Contracts | The linked CySkalyr matches its headers, CySokl is the one CySkalyr was built against, and the floating-point environment is strict. |
+| `cyprisme_gpu_shader_sim` | Regression | The reference Slang shaders (DAG traversal, refit with normal cones) compiled to C++ by `slangc` and compared with the CPU (`selectDagCut`, `refitMeshletBounds`). Built only when `slangc` is found. |
+| `cyprisme_measurements` | Measurements | Reproducible benchmarks for cooking, compression ratio, decompression throughput, refit/culling speed and geometry extraction. |
+| `cyprisme_perf_guard` | Measurements | Performance ratios with limits (DAG traversal, culling SIMD/scalar, `resolveBackend`, `planFrame`, cook scaling); fails when a limit is exceeded. |
 
 ## Running Validation
 
 ```bash
-# Full validation (manifest SHA-256 + build + CTest + 4 examples + benchmarks)
+# Full validation (manifest SHA-256 + build + CTest + examples + measurements + perf guard)
 python scripts/validate.py --run-measurements
+
+# Debug, or against the shared CySkalyr / CySokl
+python scripts/validate.py --config Debug
+python scripts/validate.py --cyskalyr-shared
 
 # Verify both SIMD-enabled and pure-Scalar builds
 python scripts/verify_simd.py
+
+# Android ARM64 (NDK), optionally running the tests on a connected device
+python scripts/build_android.py --run-tests
 ```
+
+MSVC Debug and AddressSanitizer builds cannot link a Release CySkalyr: `python scripts/build_deps.py` builds the Debug and ASan variants of CySokl and CySkalyr into `build/deps/`, from the last commit of each checkout (`git archive HEAD`), never from their working trees.

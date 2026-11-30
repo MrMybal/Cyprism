@@ -1,21 +1,27 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.3.0** (`.cyprisme` v1.2, backward-compatible with v1.1 and v1.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.4.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.4.0** (see `docs/Conventions.md`):
+- Cyngine's frame and unit everywhere: +X forward, +Y right, +Z up, left-handed, **centimetres**. Front faces: `cross(b - a, c - a)` points out of the surface.
+- Format 2.0: files of format 1.x (metres, +Y up) are refused with `StatusCode::UnsupportedVersion`; re-cook them from their source.
+- The public API uses CySkalyr's types (`cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`); `cyprisme/math/` no longer exists.
+- `refitMeshletBounds` has an overload without `CpuBackend`; the former one is deprecated and goes in 0.5.0.
 
 ---
 
 ## 1. Installed Package Location & CMake Integration
 
 - **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`, plus
-  the prefixes of **CySkalyr 0.6** and **CySokl 0.2**: `CyprismeConfig.cmake` calls
-  `find_dependency(CySkalyr 0.6)`. Use the flavour (static or shared) Cyprisme was built with.
+  the prefixes of **CySkalyr 0.7** and **CySokl 0.2**: `CyprismeConfig.cmake` calls
+  `find_dependency(CySkalyr 0.7)`. Use the flavour (static or shared) Cyprisme was built with.
 - **MSVC configurations**: install `Release` (`Cyprisme*.lib`) and `Debug` (`Cyprisme*d.lib`) separately when consumers need both `/MD` and `/MDd`.
 
 ```cmake
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme CONFIG REQUIRED)
+find_package(Cyprisme 0.4 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)
@@ -28,7 +34,7 @@ target_link_libraries(MyToolTarget PRIVATE Cyprisme::Cyprisme)
 
 | Target | Role | Links |
 | --- | --- | --- |
-| `Cyprisme::Runtime` | `.cyprisme` reader/decompression, LWC math, `DagSelector`, `PageStreamer`, SIMD `DynamicRefit`/culling, RT descriptors (`AccelerationDesc.h`), `GeometryExtract.h`. Zero cooking code, zero `cgltf`, zero GPU/physics headers. | Lightweight `meshoptimizer` codecs only |
+| `Cyprisme::Runtime` | `.cyprisme` reader/decompression, `DagSelector`, `PageStreamer`, `DynamicRefit` (refit on CySkalyr, SIMD culling), RT descriptors (`AccelerationDesc.h`), `GeometryExtract.h`. Zero cooking code, zero `cgltf`, zero GPU/physics headers. | `CySkalyr::CySkalyr` (PUBLIC), lightweight `meshoptimizer` codecs |
 | `Cyprisme::Cook` | `MeshCleaner`, `MeshletBuilder`, `DagBuilder`, `SkeletalCooker`, `RtPreparer`, `ProxyBuilder`, `Writer`, `Cooker`. | `Cyprisme::Runtime` |
 | `Cyprisme::Gltf` | glTF 2.0 / GLB importer (`GltfImporter.h`). | `Cyprisme::Cook` |
 | `Cyprisme::Cyprisme` | Umbrella interface target combining `Runtime` + `Cook` + `Gltf`. | — |
@@ -53,7 +59,7 @@ Example Slang compiler flags in **Cyveyl**:
 Top-down DAG traversal on the GPU, same selection as `selectDagCut` (verified by the
 `cyprisme_gpu_shader_sim` test, which runs this exact shader source compiled to C++). Upload
 `dagNodes`, `dagGroups`, `dagTraversal.nodeCreatedByGroup` and `dagTraversal.groupCullSpheres`
-(16-byte `BoundingSphere` = `float4`) verbatim, then record per view:
+(`cyskalyr::Sphere`, 16 bytes: `float4` with the centre in xyz and the radius in w) verbatim, then record per view:
 
 1. `cyprismeDagTraversalBegin` (1 group), then `cyprismeDagTraverseRoots` (`ceil(rootCount / 64)`);
 2. for `pass = 0 .. maxLodLevel`: `cyprismeDagPrepareNextPass` (1 group) then
@@ -67,8 +73,8 @@ and change every traversal.
 ### GPU refit with normal cones (`CyprismeRefit.slang`)
 
 `computeMeshletBoundsAndConeFromPositions` rebuilds the bounding sphere and the backface cone of
-a deformed meshlet (same algorithm as the CPU `refitMeshletBounds(..., recomputeNormalCones =
-true)`; `meshletTriangles` = the page's 8-bit indices packed 4 per `uint`). On the CPU the cone is
+a deformed meshlet (same algorithm as the CPU `refitMeshletBounds(page, positions, bounds, aabbs,
+scratch, /*recomputeNormalCones=*/true)`; `meshletTriangles` = the page's 8-bit indices packed 4 per `uint`). On the CPU the cone is
 opt-in: it costs about +250 ns per 64-triangle meshlet (x4 the refit) for ~40 % of meshlets
 backface-culled on a closed mesh; on the GPU it is cheap and recommended for skinned meshes.
 
@@ -89,32 +95,32 @@ All symbols live in `namespace cyprisme` (and `namespace cyprisme::gpu` for GPU 
 - `<cyprisme/shared/GpuMeshlet.h>`:
   - `struct alignas(16) GpuMeshlet { uint32_t vertexOffset, triangleOffset, vertexCount, triangleCount; Float4 boundingSphere; Float4 normalCone; uint32_t materialIndex, groupIndex, flags, pageIndex; };` *(64 B)*
   - `struct alignas(16) GpuMeshletBounds { Float4 boundingSphere; Float4 normalCone; };` *(32 B)*
-  - `struct alignas(16) GpuClusterGroup { Float4 boundingSphere; float groupError, parentError; uint32_t lodLevel, clusterStart, clusterCount, parentGroupIndex, pageIndex, flags; Float4 aabbMinPad; };` *(64 B)*. Since v1.2, `[clusterStart, clusterStart + clusterCount)` is the contiguous range of the group's child nodes in `dagNodes`; with `CyprismeAsset::dagTraversal` (per-node creating group, per-group subtree cull sphere) a GPU or CPU traversal can walk the DAG top-down (see `docs/BinaryFormat.md`, section 13).
+  - `struct alignas(16) GpuClusterGroup { Float4 boundingSphere; float groupError, parentError; uint32_t lodLevel, clusterStart, clusterCount, parentGroupIndex, pageIndex, flags; Float4 aabbMinPad; };` *(64 B)*. `[clusterStart, clusterStart + clusterCount)` is the contiguous range of the group's child nodes in `dagNodes`; with `CyprismeAsset::dagTraversal` (per-node creating group, per-group subtree cull sphere) a GPU or CPU traversal can walk the DAG top-down (see `docs/BinaryFormat.md`, section 13).
   - `struct alignas(16) GpuDagNode { Float4 boundingSphere, parentBoundingSphere; float error, parentError; uint32_t childOffset, childCount, groupIndex, pageIndex, lodLevel, flags; };` *(64 B)*
 - `<cyprisme/shared/GpuSkinning.h>`:
   - `struct alignas(16) GpuSkinWeights { uint32_t boneIndices01, boneIndices23, weights01, weights23; };` *(16 B)*
   - `struct alignas(16) GpuSkinWeights8 { GpuSkinWeights low4, high4; };` *(32 B)*
   - `struct alignas(16) GpuMeshletSkinInfo { uint32_t boneListOffset, boneCount, firstBoneIndex, lastBoneIndex; Float4 envelopeSphere; };` *(32 B)*
 
-### B. Large World Coordinates (`<cyprisme/math/Lwc.h>`)
+### B. Large World Coordinates (CySkalyr: `<cyskalyr/lwc/WorldCoords.h>`, `<cyskalyr/lwc/Sectors.h>`)
+
+Cyprisme has no large-world types of its own. `.cyprisme` positions are mesh-local (f32, cm);
+place them in the world with CySkalyr:
 
 ```cpp
-struct WorldPos { double x, y, z; };
-struct SectorCoord { int64_t sx, sy, sz; Vec3d local; };
-inline constexpr double kDefaultSectorSizeMeters = 1'000'000.0;
+// f64 world position, rounded once to f32 near an origin (the camera, or a sector origin):
+cyskalyr::Vec3 cyskalyr::toCameraRelative(const cyskalyr::DVec3& world, const cyskalyr::DVec3& origin) noexcept;
+cyskalyr::Mat4 cyskalyr::toCameraRelative(const cyskalyr::DMat4& world, const cyskalyr::DVec3& origin) noexcept;
 
-Vec3 toCameraRelative(const WorldPos& objectPos, const WorldPos& cameraPos) noexcept;
-Vec3 toCameraRelative(const SectorCoord& objectPos, const SectorCoord& cameraPos,
-                      double sectorSize = kDefaultSectorSizeMeters) noexcept;
-Vec3d sectorDelta(const SectorCoord& objectPos, const SectorCoord& referencePos,
-                  double sectorSize = kDefaultSectorSizeMeters) noexcept;
-SectorCoord normalizeSectorCoord(const SectorCoord& coord,
-                                 double sectorSize = kDefaultSectorSizeMeters) noexcept;
-SectorCoord worldPosToSector(const WorldPos& pos,
-                             double sectorSize = kDefaultSectorSizeMeters) noexcept;
-WorldPos sectorToWorldPos(const SectorCoord& coord,
-                          double sectorSize = kDefaultSectorSizeMeters) noexcept;
+// Sectors of 65,536 cm (cyskalyr::kDefaultSectorSize), three i64 coordinates:
+struct cyskalyr::SectorCoord { i64 x, y, z; };
+cyskalyr::SectorCoord cyskalyr::sectorOf(const cyskalyr::DVec3& world, f64 sectorSize = kDefaultSectorSize) noexcept;
+cyskalyr::DVec3 cyskalyr::sectorOrigin(const cyskalyr::SectorCoord& sector, f64 sectorSize = kDefaultSectorSize) noexcept;
+cyskalyr::Vec3 cyskalyr::localInSector(const cyskalyr::DVec3& world, const cyskalyr::SectorCoord& sector, ...) noexcept;
+cyskalyr::DVec3 cyskalyr::worldFromSector(const cyskalyr::SectorCoord& sector, const cyskalyr::Vec3& local, ...) noexcept;
 ```
+
+`DagViewParams::cameraLocalPos` is the camera in the mesh's local space (cm), computed that way.
 
 ### C. Asset Container & Reader (`<cyprisme/runtime/Asset.h>`, `<cyprisme/runtime/Reader.h>`)
 
@@ -122,8 +128,8 @@ WorldPos sectorToWorldPos(const SectorCoord& coord,
 struct CyprismeAsset {
     u16 formatMajor, formatMinor;
     MeshFlags meshFlags;
-    Aabb3f localAabb;
-    BoundingSphere boundingSphere;
+    cyskalyr::Aabb localAabb;
+    cyskalyr::Sphere boundingSphere;
     QuantizationConfig quantization;
     u32 maxMeshletVertices, maxMeshletTriangles, maxLodLevel;
     u64 contentHash64;
@@ -131,17 +137,20 @@ struct CyprismeAsset {
     std::vector<SubmeshRange> submeshes;
     std::vector<gpu::GpuClusterGroup> dagGroups;
     std::vector<gpu::GpuDagNode> dagNodes;
+    DagTraversalData dagTraversal;
     std::vector<StreamingPageDesc> pageTable;
     std::vector<MeshletPageData> pages;
     SkeletalData skeletal;
     std::vector<MorphTargetData> morphTargets;
     RtMetadata rtMetadata;
+    OmmData ommData;
     ProxyMeshData collisionProxy, visibilityProxy;
     std::vector<UserChunk> userChunks;
 
-    Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
-    Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
-    Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    cyskalyr::Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    void decodePositions(const MeshletPageData& page, std::span<cyskalyr::Vec3> out) const noexcept;
+    cyskalyr::Vec3 decodeNormal(const MeshletPageData& page, u32 vertexIndex) const noexcept;
+    cyskalyr::Vec2 decodeUv0(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     const MeshletPageData* findResidentPage(u32 pageIndex) const noexcept;
     const UserChunk* findUserChunk(u32 fourCC) const noexcept;
     u64 totalResidentTriangles() const noexcept;
@@ -160,7 +169,7 @@ Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath, cons
 ### D. Virtualized DAG Selection & Streaming (`<cyprisme/runtime/DagSelector.h>`, `<cyprisme/runtime/PageStreamer.h>`)
 
 ```cpp
-float computeProjectedErrorPixels(const BoundingSphere& sphere, float geometricError,
+float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometricError,
                                   const DagViewParams& view) noexcept;
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept;
@@ -183,19 +192,48 @@ public:
 };
 ```
 
+### D2. Dynamic Refit & Culling (`<cyprisme/runtime/DynamicRefit.h>`)
+
+```cpp
+void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& page,
+                          std::span<const cyskalyr::Mat4> boneSkinMatrices,
+                          std::span<cyskalyr::Vec3> outPositions) noexcept;
+void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
+                           std::span<const float> weights, u32 pageIndex,
+                           std::span<cyskalyr::Vec3> positions) noexcept;
+
+// Refit on CySkalyr's boundsOfPointRanges (whole page in one call; same bits on every machine).
+// Zero allocations once scratch.reserveForPage(meshletCount, meshletVertices.size()) holds the largest page.
+void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
+                        std::span<gpu::GpuMeshletBounds> outBounds,
+                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
+                        bool recomputeNormalCones = false) noexcept;
+// [[deprecated]] former overload taking a CpuBackend (ignored); removed in 0.5.0.
+
+void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const cyskalyr::Frustum& frustum,
+                       const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,
+                       std::span<u8> outVisibleMask, CpuBackend backend = CpuBackend::automatic) noexcept;
+std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> bounds,
+                                     const cyskalyr::Frustum& frustum, const cyskalyr::Vec3& cameraLocalPos,
+                                     bool enableConeCull, std::span<u32> outVisibleIndices,
+                                     CpuBackend backend = CpuBackend::automatic) noexcept;
+```
+
 ### E. API-Agnostic Ray Tracing Descriptors (`<cyprisme/rt/AccelerationDesc.h>`)
 
 ```cpp
 struct BlasGeometrySlice {
     u32 materialIndex; SurfaceFlags surfaceFlags;
-    u32 firstIndex, indexCount; Aabb3f localAabb;
+    u32 firstIndex, indexCount; cyskalyr::Aabb localAabb;
     bool isOpaque() const noexcept;
     bool isAlphaMasked() const noexcept;
     bool isDoubleSided() const noexcept;
 };
 struct BlasBuildDesc {
-    u32 sourceLodLevel; bool allowUpdate; bool preferFastTrace; Aabb3f localAabb;
-    std::vector<Vec3> positions; std::vector<u32> indices;
+    u32 sourceLodLevel; bool allowUpdate; bool preferFastTrace; cyskalyr::Aabb localAabb;
+    std::vector<cyskalyr::Vec3> positions;
+    std::vector<cyskalyr::Vec2> uv0; // only with BlasBuildOptions::includeUv0
+    std::vector<u32> indices;
     std::vector<BlasGeometrySlice> geometries;
 };
 struct ClusterGroupBlasDesc { /* groupIndex, pageIndex, firstMeshlet, meshletCount, totalVertices, totalTriangles, surfaceFlags, localAabb, boundingSphere */ };
@@ -244,22 +282,22 @@ class AsyncPageLoader {
 enum class CollisionSourceMode : u8 { BaseLod0, DagErrorTarget, DagTriangleBudget, CookedCollisionProxy };
 struct CollisionExtractOptions {
     CollisionSourceMode sourceMode = CollisionSourceMode::BaseLod0;
-    float maxGeometricError = 0.05f;
+    float maxGeometricError = 5.0f;   // cm
     u32 maxTriangles = 4096u;
     bool weldClusterSeams = true;
-    float weldEpsilon = 1e-4f;
+    float weldEpsilon = 1e-2f;        // cm
     bool fallbackToBaseIfProxyMissing = true;
     bool computeWorldPositions = false;
-    Mat4d worldTransform = Mat4d::identity();
+    cyskalyr::DMat4 worldTransform = cyskalyr::DMat4::identity();
 };
 struct ExtractedGeometry {
-    std::vector<Vec3> positions;
-    std::vector<WorldPos> worldPositions; // populated when computeWorldPositions == true
+    std::vector<cyskalyr::Vec3> positions;
+    std::vector<cyskalyr::DVec3> worldPositions; // populated when computeWorldPositions == true
     std::vector<u32> indices;
     std::vector<u16> triangleMaterialIds;
     std::vector<SurfaceFlags> triangleFlags;
     std::vector<ExtractedSubmeshRange> submeshRanges;
-    Aabb3f localAabb;
+    cyskalyr::Aabb localAabb;
 };
 
 enum class VisibilitySourceMode : u8 { ExactRenderLod0, DagLevel, VisibilityProxy };
@@ -267,20 +305,20 @@ struct VisibilityExtractOptions {
     VisibilitySourceMode sourceMode = VisibilitySourceMode::ExactRenderLod0;
     u32 dagLevel = 0;
     bool weldClusterSeams = true;
-    float weldEpsilon = 1e-4f;
+    float weldEpsilon = 1e-2f;        // cm
     bool fallbackToBaseIfProxyMissing = true;
     bool includeAlphaTestUvs = true;  // emits UV0 ONLY for SurfaceFlags::AlphaTested triangles
     bool includeFaceNormals = false;
 };
 struct ExtractedVisibilityGeometry {
-    std::vector<Vec3> positions;
+    std::vector<cyskalyr::Vec3> positions;
     std::vector<u32> indices;
     std::vector<u16> triangleMaterialIds;
     std::vector<SurfaceFlags> triangleFlags;
     std::vector<AlphaTestTriangleUv> alphaTestTriangles;
-    std::vector<Vec3> faceNormals;
+    std::vector<cyskalyr::Vec3> faceNormals;
     std::vector<ExtractedSubmeshRange> submeshRanges;
-    Aabb3f localAabb;
+    cyskalyr::Aabb localAabb;
 };
 
 Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,

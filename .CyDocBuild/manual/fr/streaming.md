@@ -5,7 +5,7 @@ description: Sélectionner la géométrie résidente et intégrer le chargement 
 section: Manuel
 parent: overview
 order: 40
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Lire un fichier {#read}
@@ -31,7 +31,10 @@ décoder la géométrie.
 ## Sélectionner et planifier {#selection}
 
 `selectDagCut` dans `<cyprisme/runtime/DagSelector.h>` sélectionne une coupe
-selon la vue, l’erreur projetée et les pages résidentes. Réutiliser le stockage
+selon la vue, l’erreur projetée et les pages résidentes.
+`DagViewParams::cameraLocalPos` est la caméra dans l’espace local du maillage,
+en centimètres : la calculer depuis des positions monde f64 avec
+`cyskalyr::toCameraRelative`. Réutiliser le stockage
 `DagSelectionScratch` au lieu de l’allouer à chaque image.
 `PageStreamer::planFrame` produit un plan de chargement et d’éviction pour les
 pages demandées selon le budget mémoire. La page racine 0 reste épinglée.

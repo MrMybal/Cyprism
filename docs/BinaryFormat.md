@@ -1,7 +1,9 @@
-# `.cyprisme` Binary Format Specification (v1.2)
+# `.cyprisme` Binary Format Specification (v2.0)
 
 ## General Rules
 
+- **Frame and unit**: every position, bound, error and delta is in Cyngine's frame (+X forward, +Y right, +Z up, left-handed) and in centimetres. Matrices are stored by columns, boxes by their lower then upper corner.
+- **Versioning**: a reader reads one major version. Format 2.0 readers refuse files of format 1.x (metres, +Y up, right-handed) with `StatusCode::UnsupportedVersion` and a message asking to re-cook them from their source; there is no compatibility reader.
 - **Endianness**: strictly little-endian for all multi-byte integers and IEEE-754 floats.
 - **Determinism**: all padding bytes are zero-initialized; sections and pages are emitted in canonical sorted order. Re-cooking identical input produces bit-for-bit identical output.
 - **Alignment**: the file header is 64 bytes; all sections and streaming page blobs are 16-byte aligned.
@@ -11,8 +13,8 @@
 | Offset | Size | Type | Field |
 | --- | --- | --- | --- |
 | 0 | 8 | `char[8]` | Magic: `"CYPRISME"` |
-| 8 | 2 | `u16` | `formatVersionMajor` (`1`) |
-| 10 | 2 | `u16` | `formatVersionMinor` (`2` for current files; `1` and `0` remain readable) |
+| 8 | 2 | `u16` | `formatVersionMajor` (`2`; any other value is refused) |
+| 10 | 2 | `u16` | `formatVersionMinor` (`0`) |
 | 12 | 4 | `u32` | `meshFlags` (`MeshFlags` bitmask) |
 | 16 | 8 | `u64` | `contentHash64` (XXH64 over `[64 .. totalFileSize)`) |
 | 24 | 4 | `u32` | `sectionCount` |
@@ -26,23 +28,23 @@ Each entry contains `{ u32 sectionType, u32 flags, u64 offset, u64 size }`:
 
 | ID | SectionType | Description |
 | --- | --- | --- |
-| 1 | `MeshHeader` | Local AABB, bounding sphere, quantization config, meshlet limits, max LOD, submesh ranges. |
+| 1 | `MeshHeader` | Local AABB, bounding sphere, quantization config (extents in cm), meshlet limits, max LOD, submesh ranges. |
 | 2 | `MaterialsAndSurfaceFlags` | Material slot names, `SurfaceFlags`, `alphaCutoff`, user tags. |
 | 3 | `DagHierarchy` | `GpuClusterGroup[]` and `GpuDagNode[]` for crack-free cut evaluation. |
 | 4 | `StreamingPageTable` | Per-page offsets, compressed/uncompressed sizes, LOD bounds, XXH64 page hashes. |
 | 5 | `StreamingPagesBlob` | Independently compressed SoA streaming pages (`meshopt_encodeVertexBufferLevel` v1 + `meshopt_encodeIndexSequence`). |
 | 6 | `SkeletalData` | Skeleton bones, inverse bind matrices, per-meshlet bone lists & conservative envelopes. |
-| 7 | `MorphTargets` | Sparse morph target position/normal deltas. With section 14 present, deltas are grouped by page and `vertexIndex` is page-local; otherwise (v1.0/v1.1) it is a source-mesh index. |
+| 7 | `MorphTargets` | Sparse morph target position/normal deltas. With section 14 present, deltas are grouped by page and `vertexIndex` is page-local; otherwise it is a source-mesh index. |
 | 8 | `RtMetadata` | Fallback LOD, dynamic update flag, spatially coherent `RtClusterGroupRange[]`. |
 | 9 | `CollisionProxy` | Optional simplified seam-welded proxy filtered on `SurfaceFlags::BlocksCollision`. |
 | 10 | `VisibilityProxy` | Optional simplified proxy filtered on `SurfaceFlags::BlocksVisibility` (with selective `UV0` on `AlphaTested`). |
 | 11 | `UserChunks` | Opaque extension chunks identified by `u32 fourCC` + payload bytes. |
-| 12 | `OpacityMicromaps` | *(v1.1+, optional)* Compacted OMM state array, `OmmEntryDesc[]`, per-triangle OMM/special indices (`-4..-1`), and submesh ranges. |
-| 13 | `DagTraversal` | *(v1.2+, optional)* Top-down DAG traversal data, see below. |
-| 14 | `MorphTargetPageRanges` | *(v1.2+, optional)* Per-page delta ranges of page-local morph targets, see below. |
+| 12 | `OpacityMicromaps` | *(optional)* Compacted OMM state array, `OmmEntryDesc[]`, per-triangle OMM/special indices (`-4..-1`), and submesh ranges. |
+| 13 | `DagTraversal` | *(optional, written with a cluster DAG)* Top-down DAG traversal data, see below. |
+| 14 | `MorphTargetPageRanges` | *(optional, written with page-local morph targets)* Per-page delta ranges of page-local morph targets, see below. |
 
-Readers ignore section types they do not know, so v1.2 files stay loadable by v1.1 readers (which
-then use the flat DAG evaluation and cannot apply the page-local morph deltas).
+Readers ignore section types they do not know, so a later 2.x minor version can add sections that
+2.0 readers skip. Without section 13 the runtime falls back to the flat DAG evaluation.
 
 ### `DagTraversal` (13)
 

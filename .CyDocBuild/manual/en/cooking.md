@@ -5,14 +5,16 @@ description: Turn RawMesh inputs into deterministic compressed assets.
 section: Manual
 parent: overview
 order: 30
-revision: 1
+revision: 2
 ---
 
 ## Prepare input {#input}
 
 Use `RawMesh` from `<cyprisme/cook/MeshCleaner.h>` or import glTF through
 `<cyprisme/io/GltfImporter.h>`. Provide triangle indices and mesh-local
-positions. Preserve material assignments and surface flags when preparing
+positions in Cyngine's frame and in centimetres; the glTF importer converts
+from glTF's frame for you. Front faces satisfy: `cross(b - a, c - a)` points
+out of the surface. Preserve material assignments and surface flags when preparing
 collision or visibility geometry.
 
 The cooker cleans invalid and degenerate input, builds meshlets and optionally
@@ -29,7 +31,7 @@ This example creates one triangle and writes it to disk:
 
 int main() {
     cyprisme::RawMesh raw{};
-    raw.positions = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+    raw.positions = {{0, 0, 0}, {100, 0, 0}, {0, 100, 0}}; // cm, facing +Z
     raw.indices = {0, 1, 2};
     cyprisme::CookSettings settings{};
     settings.buildClusterDag = true;

@@ -66,7 +66,7 @@ if(CYPRISME_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCH
         endif()
     endforeach()
 endif()
-find_package(CySkalyr 0.6 CONFIG REQUIRED)
+find_package(CySkalyr 0.7 CONFIG REQUIRED)
 get_target_property(_cyp_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(CYPRISME_CYSKALYR_SHARED AND NOT _cyp_cyskalyr_type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "CYPRISME_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyp_cyskalyr_type} "
@@ -297,9 +297,7 @@ install(TARGETS ${CYPRISME_EXPORT_TARGETS}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
-# The former maths of Cyprisme (cyprisme/math/) are no longer part of the API: not installed.
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-    PATTERN "cyprisme/math" EXCLUDE)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(DIRECTORY shaders/ DESTINATION ${CMAKE_INSTALL_DATADIR}/Cyprisme/shaders OPTIONAL)
 install(EXPORT CyprismeTargets
     NAMESPACE Cyprisme::

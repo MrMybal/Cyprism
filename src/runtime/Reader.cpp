@@ -840,7 +840,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         }
     }
 
-    // 12. OpacityMicromaps (optional, format v1.1+)
+    // 12. OpacityMicromaps (optional)
     if (!options.loadProxiesOnly && options.loadRtMetadata) {
         if (const auto* ommSec = findSection(hdr.sections, SectionType::OpacityMicromaps)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ommSec->offset),

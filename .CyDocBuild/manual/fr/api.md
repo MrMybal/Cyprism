@@ -5,14 +5,16 @@ description: Trouver les en-têtes, signatures, valeurs de retour et règles de 
 section: Référence
 parent: overview
 order: 80
-sourceRevision: 1
+sourceRevision: 2
 kind: api
 ---
 
 ## Préparation et sérialisation {#cooking}
 
-Les symboles suivants appartiennent à `namespace cyprisme`. Lier
-`Cyprisme::Cook` pour préparer et écrire ; les types publics d’entrée et de
+Les symboles suivants appartiennent à `namespace cyprisme`. Vecteurs, matrices
+et volumes englobants sont les types de CySkalyr (`cyskalyr::Vec3`, `Mat4`,
+`DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`), utilisés sans
+alias. Lier `Cyprisme::Cook` pour préparer et écrire ; les types publics d’entrée et de
 sortie sont déclarés dans les en-têtes correspondants.
 
 ```cpp
@@ -66,7 +68,29 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
 Les options choisissent la source, le filtrage et la soudure. Les résultats
 possèdent leurs tableaux extraits. `visitTriangles` offre une solution par
 callback. Consulter les [consommateurs de géométrie](doc:geometry) pour les
-en-têtes de ray tracing et de recalcul dynamique.
+en-têtes de ray tracing.
+
+## Refit dynamique et culling {#dynamic}
+
+Inclure `<cyprisme/runtime/DynamicRefit.h>` :
+
+```cpp
+void refitMeshletBounds(const MeshletPageData& page,
+                        std::span<const cyskalyr::Vec3> deformedPositions,
+                        std::span<gpu::GpuMeshletBounds> outBounds,
+                        std::span<cyskalyr::Aabb> outAabbs,
+                        DynamicRefitScratch& scratch,
+                        bool recomputeNormalCones = false) noexcept;
+void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds,
+                       const cyskalyr::Frustum& frustum,
+                       const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,
+                       std::span<u8> outVisibleMask,
+                       CpuBackend backend = CpuBackend::automatic) noexcept;
+```
+
+La surcharge de `refitMeshletBounds` qui prend un `CpuBackend` est dépréciée et
+l’ignore ; elle disparaît en 0.5.0. `cullMeshletsBatchCompact` écrit les indices
+des meshlets visibles au lieu d’un masque.
 
 ## Résultats et erreurs {#errors}
 
@@ -74,7 +98,8 @@ en-têtes de ray tracing et de recalcul dynamique.
 ou une erreur ; vérifier sa conversion booléenne avant d’accéder à `value()`.
 `takeValue()` déplace une valeur réussie. `statusCodeName` fournit un nom de
 code affichable. Les erreurs courantes incluent `InvalidArgument`, `EmptyInput`,
-`IoError`, `CorruptData`, `ChecksumMismatch` et `UnsupportedVersion`.
+`IoError`, `CorruptData`, `ChecksumMismatch` et `UnsupportedVersion` (un fichier
+au format 1.x, à préparer de nouveau).
 
 Ces repères couvrent les points d’entrée usuels. Les en-têtes installés font
 référence pour toutes les déclarations publiques et leurs arguments par défaut.

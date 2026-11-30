@@ -297,7 +297,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         sections.push_back({SectionType::DagHierarchy, 0u, std::move(w.buffer())});
     }
 
-    // 3b. DagTraversal (optional, format 1.2+)
+    // 3b. DagTraversal (optional)
     if (!asset.dagTraversal.empty()) {
         const auto& t = asset.dagTraversal;
         detail::ByteWriter w;
@@ -421,7 +421,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         }
         sections.push_back({SectionType::MorphTargets, 0u, std::move(w.buffer())});
 
-        // 7b. Per-page delta ranges (format 1.2+, deltas are then page-local)
+        // 7b. Per-page delta ranges (optional; deltas are then page-local)
         bool anyRanges = false;
         for (const auto& mt : asset.morphTargets) {
             anyRanges = anyRanges || !mt.pageDeltaOffsets.empty();
@@ -480,7 +480,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         sections.push_back({SectionType::UserChunks, 0u, std::move(w.buffer())});
     }
 
-    // 12. OpacityMicromaps (optional, v1.1+)
+    // 12. OpacityMicromaps (optional)
     if (!asset.ommData.empty()) {
         detail::ByteWriter w;
         w.writeU32(asset.ommData.stateMode);

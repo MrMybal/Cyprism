@@ -5,7 +5,7 @@ description: Alimenter les consommateurs de collision, visibilité et ray tracin
 section: Manuel
 parent: overview
 order: 50
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Extraire la géométrie de collision {#collision}
@@ -14,8 +14,10 @@ Inclure `<cyprisme/runtime/GeometryExtract.h>` et appeler
 `extractCollisionSource(asset, options)`. Le mode par défaut utilise le LOD0 ;
 `CollisionSourceMode` permet aussi une erreur cible du DAG, un budget de
 triangles ou un proxy de collision préparé. Les options contrôlent la soudure
-des coutures, le repli si le proxy manque et les positions mondiales optionnelles
-en double précision avec une transformation `Mat4d`.
+des coutures, le repli si le proxy manque et les positions monde optionnelles
+en f64 (`cyskalyr::DVec3`) avec une transformation `cyskalyr::DMat4`. Les
+longueurs des options (erreur géométrique, tolérance de soudure) sont en
+centimètres.
 
 Le résultat contient positions, indices, matériaux par triangle, indicateurs de
 surface et plages de sous-maillages. Le fournir au constructeur de maillage de
@@ -52,6 +54,11 @@ préparation. La prise en charge de l’API et le transfert GPU relèvent de l�
 
 Utiliser le préparateur squelettique pour les influences des os et les enveloppes
 conservatrices, puis `refitMeshletBounds` et `cullMeshletsBatch` au runtime sur
-la géométrie modifiée. `examples/SkeletalBoundsRefit.cpp` montre le recalcul CPU.
+la géométrie modifiée. Le refit utilise le kernel par lots de CySkalyr, un appel
+par page, avec les mêmes résultats sur toutes les machines ; l’appeler sans
+`CpuBackend` (l’ancienne surcharge est dépréciée et disparaît en 0.5.0).
+Réserver le scratch une fois avec `DynamicRefitScratch::reserveForPage` pour la
+plus grande page afin d’éviter les allocations.
+`examples/SkeletalBoundsRefit.cpp` montre le recalcul CPU.
 Les shaders Slang de référence couvrent culling, skinning et refit ; le moteur
 de rendu intègre leur lancement et leurs liaisons de ressources.

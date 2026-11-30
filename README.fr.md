@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.3.0</strong></a><br><strong>Distribution des sources</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.4.0</strong></a><br><strong>Distribution des sources</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Télécharger les sources</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -25,9 +25,10 @@ de rendu, de moteurs et d’outils. Préparer des fichiers compressés depuis de
 maillages triangulés, charger les LOD des meshlets à la demande et extraire la
 géométrie pour le rendu, les collisions et la visibilité.
 
-> **0.3.0 · Distribution des sources**
+> **0.4.0 · Distribution des sources**
 >
-> Les fichiers actuels utilisent le format `.cyprisme` 1.2. Consulter les
+> Les fichiers actuels utilisent le format `.cyprisme` 2.0 (centimètres, +Z vers le haut) ;
+> les fichiers au format 1.x doivent être préparés de nouveau depuis leur source. Consulter les
 > [notes de version et limites documentées](VERSION.fr.md) et le
 > [suivi des problèmes](https://github.com/MrMybal/Cyprism/issues) pour les erreurs
 > reproductibles. Le lecteur du manuel utilise **CyDoc 0.2.0**.
@@ -53,10 +54,13 @@ simulation physique.
   ou une progression synchrone déterministe.
 - **Préparation déterministe :** nettoyage, quantification, meshlets, données
   squelettiques, morphs, proxies et lots parallèles avec résultats ordonnés.
-- **Grands mondes :** `WorldPos` en double précision, coordonnées par secteurs et
-  conversion explicite relative à la caméra.
-- **Dispatch SIMD :** kernels scalar, SSE2, AVX2, AVX-512, NEON et SVE optionnel,
-  compilés par unité de traduction selon l’architecture cible.
+- **Repère de Cyngine et types de CySkalyr :** +X vers l’avant, +Y vers la droite,
+  +Z vers le haut, main gauche, centimètres ; l’API utilise `cyskalyr::Vec3`, `Aabb`,
+  `Sphere`, `Frustum`, `DMat4`.
+- **Grands mondes :** transformations et positions monde en f64, avec la conversion
+  relative à la caméra de CySkalyr et des secteurs de 65 536 cm.
+- **Mêmes résultats partout :** calcul exact par défaut ; le refit utilise les kernels
+  par lots de CySkalyr, le culling des kernels scalar, SSE2, AVX2, AVX-512, NEON ou SVE.
 - **Consommateurs de géométrie :** extraction collision/visibilité, parcours de
   triangles, descripteurs BLAS/CLAS, micromaps d’opacité et recalcul des volumes animés.
 - **glTF optionnel :** import glTF 2.0/GLB et export GLB de diagnostic colorisé.
@@ -71,7 +75,7 @@ portables utilisent Ninja. Les configurations CI couvrent Windows, Linux et macO
 Un script Android ARM64 est fourni ; ARM64EC n’est pas pris en charge. Ces
 configurations ne garantissent pas tous les compilateurs ou appareils.
 
-Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.6** (maths) et
+Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.7** (maths) et
 **CySokl 0.2** (fondations), trouvées comme paquets CMake installés. Sans
 `CMAKE_PREFIX_PATH`, la compilation utilise les préfixes d’installation des
 dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `build/install-linux`,
@@ -133,7 +137,7 @@ sources.
 
 | Cible | Rôle |
 | --- | --- |
-| `Cyprisme::Runtime` | Lecture, décompression, LWC, sélection du DAG, streaming, refit, extraction et descripteurs de ray tracing. |
+| `Cyprisme::Runtime` | Lecture, décompression, sélection du DAG, streaming, refit, extraction et descripteurs de ray tracing ; lie CySkalyr publiquement. |
 | `Cyprisme::Cook` | Préparation hors ligne, meshlets, DAG, données squelettiques, proxies, lots et sérialisation. |
 | `Cyprisme::Gltf` | Import glTF/GLB et export de diagnostic GLB optionnels ; activés par défaut. |
 | `Cyprisme::Cyprisme` | Interface globale combinant Runtime, Cook et Gltf lorsque ce dernier est activé. |
@@ -159,6 +163,8 @@ Conserver les textes complets lors de la redistribution des composants.
 
 | Bibliothèque · source | Licence · conditions | Utilisation / périmètre |
 | --- | --- | --- |
+| CySkalyr 0.7 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
+| CySokl 0.2 | MIT | Bibliothèque de fondations de CySkalyr (paquet installé, non incluse). |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Codecs du runtime et algorithmes de géométrie hors ligne. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Import glTF/GLB et export GLB optionnels. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Lecteur hors ligne et génération du manuel. |
@@ -170,7 +176,7 @@ Conserver les textes complets lors de la redistribution des composants.
 
 - [Manuel français hors ligne](Documentation/Documentation.html#/fr/overview) · [English manual](Documentation/Documentation.html#/en/overview)
 - [Architecture](docs/Architecture.md) · [Intégration des consommateurs](docs/ConsumerHandoff.md)
-- [Format binaire 1.2](docs/BinaryFormat.md) · [Coordonnées et conventions](docs/Conventions.md)
+- [Format binaire 2.0](docs/BinaryFormat.md) · [Coordonnées et conventions](docs/Conventions.md)
 - [Manifeste des licences](docs/Licensing.md) · [Versions des composants du manuel](Documentation/DocData/licenses/README.md)
 - [Historique des versions](VERSION.fr.md) · [Feuille de route](docs/Roadmap.md)
 - [Dépôt source](https://github.com/MrMybal/Cyprism) · [Suivi des problèmes](https://github.com/MrMybal/Cyprism/issues)

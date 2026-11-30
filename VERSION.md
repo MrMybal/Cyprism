@@ -1,8 +1,48 @@
 # Cyprisme Version History
 
-## Unreleased
+## 0.4.0 (not yet released)
 
-Performance and correctness release (`.cyprisme` v1.2, v1.1/v1.0 files stay readable):
+Move to CySkalyr and to Cyngine's frame (`.cyprisme` format 2.0). **Breaking**: the public API,
+the units and the file format change; files of format 1.x are refused.
+
+### Migrating from 0.3
+
+- **Frame and unit**: +X forward, +Y right, +Z up, left-handed, centimetres, as every Cyngine
+  library. glTF is converted once, at import (`cyskalyr::kGltfFrame`); a `RawMesh` built by hand
+  must be in Cyngine's frame. Every length setting is now in cm (`CollisionExtractOptions::
+  maxGeometricError` 5 cm, `weldEpsilon` 0.01 cm, ...); relative errors keep their values.
+- **Format 2.0**: re-cook every asset from its source. Readers refuse format 1.x with
+  `StatusCode::UnsupportedVersion` and a message saying so; there is no compatibility reader.
+- **CySkalyr types**: `Vec2/3/4`, `Quat`, `Mat4` -> `cyskalyr::` types of the same name;
+  `Mat4d` -> `cyskalyr::DMat4`; `WorldPos` -> `cyskalyr::DVec3`; `Aabb3f` -> `cyskalyr::Aabb`
+  (`lower` / `upper`, empty box at +-infinity); `BoundingSphere` -> `cyskalyr::Sphere`;
+  `FrustumPlanes` -> `cyskalyr::Frustum`; `NormalCone` -> `cyskalyr::NormalCone`. Large worlds use
+  CySkalyr's `toCameraRelative` and `SectorCoord` (65,536 cm sectors). The `cyprisme/math/`
+  headers are removed.
+- **CMake**: `find_package(Cyprisme 0.4)`; `CMAKE_PREFIX_PATH` must also hold CySkalyr 0.7 and
+  CySokl 0.2, in the flavour (static or shared) Cyprisme was built with.
+- **Refit**: call `refitMeshletBounds` without `CpuBackend`; the former overload is deprecated
+  and goes in 0.5.0. Size the scratch with `DynamicRefitScratch::reserveForPage`.
+
+### Changes
+
+- **CySkalyr everywhere**: every internal computation uses CySkalyr's exact functions; results
+  are the same bits on Windows, Linux (GCC, Clang, ASan) and Android ARM64.
+- **Refit on CySkalyr's batch kernel** (`boundsOfPointRanges`, one call per page): -22 % per
+  meshlet on x86-64 AVX-512, +9 % on ARM64 NEON (Quest 3). Culling keeps Cyprisme's kernels.
+- **Validation**: `cyprisme_cyskalyr_link` checks the linked CySkalyr and CySokl;
+  `scripts/build_deps.py` builds their Debug and ASan variants from their last commit.
+- **Seam welding on CySkalyr 0.7's `roundToI64`** (one conversion, defined for every input):
+  `extractCollisionSource` is faster than before the move, by 20 to 33 % on x86-64 and 13 to 21 % on
+  ARM64 (Quest 3), same results.
+
+### Limitations
+
+- The GitHub Actions workflow does not yet provide CySkalyr and CySokl: it cannot configure the
+  project until it does.
+
+### Performance and correctness (since 0.3.0, before the move)
+
 
 - **Runtime speed**: SIMD culling rewritten (AVX2/AVX-512 ~0.55 ns/meshlet), cached CPU dispatch,
   O(1) page lookups, linear streaming planner, zero-copy page decode, multi-worker async loader.

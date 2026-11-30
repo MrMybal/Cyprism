@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.3.0</strong></a><br><strong>Source distribution</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.4.0</strong></a><br><strong>Source distribution</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Download source</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -24,9 +24,10 @@ A standalone C++20 geometry library for renderer, engine and tool developers.
 Cook triangle meshes into compressed assets, stream meshlet LODs and extract
 geometry for rendering, collision and visibility consumers.
 
-> **0.3.0 · Source distribution**
+> **0.4.0 · Source distribution**
 >
-> Current assets use `.cyprisme` format 1.2. Read the [version notes and documented
+> Current assets use `.cyprisme` format 2.0 (centimetres, +Z up); files of format 1.x must be
+> re-cooked from their source. Read the [version notes and documented
 > limitations](VERSION.md) and use the [issue tracker](https://github.com/MrMybal/Cyprism/issues)
 > for reproducible problems. The manual reader uses **CyDoc 0.2.0**.
 
@@ -49,10 +50,12 @@ layouts; the host application owns GPU resources and physics simulation.
   or deterministic synchronous progress.
 - **Deterministic cooking:** cleaning, quantization, meshlets, skeletal data,
   morphs, proxies and parallel batches with ordered results.
-- **Large worlds:** double-precision `WorldPos`, sector coordinates and explicit
-  camera-relative conversion.
-- **SIMD dispatch:** scalar, SSE2, AVX2, AVX-512, NEON and optional SVE kernels,
-  compiled per translation unit as appropriate for the target.
+- **Cyngine's frame and CySkalyr's types:** +X forward, +Y right, +Z up, left-handed,
+  centimetres; the API speaks `cyskalyr::Vec3`, `Aabb`, `Sphere`, `Frustum`, `DMat4`.
+- **Large worlds:** f64 world transforms and positions, with CySkalyr's camera-relative
+  conversion and 65,536 cm sectors.
+- **Same results everywhere:** exact arithmetic by default; the refit runs on CySkalyr's
+  batch kernels, culling on scalar, SSE2, AVX2, AVX-512, NEON or SVE kernels.
 - **Geometry consumers:** collision/visibility extraction, triangle visitation,
   BLAS/CLAS descriptors, opacity micromaps and animated bounds refit.
 - **Optional glTF:** glTF 2.0/GLB import and colorized GLB debug export.
@@ -67,7 +70,7 @@ presets use Ninja. CI configurations cover Windows, Linux and macOS. An Android
 ARM64 helper is supplied; ARM64EC is unsupported. These configurations do not
 guarantee every compiler or device.
 
-Cyprisme is built on two Cyngine libraries: **CySkalyr 0.6** (maths) and
+Cyprisme is built on two Cyngine libraries: **CySkalyr 0.7** (maths) and
 **CySokl 0.2** (foundation), found as installed CMake packages. Without
 `CMAKE_PREFIX_PATH`, the build uses the install prefixes of sibling `CySkalyr/`
 and `CySokl/` checkouts (`build/install`, `build/install-linux`, their `-shared`
@@ -125,7 +128,7 @@ CySokl (in the static or shared flavour Cyprisme was built with), or use
 
 | Target | Purpose |
 | --- | --- |
-| `Cyprisme::Runtime` | Reading, decompression, LWC, DAG selection, streaming, refit, extraction and ray tracing descriptors. |
+| `Cyprisme::Runtime` | Reading, decompression, DAG selection, streaming, refit, extraction and ray tracing descriptors; links CySkalyr publicly. |
 | `Cyprisme::Cook` | Offline cooking, meshlets, DAG, skeletal data, proxies, batches and serialization. |
 | `Cyprisme::Gltf` | Optional glTF/GLB import and GLB debug export; enabled by default. |
 | `Cyprisme::Cyprisme` | Umbrella interface combining Runtime, Cook and Gltf when enabled. |
@@ -151,6 +154,8 @@ Retain the full license texts when redistributing components.
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
+| CySkalyr 0.7 | MIT | Mathematics, frames, large-world coordinates and batch kernels (installed package, not vendored). |
+| CySokl 0.2 | MIT | Foundation library of CySkalyr (installed package, not vendored). |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Runtime codecs and offline geometry algorithms. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Optional glTF/GLB import and GLB export. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Offline manual reader and documentation generation. |
@@ -162,7 +167,7 @@ Retain the full license texts when redistributing components.
 
 - [English offline manual](Documentation/Documentation.html#/en/overview) · [Manuel français](Documentation/Documentation.html#/fr/overview)
 - [Architecture](docs/Architecture.md) · [Consumer integration](docs/ConsumerHandoff.md)
-- [Binary format 1.2](docs/BinaryFormat.md) · [Coordinates and conventions](docs/Conventions.md)
+- [Binary format 2.0](docs/BinaryFormat.md) · [Coordinates and conventions](docs/Conventions.md)
 - [Licensing manifest](docs/Licensing.md) · [Documentation component versions](Documentation/DocData/licenses/README.md)
 - [Version history](VERSION.md) · [Roadmap](docs/Roadmap.md)
 - [Source repository](https://github.com/MrMybal/Cyprism) · [Issue tracker](https://github.com/MrMybal/Cyprism/issues)

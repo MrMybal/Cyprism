@@ -11,6 +11,15 @@ All C++ third-party dependencies are pinned and vendored offline inside `third_p
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | `9e1f07b159d3cb777f1c67ed31fc11fd117986f4` | MIT | `Cyprisme::Runtime` (codecs), `Cyprisme::Cook` (optimization, simplification, clustering) | [`third_party/licenses/meshoptimizer.LICENSE.md`](../third_party/licenses/meshoptimizer.LICENSE.md) |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 | `360db1a95480fe102ae9c69b27c5d101167ff5ba` | MIT | `Cyprisme::Gltf` (optional glTF 2.0 / GLB importer) | [`third_party/licenses/cgltf.LICENSE.txt`](../third_party/licenses/cgltf.LICENSE.txt) |
 
+## Cyngine Libraries
+
+Cyprisme links two Cyngine libraries, by the same author and under the same **MIT License**. They are not vendored: they are found as installed CMake packages (`find_package(CySkalyr 0.7)`, which finds CySokl in turn).
+
+| Component | Version | License | Used By |
+| --- | --- | --- | --- |
+| CySkalyr | 0.7 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
+| CySokl | 0.2 | MIT | Foundation library of CySkalyr (assertions, hashing, CPU features). |
+
 ## Documentation Components
 
 The generated manual uses **CyDoc 0.2.0 (MIT)**. Its source archive is supplied in

@@ -1,8 +1,4 @@
 #include "cyprisme/Cyprisme.h"
-// The former maths of Cyprisme, tested until they are removed (migration phase 5).
-#include "cyprisme/math/Bounds.h"
-#include "cyprisme/math/Lwc.h"
-#include "cyprisme/math/Vectors.h"
 
 #include <cmath>
 #include <cstdio>
@@ -21,51 +17,6 @@ void check(bool condition, const char* expr, int line) {
 }
 
 #define CYPRISME_CHECK(expr) check((expr), #expr, __LINE__)
-
-void testLwcPrecision() {
-    // 100 million km = 1e11 meters (astronomical scale, ~0.67 AU)
-    const cyprisme::WorldPos cam{1.0e11, -5.0e10, 2.5e10};
-    const cyprisme::WorldPos obj{1.0e11 + 1.25, -5.0e10 - 0.5, 2.5e10 + 3.75};
-
-    const cyprisme::Vec3 rel = cyprisme::toCameraRelative(obj, cam);
-    CYPRISME_CHECK(std::fabs(rel.x - 1.25f) < 1e-4f);
-    CYPRISME_CHECK(std::fabs(rel.y + 0.5f) < 1e-4f);
-    CYPRISME_CHECK(std::fabs(rel.z - 3.75f) < 1e-4f);
-
-    // Galactic scale SectorCoord (sector index ~10^9 sectors of 1000 km = ~100,000 light-years)
-    const cyprisme::SectorCoord camSec{1'000'000'000LL, -2'000'000'000LL, 500'000'000LL,
-                                       {12345.678, 98765.432, 55555.25}};
-    const cyprisme::SectorCoord objSec{1'000'000'000LL, -2'000'000'000LL, 500'000'000LL,
-                                       {12346.678, 98763.432, 55558.50}};
-    const cyprisme::Vec3 galRel = cyprisme::toCameraRelative(objSec, camSec);
-    CYPRISME_CHECK(std::fabs(galRel.x - 1.0f) < 1e-5f);
-    CYPRISME_CHECK(std::fabs(galRel.y + 2.0f) < 1e-5f);
-    CYPRISME_CHECK(std::fabs(galRel.z - 3.25f) < 1e-5f);
-
-    // Sector boundary crossing normalization
-    cyprisme::SectorCoord crossing{10, 0, -5, {1'000'002.5, -3.25, 0.0}};
-    const auto normalized = cyprisme::normalizeSectorCoord(crossing);
-    CYPRISME_CHECK(normalized.sx == 11);
-    CYPRISME_CHECK(std::fabs(normalized.local.x - 2.5) < 1e-9);
-    CYPRISME_CHECK(normalized.sy == -1);
-    CYPRISME_CHECK(std::fabs(normalized.local.y - (1'000'000.0 - 3.25)) < 1e-9);
-}
-
-void testBoundsAndMerge() {
-    cyprisme::Aabb3f box = cyprisme::Aabb3f::empty();
-    CYPRISME_CHECK(box.isEmpty());
-    box.expand({-2.0f, 1.0f, 3.0f});
-    box.expand({4.0f, 5.0f, 9.0f});
-    CYPRISME_CHECK(!box.isEmpty());
-    CYPRISME_CHECK(box.contains({0.0f, 3.0f, 6.0f}));
-    CYPRISME_CHECK(!box.contains({5.0f, 3.0f, 6.0f}));
-
-    const cyprisme::BoundingSphere s1{{-2.0f, 0.0f, 0.0f}, 1.5f};
-    const cyprisme::BoundingSphere s2{{3.0f, 1.0f, -1.0f}, 2.0f};
-    const cyprisme::BoundingSphere merged = cyprisme::BoundingSphere::merge(s1, s2);
-    CYPRISME_CHECK(merged.encloses(s1));
-    CYPRISME_CHECK(merged.encloses(s2));
-}
 
 void testPositionQuantization() {
     cyskalyr::Aabb box{};
@@ -167,8 +118,6 @@ void testUvColorAndSkinWeights() {
 } // namespace
 
 int main() {
-    testLwcPrecision();
-    testBoundsAndMerge();
     testPositionQuantization();
     testOctahedralNormalsAndTangents();
     testUvColorAndSkinWeights();

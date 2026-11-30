@@ -95,20 +95,13 @@ private:
     std::size_t count_ = 0;
 };
 
-/// Round half away from zero (cyskalyr::round, exact). NaN and |x| >= 9.2e18 do not fit an i64:
-/// they saturate, instead of the unspecified result of std::llround.
-[[nodiscard]] inline i64 roundHalfAwayFromZero(double x) noexcept {
-    if (!(sk::abs(x) < 9.2e18)) {
-        return x > 0.0 ? std::numeric_limits<i64>::max() : std::numeric_limits<i64>::min();
-    }
-    return static_cast<i64>(sk::round(x));
-}
-
+/// Weld cell of a position: round half away from zero, in one conversion (cyskalyr::roundToI64,
+/// defined for every input: saturates beyond the i64 range, 0 for NaN).
 [[nodiscard]] WeldKey makeWeldKey(const cyskalyr::Vec3& p, double invEps) noexcept {
     return {
-        roundHalfAwayFromZero(static_cast<double>(p.x) * invEps),
-        roundHalfAwayFromZero(static_cast<double>(p.y) * invEps),
-        roundHalfAwayFromZero(static_cast<double>(p.z) * invEps),
+        sk::roundToI64(static_cast<double>(p.x) * invEps),
+        sk::roundToI64(static_cast<double>(p.y) * invEps),
+        sk::roundToI64(static_cast<double>(p.z) * invEps),
     };
 }
 

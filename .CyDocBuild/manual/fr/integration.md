@@ -5,20 +5,21 @@ description: Choisir les cibles et installer un paquet déplaçable pour une aut
 section: Manuel
 parent: overview
 order: 20
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Choisir une cible {#targets}
 
 | Cible | Rôle |
 | --- | --- |
-| `Cyprisme::Runtime` | Lecture, décompression, sélection du DAG, chargement des pages, volumes englobants, extraction et descripteurs de ray tracing. |
+| `Cyprisme::Runtime` | Lecture, décompression, sélection du DAG, chargement des pages, volumes englobants, extraction et descripteurs de ray tracing ; lie CySkalyr publiquement. |
 | `Cyprisme::Cook` | Nettoyage hors ligne, construction des meshlets et du DAG, proxies et écriture ; lie Runtime. |
 | `Cyprisme::Gltf` | Import glTF/GLB et export de diagnostic optionnels ; lie Cook. |
 | `Cyprisme::Cyprisme` | Interface globale combinant Runtime, Cook et Gltf lorsque ce dernier est activé. |
 
-Runtime utilise uniquement les codecs légers de meshoptimizer et ne lie ni les
-algorithmes de préparation ni cgltf. Le choisir pour un moteur de rendu à
+Runtime utilise CySkalyr et les codecs légers de meshoptimizer, et ne lie ni
+les algorithmes de préparation ni cgltf. CySkalyr est une dépendance publique :
+ses en-têtes et ses types font partie de l’API de Cyprisme. Le choisir pour un moteur de rendu à
 l’exécution, un consommateur physique ou un serveur. Toutes les cibles exigent C++20.
 
 ## Intégrer les sources {#source}
@@ -40,11 +41,12 @@ Après compilation, choisir un préfixe d’installation :
 cmake --install build/default --config Release --prefix build/install
 ```
 
-Configurer le consommateur avec `-DCMAKE_PREFIX_PATH=<prefix>`, en indiquant
-le véritable préfixe absolu, puis :
+Configurer le consommateur avec, dans `CMAKE_PREFIX_PATH`, les préfixes
+d’installation absolus de Cyprisme, CySkalyr 0.7 et CySokl 0.2, dans la
+variante (statique ou partagée) utilisée pour compiler Cyprisme, puis :
 
 ```cmake
-find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.4 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
@@ -66,7 +68,9 @@ Distribuer ce dossier complet pour conserver la lecture locale.
 | `CYPRISME_BUILD_TESTS` | OFF | Exécutables de contrats et de régression. |
 | `CYPRISME_BUILD_EXAMPLES` | OFF | Quatre exemples d’intégration. |
 | `CYPRISME_BUILD_MEASUREMENTS` | OFF | Exécutable de mesure sur données procédurales. |
-| `CYPRISME_ENABLE_SIMD` | ON | Dispatch selon l’architecture au runtime. |
+| `CYPRISME_CYSKALYR_SHARED` | OFF | Lier CySkalyr et CySokl partagés au lieu des bibliothèques statiques. |
+| `CYPRISME_CYSKALYR_PREFIX` | vide | Un préfixe d’installation contenant à la fois CySkalyr et CySokl. |
+| `CYPRISME_ENABLE_SIMD` | ON | Kernels de culling selon l’architecture et dispatch au runtime. |
 | `CYPRISME_ENABLE_AVX512` | ON | Kernels x64 AVX-512 optionnels. |
 | `CYPRISME_ENABLE_SVE` | ON | Kernels SVE ARM64 Linux/Android optionnels. |
 | `CYPRISME_SANITIZE_ADDRESS` | OFF | Sanitizer d’adresses ; également UBSan avec GCC/Clang. |

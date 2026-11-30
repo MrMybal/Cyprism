@@ -5,30 +5,47 @@ description: Préserver la précision, les dispositions partagées et la sémant
 section: Référence
 parent: overview
 order: 60
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Système de coordonnées {#coordinates}
 
-Utiliser les mètres, un repère droit avec Y vertical et des faces avant
-antihoraires, comme glTF. Les matrices sont stockées par colonnes :
-`m[col * 4 + row]`, avec la translation dans `m[12..14]`.
+Utiliser le repère de Cyngine, commun à toutes ses bibliothèques : +X vers
+l’avant, +Y vers la droite, +Z vers le haut, main gauche, et des **centimètres**.
+Une face avant vérifie que `cross(b - a, c - a)` sort de la surface (sens
+horaire vu de face, comme Direct3D). Les matrices sont des `cyskalyr::Mat4` et
+`cyskalyr::DMat4`, stockées par colonnes, avec la translation dans la dernière
+colonne.
 
-Conserver les positions locales du maillage en `Vec3` flottants. `WorldPos`
-utilise trois doubles ; `SectorCoord` combine trois indices de secteur sur
-64 bits et un `Vec3d` local, avec des secteurs de 1 000 000 mètres par défaut.
-Employer `toCameraRelative` pour soustraire les positions en double précision
-avant de convertir le décalage en flottants. Les secteurs étendent la portée
-du monde, mais le décalage flottant garde une précision dépendante de la distance.
+Toutes les longueurs de l’API sont en centimètres : positions, volumes
+englobants, erreurs géométriques, tolérances de soudure et étendues de
+quantification. Les tolérances relatives, comme les erreurs cibles des proxies,
+n’ont pas d’unité. Les données glTF sont converties une seule fois, à l’import,
+avec `cyskalyr::kGltfFrame` ; un `RawMesh` construit à la main doit déjà être
+dans le repère de Cyngine.
+
+## Grands mondes {#large-worlds}
+
+Conserver les positions locales du maillage en `cyskalyr::Vec3` flottants. Les
+positions et transformations monde sont en f64 (`cyskalyr::DVec3`,
+`cyskalyr::DMat4`). Employer `cyskalyr::toCameraRelative` pour soustraire les
+positions en f64 avant d’arrondir une seule fois le décalage en f32.
+`cyskalyr::SectorCoord` désigne des secteurs de 65 536 cm par trois entiers de
+64 bits, pour le streaming et les cartes spatiales. Le décalage f32 garde une
+précision qui dépend de la distance : garder l’origine près de la caméra.
 
 ## Calcul flottant et SIMD {#simd}
 
 Ne pas activer globalement `-march=native`, `-ffast-math` ou `/fp:fast`. La
 compilation utilise `/fp:strict` avec MSVC et `-ffp-contract=off` avec GCC/Clang.
-Les kernels sont compilés dans des unités distinctes et sélectionnés après
-vérification des capacités du processeur et du système. Les chemins Scalar,
-SSE2, AVX2, AVX-512, NEON et SVE optionnel dépendent de l’architecture cible.
-Désactiver SIMD avec `CYPRISME_ENABLE_SIMD=OFF` si nécessaire.
+Les calculs utilisent les fonctions exactes de CySkalyr : les résultats sont
+identiques au bit près sur toutes les machines prises en charge. Le refit
+dynamique utilise les kernels par lots de CySkalyr, qui choisit leur jeu
+d’instructions (`cysokl::setMaxCpuBackend` le plafonne). Le culling des
+meshlets garde les kernels de Cyprisme, compilés dans des unités distinctes et
+sélectionnés après vérification des capacités du processeur et du système :
+Scalar, SSE2, AVX2, AVX-512, NEON et SVE optionnel, selon la cible. Les
+désactiver avec `CYPRISME_ENABLE_SIMD=OFF` si nécessaire.
 
 ## Structures GPU partagées {#layouts}
 

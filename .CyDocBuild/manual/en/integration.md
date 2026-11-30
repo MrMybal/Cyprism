@@ -5,20 +5,21 @@ description: Choose targets and install a relocatable package for another applic
 section: Manual
 parent: overview
 order: 20
-revision: 1
+revision: 2
 ---
 
 ## Choose a target {#targets}
 
 | Target | Purpose |
 | --- | --- |
-| `Cyprisme::Runtime` | Reading, decompression, DAG selection, page streaming, bounds, extraction and ray tracing descriptors. |
+| `Cyprisme::Runtime` | Reading, decompression, DAG selection, page streaming, bounds, extraction and ray tracing descriptors; links CySkalyr publicly. |
 | `Cyprisme::Cook` | Offline cleaning, meshlet/DAG construction, proxies and writing; links Runtime. |
 | `Cyprisme::Gltf` | Optional glTF/GLB import and debug export; links Cook. |
 | `Cyprisme::Cyprisme` | Umbrella interface combining Runtime, Cook and Gltf when enabled. |
 
-Runtime uses only the lightweight meshoptimizer codec subset and does not link
-cooking algorithms or cgltf. Select it for a runtime renderer, physics consumer
+Runtime uses CySkalyr and the lightweight meshoptimizer codec subset, and does
+not link cooking algorithms or cgltf. CySkalyr is a public dependency: its
+headers and types are part of Cyprisme's API. Select it for a runtime renderer, physics consumer
 or server. All targets require C++20.
 
 ## Embed the source {#source}
@@ -40,11 +41,12 @@ After building, choose an installation prefix:
 cmake --install build/default --config Release --prefix build/install
 ```
 
-Configure the consumer with `-DCMAKE_PREFIX_PATH=<prefix>`, using the actual
-absolute installation prefix, then:
+Configure the consumer with `CMAKE_PREFIX_PATH` set to the absolute
+installation prefixes of Cyprisme, CySkalyr 0.7 and CySokl 0.2, in the flavour
+(static or shared) Cyprisme was built with, then:
 
 ```cmake
-find_package(Cyprisme 0.3 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.4 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
@@ -66,7 +68,9 @@ this complete folder to retain local reading.
 | `CYPRISME_BUILD_TESTS` | OFF | Contract and regression executables. |
 | `CYPRISME_BUILD_EXAMPLES` | OFF | Four integration examples. |
 | `CYPRISME_BUILD_MEASUREMENTS` | OFF | Procedural benchmark executable. |
-| `CYPRISME_ENABLE_SIMD` | ON | Architecture-specific runtime dispatch. |
+| `CYPRISME_CYSKALYR_SHARED` | OFF | Link the shared CySkalyr and CySokl instead of the static ones. |
+| `CYPRISME_CYSKALYR_PREFIX` | empty | One install prefix holding both CySkalyr and CySokl. |
+| `CYPRISME_ENABLE_SIMD` | ON | Architecture-specific culling kernels and runtime dispatch. |
 | `CYPRISME_ENABLE_AVX512` | ON | Optional x64 AVX-512 kernels. |
 | `CYPRISME_ENABLE_SVE` | ON | Optional ARM64 Linux/Android SVE kernels. |
 | `CYPRISME_SANITIZE_ADDRESS` | OFF | Address sanitizer; also UBSan on GCC/Clang. |

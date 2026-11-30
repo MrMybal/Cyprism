@@ -1,22 +1,31 @@
-# Conventions & Large World Coordinates (LWC)
+# Conventions & Large World Coordinates
 
 ## Coordinate System & Units
 
-- **Units**: meters (`1.0 == 1 m`).
-- **Handedness / Winding**: right-handed Y-up (matching glTF 2.0), counter-clockwise front-facing triangles.
-- **Matrix Storage**: column-major (`m[col * 4 + row]`), translation in column 3 (`m[12..14]`).
+Cyprisme uses Cyngine's frame, the same in every Cyngine library:
 
-## Large World Coordinates (LWC)
+- **Axes**: +X forward, +Y right, +Z up, **left-handed** (`cyskalyr::kCyngineFrame`, identical to Unreal Engine's).
+- **Units**: centimetres (`1.0 == 1 cm`). Every length in the API is in cm: positions, bounds, geometric errors, weld epsilons, near distances, quantization extents. The degenerate-triangle threshold `degenerateAreaEpsilon` is in cm⁴ (it bounds a squared cross product).
+- **Front faces**: `cross(b - a, c - a)` points out of the surface (clockwise seen from the front, as in Direct3D).
+- **Matrices**: `cyskalyr::Mat4` / `cyskalyr::DMat4`, stored by columns (`c0..c3`, translation in `c3`); `m.at(row, column)` reads one element.
+- **Unit-less tolerances** (proxy target errors, normal deltas, ratios) keep their values.
 
-- **`WorldPos`** (`double x, y, z`): sub-millimeter precision up to ~4.5 billion km.
-- **`SectorCoord`** (`int64_t sx, sy, sz` + `Vec3d local`, default sector size `1,000 km`): galactic scale without precision degradation.
-- **`Vec3`** (`float x, y, z`): mesh-local geometry, camera-relative positions, normals, tangents.
-- Always compute camera-relative offsets in `double` before casting to `float` via `cyprisme::toCameraRelative(objectPos, cameraPos)`.
+glTF data are converted once, at import, with `cyskalyr::kGltfFrame` (glTF: right-handed, +Y up, metres): positions are scaled by 100 and remapped, normals go through the inverse transpose, tangent `w` is flipped, triangles are re-wound, morph deltas follow the linear part, bone and node matrices go through `cyskalyr::matrixFromFrame`. The debug GLB exporter converts back to glTF's frame. Anything else that feeds a `RawMesh` must already be in Cyngine's frame (`cyskalyr::pointFromFrame` / `matrixFromFrame` convert from the frames CySkalyr knows).
+
+## Large World Coordinates
+
+Cyprisme does not define its own large-world types: it uses CySkalyr's (`<cyskalyr/lwc/WorldCoords.h>`, `<cyskalyr/lwc/Sectors.h>`).
+
+- **`cyskalyr::Vec3`** (f32): mesh-local geometry, camera-relative positions, normals, tangents. Every `.cyprisme` position is mesh-local.
+- **`cyskalyr::DVec3`** / **`cyskalyr::DMat4`** (f64): world positions and transforms (`CollisionExtractOptions::worldTransform`, `ExtractedGeometry::worldPositions`).
+- **`cyskalyr::SectorCoord`** (three `i64`): sectors of **65,536 cm** (655.36 m, `cyskalyr::kDefaultSectorSize`), for streaming, replication zones and spatial maps; `sectorOf` and `sectorOrigin` are exact, `localInSector` rounds once to f32 and `worldFromSector` converts back.
+- Compute camera-relative offsets in f64 and round once to f32 with `cyskalyr::toCameraRelative(world, origin)`; `DagViewParams::cameraLocalPos` is such an offset, in the mesh's local space.
 
 ## Floating-Point & SIMD Rules
 
-- No `-ffast-math` or `/fp:fast`. MSVC uses `/fp:strict`; GCC/Clang uses `-ffp-contract=off`.
-- No global `-march=native`. Architecture-specific SIMD units (`Sse2.cpp`, `Avx2.cpp`, `Avx512.cpp`, `Neon.cpp`) are compiled with per-file flags and dispatched at runtime after verifying both CPUID and OS XSAVE register-state support.
+- No `-ffast-math` or `/fp:fast`. MSVC uses `/fp:strict`; GCC/Clang use `-ffp-contract=off`. Computations use CySkalyr's exact functions by default; results are the same bits on every supported machine and instruction set.
+- No global `-march=native`. The batch kernels Cyprisme still owns (meshlet culling, `Sse2.cpp`, `Avx2.cpp`, `Avx512.cpp`, `Neon.cpp`, optional `Sve.cpp`) are compiled with per-file flags and dispatched at runtime after checking CPUID and the OS register-state support (XSAVE).
+- The dynamic refit runs on CySkalyr's `boundsOfPointRanges`; CySkalyr chooses its instruction set, and `cysokl::setMaxCpuBackend` caps it.
 
 ## SurfaceFlags Contract
 

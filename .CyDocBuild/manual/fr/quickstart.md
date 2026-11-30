@@ -5,7 +5,7 @@ description: Compiler la bibliothèque et convertir un maillage glTF avec la CLI
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 1
+sourceRevision: 2
 previous: overview
 next: integration
 ---
@@ -15,9 +15,17 @@ next: integration
 - CMake 3.24 ou ultérieur et un compilateur compatible C++20.
 - Python 3 pour les scripts. Les presets Windows ciblent Visual Studio 2022 x64.
 - Ninja pour les presets `portable`, ou un générateur CMake adapté à la plateforme.
+- **CySkalyr 0.7** et **CySokl 0.2**, installés comme paquets CMake. Sans
+  `CMAKE_PREFIX_PATH`, la compilation cherche dans les préfixes d’installation
+  des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`,
+  `build/install-linux`, ou leurs variantes `-shared` avec
+  `CYPRISME_CYSKALYR_SHARED=ON`).
 
-Les dépendances C++ sont incluses dans `third_party/` ; leur configuration et
-leur compilation ne téléchargent aucun paquet. Node.js n’est nécessaire ni
+Les autres dépendances C++ sont incluses dans `third_party/` ; leur
+configuration et leur compilation ne téléchargent aucun paquet. Avec MSVC, les
+compilations Debug et AddressSanitizer demandent des variantes Debug ou ASan de
+CySkalyr et CySokl : les scripts d’aide les construisent dans `build/deps/` avec
+`scripts/build_deps.py`. Node.js n’est nécessaire ni
 pour utiliser la bibliothèque ni pour lire ce manuel. La configuration refuse
 la cible ARM64EC.
 
@@ -43,8 +51,9 @@ ctest --test-dir build/windows-x64-tests -C Release --output-on-failure
 
 ## Convertir un maillage {#convert}
 
-Utiliser un fichier glTF 2.0 ou GLB avec ses éventuels buffers externes. Les
-commandes suivantes supposent que le dossier de la CLI est dans `PATH` ; sinon,
+Utiliser un fichier glTF 2.0 ou GLB avec ses éventuels buffers externes.
+L’importeur le convertit une seule fois du repère glTF (mètres, +Y vers le haut)
+vers celui de Cyngine (centimètres, +Z vers le haut). Les commandes suivantes supposent que le dossier de la CLI est dans `PATH` ; sinon,
 indiquer le chemin complet de l’exécutable.
 
 ```sh
@@ -57,8 +66,8 @@ cyprisme_cli dump-debug model.cyprisme meshlets.glb --mode meshlets
 La préparation indique les nombres de meshlets, triangles et pages. L’inspection
 affiche la version du format, les volumes englobants, les matériaux et le DAG.
 La validation affiche `VALID` lorsque le hash du contenu et la géométrie décodée
-passent ses contrôles. Ouvrir le GLB de diagnostic dans un lecteur compatible
-pour examiner la géométrie colorisée.
+passent ses contrôles. Le GLB de diagnostic est reconverti dans le repère glTF :
+l’ouvrir dans un lecteur compatible pour examiner la géométrie colorisée.
 
 ## Choisir les options {#options}
 

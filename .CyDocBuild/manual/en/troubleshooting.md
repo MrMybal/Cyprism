@@ -5,7 +5,7 @@ description: Diagnose build, loading, streaming and integration failures.
 section: Manual
 parent: overview
 order: 90
-revision: 1
+revision: 2
 ---
 
 ## Build or package cannot be found {#build}
@@ -14,9 +14,12 @@ If a helper reports that CMake is missing, install CMake 3.24+ and add its bin
 directory to `PATH`. The Windows helper also checks standard Visual Studio
 2022 and CMake installation locations. For Ninja presets, make Ninja available.
 
-If `find_package` cannot locate Cyprisme, first run `cmake --install`, then set
-the consumer's `CMAKE_PREFIX_PATH` to that installation prefix. Match Debug and
-Release runtime libraries on MSVC. See [package integration](doc:integration#package).
+If `find_package` cannot locate Cyprisme or CySkalyr, first run
+`cmake --install`, then set the consumer's `CMAKE_PREFIX_PATH` to the
+installation prefixes of Cyprisme, CySkalyr 0.7 and CySokl 0.2, in the flavour
+(static or shared) Cyprisme was built with. Match Debug and Release runtime
+libraries on MSVC: Debug and ASan builds need the variants that
+`scripts/build_deps.py` builds. See [package integration](doc:integration#package).
 
 ## Cooking or loading fails {#files}
 
@@ -24,7 +27,8 @@ Check the `StatusCode` and message before accessing the result. For `IoError`,
 verify file paths, permissions and external glTF buffers. For `EmptyInput`,
 check that the source contains usable triangles. For `ChecksumMismatch` or
 `CorruptData`, regenerate or recopy the asset and run `cyprisme_cli validate`.
-An unsupported major format version needs a compatible reader.
+`UnsupportedVersion` on a file of format 1.x means it was cooked by Cyprisme
+0.3 or earlier, in metres with +Y up: cook it again from its source.
 
 If CLI cooking reports that glTF is disabled, rebuild with
 `CYPRISME_BUILD_GLTF=ON`. Debug GLB export needs the same option; OBJ export is
@@ -37,6 +41,14 @@ budget allows refinement. Enqueue missing pages, advance the worker or
 `pumpOne()`, and apply successful completions. Keep borrowed input bytes alive
 and synchronize asset mutation. Inspect completion statuses when pages still
 fail to load.
+
+## Geometry is 100 times too small or lies on its side {#frame}
+
+Cyprisme works in centimetres with +Z up. A `RawMesh` filled from metres or
+from a +Y-up source must be converted first, for example with
+`cyskalyr::pointFromFrame` and `cyskalyr::matrixFromFrame`; the glTF importer
+does it for you. Lengths in settings (geometric errors, weld epsilons) are in
+centimetres too.
 
 ## Collision or visibility surfaces are missing {#surfaces}
 
@@ -52,6 +64,7 @@ consumer must evaluate masked surfaces.
 - ARM64EC is explicitly unsupported. Optional SVE depends on a suitable ARM64 toolchain and OS.
 - CI definitions and Android helpers do not establish compatibility with every target device.
 - Quantization and float camera-relative offsets have finite precision; select settings for the asset scale.
+- The GitHub Actions workflow does not yet install CySkalyr and CySokl.
 
 Report a reproducible problem in the
 [issue tracker](https://github.com/MrMybal/Cyprism/issues), including the version,

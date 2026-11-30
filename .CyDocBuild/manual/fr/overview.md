@@ -4,13 +4,13 @@ title: Cyprisme
 description: Préparer, charger progressivement et réutiliser la géométrie 3D avec la bibliothèque C++20.
 section: Manuel
 order: 0
-sourceRevision: 1
+sourceRevision: 2
 next: quickstart
 ---
 
 ## Ce que fournit Cyprisme {#purpose}
 
-Cyprisme 0.3.0 est une bibliothèque de géométrie C++20 sous licence MIT pour les
+Cyprisme 0.4.0 est une bibliothèque de géométrie C++20 sous licence MIT pour les
 développeurs de moteurs, de moteurs de rendu et d’outils. Son préparateur hors
 ligne transforme des maillages triangulés en fichiers `.cyprisme` compressés.
 Le runtime sélectionne les niveaux de détail des meshlets, charge les pages à
@@ -19,7 +19,9 @@ la demande et extrait la géométrie pour le rendu, les collisions et la visibil
 La bibliothèque fournit la géométrie et des descripteurs indépendants des API.
 L’application crée ses ressources GPU, lance la construction des structures de
 ray tracing et exécute la physique. Cyprisme n’implémente ni moteur de rendu ni
-solveur physique.
+solveur physique. Ses mathématiques viennent de CySkalyr, dont les types
+(`cyskalyr::Vec3`, `Aabb`, `Sphere`, `Frustum`, `DMat4`…) apparaissent
+directement dans l’API publique.
 
 ## Choisir un parcours {#workflows}
 
@@ -42,13 +44,16 @@ solveur physique.
 
 ## Versions et périmètre {#versions}
 
-La bibliothèque est en version **0.3.0** ; les fichiers actuels utilisent le format
-**1.1**, compatible avec la disposition 1.0. Ce manuel utilise **CyDoc 0.2.0** et
+La bibliothèque est en version **0.4.0** ; les fichiers utilisent le format
+**2.0**, dans le repère de Cyngine (+X vers l’avant, +Y vers la droite, +Z vers
+le haut, main gauche) et en centimètres. Les fichiers au format 1.x (mètres,
++Y vers le haut) sont refusés : les préparer de nouveau depuis leur source. Ce manuel utilise **CyDoc 0.2.0** et
 se lit directement depuis `Documentation.html`, avec recherche et deux langues.
 
-La compilation des sources nécessite CMake et un compilateur C++20. Windows,
-Linux et macOS disposent de configurations CI ; Android ARM64 dispose d’un
-script de compilation. Ces configurations ne garantissent pas tous les
+La compilation des sources nécessite CMake, un compilateur C++20 et les paquets
+installés de **CySkalyr 0.7** et **CySokl 0.2**. Windows, Linux et Android ARM64
+sont compilés et testés ; macOS dispose d’une configuration CI mais n’a pas été
+compilé avec CySkalyr. Ces configurations ne garantissent pas tous les
 compilateurs, processeurs ou appareils. Consulter les
 [prérequis](doc:quickstart#requirements) et les
 [limites actuelles](doc:troubleshooting#limitations).

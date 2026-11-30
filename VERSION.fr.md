@@ -1,9 +1,52 @@
 # Historique des versions de Cyprisme
 
-## Non publiée
+## 0.4.0 (pas encore publiée)
 
-Version consacrée aux performances et à la correction (format `.cyprisme` 1.2 ; les fichiers 1.1
-et 1.0 restent lisibles) :
+Passage à CySkalyr et au repère de Cyngine (format `.cyprisme` 2.0). **Rupture de compatibilité** :
+l’API publique, les unités et le format de fichier changent ; les fichiers au format 1.x sont
+refusés.
+
+### Migrer depuis la 0.3
+
+- **Repère et unité :** +X vers l’avant, +Y vers la droite, +Z vers le haut, main gauche,
+  centimètres, comme toutes les bibliothèques Cyngine. Le glTF est converti une seule fois, à
+  l’import (`cyskalyr::kGltfFrame`) ; un `RawMesh` construit à la main doit être dans le repère de
+  Cyngine. Toutes les longueurs des réglages sont en cm (`CollisionExtractOptions::
+  maxGeometricError` 5 cm, `weldEpsilon` 0,01 cm…) ; les erreurs relatives gardent leurs valeurs.
+- **Format 2.0 :** préparer de nouveau chaque fichier depuis sa source. Les lecteurs refusent le
+  format 1.x avec `StatusCode::UnsupportedVersion` et un message qui l’explique ; il n’y a pas de
+  lecteur de compatibilité.
+- **Types de CySkalyr :** `Vec2/3/4`, `Quat`, `Mat4` -> types `cyskalyr::` du même nom ;
+  `Mat4d` -> `cyskalyr::DMat4` ; `WorldPos` -> `cyskalyr::DVec3` ; `Aabb3f` -> `cyskalyr::Aabb`
+  (`lower` / `upper`, boîte vide à ±infini) ; `BoundingSphere` -> `cyskalyr::Sphere` ;
+  `FrustumPlanes` -> `cyskalyr::Frustum` ; `NormalCone` -> `cyskalyr::NormalCone`. Les grands
+  mondes utilisent `toCameraRelative` et `SectorCoord` de CySkalyr (secteurs de 65 536 cm). Les
+  en-têtes `cyprisme/math/` sont supprimés.
+- **CMake :** `find_package(Cyprisme 0.4)` ; `CMAKE_PREFIX_PATH` doit aussi contenir CySkalyr 0.7
+  et CySokl 0.2, dans la variante (statique ou partagée) utilisée pour compiler Cyprisme.
+- **Refit :** appeler `refitMeshletBounds` sans `CpuBackend` ; l’ancienne surcharge est dépréciée
+  et disparaît en 0.5.0. Dimensionner le scratch avec `DynamicRefitScratch::reserveForPage`.
+
+### Changements
+
+- **CySkalyr partout :** tous les calculs internes utilisent les fonctions exactes de CySkalyr ;
+  les résultats sont identiques au bit près sous Windows, Linux (GCC, Clang, ASan) et Android ARM64.
+- **Refit sur le kernel par lots de CySkalyr** (`boundsOfPointRanges`, un appel par page) : -22 %
+  par meshlet sur x86-64 AVX-512, +9 % sur ARM64 NEON (Quest 3). Le culling garde les kernels de
+  Cyprisme.
+- **Validation :** `cyprisme_cyskalyr_link` vérifie CySkalyr et CySokl liés ;
+  `scripts/build_deps.py` construit leurs variantes Debug et ASan depuis leur dernier commit.
+- **Soudure sur `roundToI64` de CySkalyr 0.7** (une seule conversion, définie pour toute entrée) :
+  `extractCollisionSource` est plus rapide qu’avant le passage, de 20 à 33 % sur x86-64 et de 13 à 21 % sur
+  ARM64 (Quest 3), avec les mêmes résultats.
+
+### Limites
+
+- Le workflow GitHub Actions ne fournit pas encore CySkalyr ni CySokl : il ne peut pas configurer
+  le projet tant que ce n’est pas fait.
+
+### Performances et correction (depuis la 0.3.0, avant le passage à CySkalyr)
+
 
 - **Vitesse du runtime :** culling SIMD réécrit (AVX2/AVX-512 ~0,55 ns par meshlet), détection CPU
   mise en cache, recherche de pages en O(1), planificateur de streaming linéaire, décodage de pages

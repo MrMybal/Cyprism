@@ -5,14 +5,17 @@ description: Find headers, signatures, return values and ownership rules.
 section: Reference
 parent: overview
 order: 80
-revision: 1
+revision: 2
 kind: api
 ---
 
 ## Cooking and serialization {#cooking}
 
-All symbols below are in `namespace cyprisme`. Link `Cyprisme::Cook` for cooking
-and writing; public input/output types are declared in the corresponding headers.
+All symbols below are in `namespace cyprisme`. Vectors, matrices and bounds are
+CySkalyr's types (`cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`,
+`Frustum`, `NormalCone`), used without aliases. Link `Cyprisme::Cook` for
+cooking and writing; public input/output types are declared in the
+corresponding headers.
 
 ```cpp
 // <cyprisme/cook/Cooker.h>
@@ -63,7 +66,29 @@ Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
 
 Options choose source geometry, filtering and welding. Results own their
 extracted arrays. `visitTriangles` provides a callback-based alternative.
-See [geometry consumers](doc:geometry) for ray tracing and dynamic refit headers.
+See [geometry consumers](doc:geometry) for ray tracing headers.
+
+## Dynamic refit and culling {#dynamic}
+
+Include `<cyprisme/runtime/DynamicRefit.h>`:
+
+```cpp
+void refitMeshletBounds(const MeshletPageData& page,
+                        std::span<const cyskalyr::Vec3> deformedPositions,
+                        std::span<gpu::GpuMeshletBounds> outBounds,
+                        std::span<cyskalyr::Aabb> outAabbs,
+                        DynamicRefitScratch& scratch,
+                        bool recomputeNormalCones = false) noexcept;
+void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds,
+                       const cyskalyr::Frustum& frustum,
+                       const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,
+                       std::span<u8> outVisibleMask,
+                       CpuBackend backend = CpuBackend::automatic) noexcept;
+```
+
+The overload of `refitMeshletBounds` that takes a `CpuBackend` is deprecated
+and ignores it; it goes in 0.5.0. `cullMeshletsBatchCompact` writes the indices
+of the visible meshlets instead of a mask.
 
 ## Results and failures {#errors}
 
@@ -71,7 +96,8 @@ See [geometry consumers](doc:geometry) for ray tracing and dynamic refit headers
 error; check its boolean conversion before accessing `value()`. `takeValue()`
 moves a successful value. `statusCodeName` provides a printable code name.
 Common failures include `InvalidArgument`, `EmptyInput`, `IoError`,
-`CorruptData`, `ChecksumMismatch` and `UnsupportedVersion`.
+`CorruptData`, `ChecksumMismatch` and `UnsupportedVersion` (a file of format
+1.x, to be cooked again).
 
 This map covers common entry points. Installed headers are the reference for
 complete public declarations and default arguments.
