@@ -75,7 +75,7 @@ portables utilisent Ninja. Les configurations CI couvrent Windows, Linux et macO
 Un script Android ARM64 est fourni ; ARM64EC n’est pas pris en charge. Ces
 configurations ne garantissent pas tous les compilateurs ou appareils.
 
-Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.8** (maths) et
+Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.10** (maths) et
 **CySokl 0.2** (fondations), trouvées comme paquets CMake installés. Sans
 `CMAKE_PREFIX_PATH`, la compilation utilise les préfixes d’installation des
 dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `build/install-linux`,
@@ -163,7 +163,7 @@ Conserver les textes complets lors de la redistribution des composants.
 
 | Bibliothèque · source | Licence · conditions | Utilisation / périmètre |
 | --- | --- | --- |
-| CySkalyr 0.8 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
+| CySkalyr 0.10 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
 | CySokl 0.2 | MIT | Bibliothèque de fondations de CySkalyr (paquet installé, non incluse). |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Codecs du runtime et algorithmes de géométrie hors ligne. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Import glTF/GLB et export GLB optionnels. |

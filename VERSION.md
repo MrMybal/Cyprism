@@ -8,7 +8,8 @@ that still passes a `CpuBackend` to `refitMeshletBounds`.
 - **Refit**: the overload of `refitMeshletBounds` that took a `CpuBackend` is removed. Drop the
   argument: CySkalyr chooses the instruction set (`cysokl::setMaxCpuBackend` caps it). The culling
   functions keep their `CpuBackend` parameter: they run Cyprisme's own kernels.
-- **CMake**: `find_package(Cyprisme 0.5)`; CySkalyr 0.8 and CySokl 0.2, as in 0.4.0.
+- **CMake**: `find_package(Cyprisme 0.5)`; CySkalyr 0.10 (0.4.0 required 0.8) and CySokl 0.2.
+  CySkalyr 0.9 and 0.10 add rigid poses that Cyprisme does not use; its results stay the same.
 - **Comments**: the installed headers and the DAG traversal shader no longer refer to formats 1.x.
 - Same results as 0.4.0: the result fingerprints are unchanged on Windows, Linux and Android ARM64.
 

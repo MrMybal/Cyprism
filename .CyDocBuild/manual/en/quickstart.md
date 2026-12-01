@@ -5,7 +5,7 @@ description: Compile the library and convert a glTF mesh with the CLI.
 section: Manual
 parent: overview
 order: 10
-revision: 3
+revision: 4
 previous: overview
 next: integration
 ---
@@ -15,7 +15,7 @@ next: integration
 - CMake 3.24 or later and a compiler with C++20 support.
 - Python 3 for the build helpers. Windows presets target Visual Studio 2022 x64.
 - Ninja for the `portable` presets, or a platform-appropriate CMake generator.
-- **CySkalyr 0.8** and **CySokl 0.2**, installed as CMake packages. Without
+- **CySkalyr 0.10** and **CySokl 0.2**, installed as CMake packages. Without
   `CMAKE_PREFIX_PATH`, the build looks in the install prefixes of sibling
   `CySkalyr/` and `CySokl/` checkouts (`build/install`, `build/install-linux`,
   or their `-shared` variants with `CYPRISME_CYSKALYR_SHARED=ON`).

@@ -9,7 +9,9 @@ compatibilité** pour le code qui passe encore un `CpuBackend` à `refitMeshletB
   Retirer l’argument : CySkalyr choisit le jeu d’instructions (`cysokl::setMaxCpuBackend` le
   plafonne). Les fonctions de culling gardent leur paramètre `CpuBackend` : elles utilisent les
   kernels propres à Cyprisme.
-- **CMake :** `find_package(Cyprisme 0.5)` ; CySkalyr 0.8 et CySokl 0.2, comme en 0.4.0.
+- **CMake :** `find_package(Cyprisme 0.5)` ; CySkalyr 0.10 (la 0.4.0 exigeait la 0.8) et CySokl 0.2.
+  CySkalyr 0.9 et 0.10 ajoutent des poses rigides que Cyprisme n’utilise pas ; ses résultats ne
+  changent pas.
 - **Commentaires :** les en-têtes installés et le shader de parcours du DAG ne parlent plus des
   formats 1.x.
 - Mêmes résultats qu’en 0.4.0 : les empreintes sont inchangées sous Windows, Linux et Android ARM64.
