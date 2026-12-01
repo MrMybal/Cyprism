@@ -5,7 +5,7 @@ description: Supply collision, visibility and ray tracing consumers without coup
 section: Manual
 parent: overview
 order: 50
-revision: 2
+revision: 3
 ---
 
 ## Extract collision geometry {#collision}
@@ -51,8 +51,8 @@ responsibilities.
 Use the skeletal cooker for bone influences and conservative envelopes, then
 the runtime's `refitMeshletBounds` and `cullMeshletsBatch` for changed geometry.
 The refit runs on CySkalyr's batch kernel, one call per page, with the same
-results on every machine; call it without a `CpuBackend` (the former overload
-is deprecated and goes in 0.5.0). Reserve the scratch once with
+results on every machine; it takes no `CpuBackend`, CySkalyr chooses the
+instruction set. Reserve the scratch once with
 `DynamicRefitScratch::reserveForPage` for the largest page to avoid allocations.
 `examples/SkeletalBoundsRefit.cpp` demonstrates CPU-side bounds refit. Reference
 Slang shaders cover culling, skinning and refit; the renderer integrates their

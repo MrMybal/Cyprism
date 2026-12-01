@@ -1,4 +1,4 @@
-// Cyprisme reference Slang top-down Cluster DAG traversal (format 1.2 `DagTraversal` data).
+// Cyprisme reference Slang top-down Cluster DAG traversal (`DagTraversal` section data).
 //
 // Same selection as the CPU `selectDagCut` hierarchical path (and therefore as the flat
 // `isDagNodeInCut` evaluation of every node), but the GPU only touches the groups that are too

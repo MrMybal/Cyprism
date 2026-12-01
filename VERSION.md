@@ -1,5 +1,17 @@
 # Cyprisme Version History
 
+## 0.5.0 (not yet released)
+
+Removal of the API deprecated in 0.4.0 (`.cyprisme` format 2.0, unchanged). **Breaking** for code
+that still passes a `CpuBackend` to `refitMeshletBounds`.
+
+- **Refit**: the overload of `refitMeshletBounds` that took a `CpuBackend` is removed. Drop the
+  argument: CySkalyr chooses the instruction set (`cysokl::setMaxCpuBackend` caps it). The culling
+  functions keep their `CpuBackend` parameter: they run Cyprisme's own kernels.
+- **CMake**: `find_package(Cyprisme 0.5)`; CySkalyr 0.8 and CySokl 0.2, as in 0.4.0.
+- **Comments**: the installed headers and the DAG traversal shader no longer refer to formats 1.x.
+- Same results as 0.4.0: the result fingerprints are unchanged on Windows, Linux and Android ARM64.
+
 ## 0.4.0 (not yet released)
 
 Move to CySkalyr and to Cyngine's frame (`.cyprisme` format 2.0). **Breaking**: the public API,

@@ -5,7 +5,7 @@ description: Trouver les en-têtes, signatures, valeurs de retour et règles de 
 section: Référence
 parent: overview
 order: 80
-sourceRevision: 2
+sourceRevision: 3
 kind: api
 ---
 
@@ -88,8 +88,8 @@ void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds,
                        CpuBackend backend = CpuBackend::automatic) noexcept;
 ```
 
-La surcharge de `refitMeshletBounds` qui prend un `CpuBackend` est dépréciée et
-l’ignore ; elle disparaît en 0.5.0. `cullMeshletsBatchCompact` écrit les indices
+`refitMeshletBounds` ne prend plus de `CpuBackend` depuis la 0.5.0 : CySkalyr
+choisit le jeu d’instructions. `cullMeshletsBatchCompact` écrit les indices
 des meshlets visibles au lieu d’un masque.
 
 ## Résultats et erreurs {#errors}

@@ -1,12 +1,14 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.4.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.5.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.5.0**: the deprecated `refitMeshletBounds` overload that took a `CpuBackend` is removed (call it without one: CySkalyr chooses the instruction set). Nothing else changes; the format stays 2.0.
 
 **What changed in 0.4.0** (see `docs/Conventions.md`):
 - Cyngine's frame and unit everywhere: +X forward, +Y right, +Z up, left-handed, **centimetres**. Front faces: `cross(b - a, c - a)` points out of the surface.
 - Format 2.0: files of format 1.x (metres, +Y up) are refused with `StatusCode::UnsupportedVersion`; re-cook them from their source.
 - The public API uses CySkalyr's types (`cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`); `cyprisme/math/` no longer exists.
-- `refitMeshletBounds` has an overload without `CpuBackend`; the former one is deprecated and goes in 0.5.0.
+- `refitMeshletBounds` has an overload without `CpuBackend`; the former one was deprecated (removed in 0.5.0).
 
 ---
 
@@ -21,7 +23,7 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.4.0** (`.
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme 0.4 CONFIG REQUIRED)
+find_package(Cyprisme 0.5 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)
@@ -208,7 +210,6 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::V
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
                         bool recomputeNormalCones = false) noexcept;
-// [[deprecated]] former overload taking a CpuBackend (ignored); removed in 0.5.0.
 
 void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const cyskalyr::Frustum& frustum,
                        const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,

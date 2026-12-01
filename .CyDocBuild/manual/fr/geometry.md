@@ -5,7 +5,7 @@ description: Alimenter les consommateurs de collision, visibilité et ray tracin
 section: Manuel
 parent: overview
 order: 50
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Extraire la géométrie de collision {#collision}
@@ -55,8 +55,8 @@ préparation. La prise en charge de l’API et le transfert GPU relèvent de l�
 Utiliser le préparateur squelettique pour les influences des os et les enveloppes
 conservatrices, puis `refitMeshletBounds` et `cullMeshletsBatch` au runtime sur
 la géométrie modifiée. Le refit utilise le kernel par lots de CySkalyr, un appel
-par page, avec les mêmes résultats sur toutes les machines ; l’appeler sans
-`CpuBackend` (l’ancienne surcharge est dépréciée et disparaît en 0.5.0).
+par page, avec les mêmes résultats sur toutes les machines ; il ne prend pas de
+`CpuBackend`, CySkalyr choisit le jeu d’instructions.
 Réserver le scratch une fois avec `DynamicRefitScratch::reserveForPage` pour la
 plus grande page afin d’éviter les allocations.
 `examples/SkeletalBoundsRefit.cpp` montre le recalcul CPU.

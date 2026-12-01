@@ -5,7 +5,7 @@ description: Find headers, signatures, return values and ownership rules.
 section: Reference
 parent: overview
 order: 80
-revision: 2
+revision: 3
 kind: api
 ---
 
@@ -86,8 +86,8 @@ void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds,
                        CpuBackend backend = CpuBackend::automatic) noexcept;
 ```
 
-The overload of `refitMeshletBounds` that takes a `CpuBackend` is deprecated
-and ignores it; it goes in 0.5.0. `cullMeshletsBatchCompact` writes the indices
+`refitMeshletBounds` takes no `CpuBackend` since 0.5.0: CySkalyr chooses the
+instruction set. `cullMeshletsBatchCompact` writes the indices
 of the visible meshlets instead of a mask.
 
 ## Results and failures {#errors}

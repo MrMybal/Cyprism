@@ -34,7 +34,10 @@
 - [x] **Same results everywhere**: the result fingerprints are identical on Windows, Linux (GCC, Clang, ASan) and Android ARM64 (Quest 3).
 - [x] **Seam-welding keys on CySkalyr 0.7's `roundToI64`**: `extractCollisionSource` faster than before the move (x86-64 and ARM64).
 
+## Completed Milestones (v0.5.0)
+
+- [x] **Deprecated API removed**: the `refitMeshletBounds` overload that took a `CpuBackend` (ignored since 0.4.0).
+
 ## Planned
 
-- [ ] **v0.5.0**: remove the deprecated `refitMeshletBounds` overload and its `CpuBackend` parameter.
 - [ ] Multi-threaded cooking, planned after the move to CySkalyr.

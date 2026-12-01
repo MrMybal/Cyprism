@@ -114,13 +114,13 @@ struct MorphTargetDelta {
 struct MorphTargetData {
     std::string name;
     float defaultWeight = 0.0f;
-    /// When `pageDeltaOffsets` is set (format 1.2+): grouped by page, `vertexIndex` is the
+    /// When `pageDeltaOffsets` is set: grouped by page, `vertexIndex` is the
     /// PAGE-LOCAL vertex index (the space of `decodePositions`), ascending within a page; vertices
-    /// shared by several pages carry one delta per page. Otherwise (legacy files) `vertexIndex` is
+    /// shared by several pages carry one delta per page. Otherwise (no page ranges) `vertexIndex` is
     /// an index into the cooked source mesh, which pages do not expose.
     std::vector<MorphTargetDelta> deltas;
     /// Deltas of page `p` are `deltas[pageDeltaOffsets[p], pageDeltaOffsets[p + 1])`
-    /// (size `pageTable.size() + 1`, or empty for legacy files).
+    /// (size `pageTable.size() + 1`, or empty without page ranges).
     std::vector<u32> pageDeltaOffsets;
 
     [[nodiscard]] std::span<const MorphTargetDelta> pageDeltas(u32 pageIndex) const noexcept {

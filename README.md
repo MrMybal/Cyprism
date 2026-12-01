@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.4.0</strong></a><br><strong>Source distribution</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.5.0</strong></a><br><strong>Source distribution</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Download source</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -24,7 +24,7 @@ A standalone C++20 geometry library for renderer, engine and tool developers.
 Cook triangle meshes into compressed assets, stream meshlet LODs and extract
 geometry for rendering, collision and visibility consumers.
 
-> **0.4.0 · Source distribution**
+> **0.5.0 · Source distribution**
 >
 > Current assets use `.cyprisme` format 2.0 (centimetres, +Z up); files of format 1.x must be
 > re-cooked from their source. Read the [version notes and documented
@@ -118,7 +118,7 @@ variants. See [validation instructions](docs/Validation.md).
 ### CMake integration
 
 ```cmake
-find_package(Cyprisme 0.4 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.5 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 

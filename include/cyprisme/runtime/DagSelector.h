@@ -79,7 +79,7 @@ struct DagSelectionScratch {
                                                 const DagViewParams& view) noexcept;
 
 /// Selects a mathematically crack-free cut of the Cluster DAG for the given view.
-/// With `asset.dagTraversal` (format 1.2+) the cost is proportional to the visited part of the
+/// With `asset.dagTraversal` the cost is proportional to the visited part of the
 /// DAG (groups too coarse for the view and their children), not to the total node count.
 /// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand
 /// (and the same scratch is reused for the same asset).

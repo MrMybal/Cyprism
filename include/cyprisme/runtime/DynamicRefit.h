@@ -63,7 +63,7 @@ void applyMorphTargets(std::span<const MorphTargetData> morphTargets,
                        std::span<const float> weights, std::span<cyskalyr::Vec3> positions) noexcept;
 
 /// Applies weighted morph targets to the decoded vertices of page `pageIndex` (`positions` in the
-/// page-local order of `decodePositions`). No-op for legacy assets without per-page ranges.
+/// page-local order of `decodePositions`). No-op for morph targets without per-page ranges.
 /// Zero dynamic allocations; cost proportional to the page's deltas.
 void applyPageMorphTargets(std::span<const MorphTargetData> morphTargets,
                            std::span<const float> weights, u32 pageIndex,
@@ -84,13 +84,6 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::V
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
                         bool recomputeNormalCones = false) noexcept;
-
-/// The former signature: `backend` is ignored (CySkalyr chooses the instruction set).
-[[deprecated("the backend is CySkalyr's choice: call refitMeshletBounds without CpuBackend; removed in 0.5")]]
-void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
-                        std::span<gpu::GpuMeshletBounds> outBounds,
-                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
-                        CpuBackend backend, bool recomputeNormalCones = false) noexcept;
 
 /// SIMD-accelerated batch frustum + normal-cone culling of meshlet bounds.
 /// Writes 1 (visible) or 0 (culled) into `outVisibleMask` (zero dynamic allocations).

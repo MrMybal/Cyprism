@@ -176,13 +176,6 @@ gpu::Float4 computeDeformedNormalCone(const MeshletPageData& page, const gpu::Gp
 void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
-                        CpuBackend /*backend*/, bool recomputeNormalCones) noexcept {
-    refitMeshletBounds(page, deformedPositions, outBounds, outAabbs, scratch, recomputeNormalCones);
-}
-
-void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::Vec3> deformedPositions,
-                        std::span<gpu::GpuMeshletBounds> outBounds,
-                        std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
                         bool recomputeNormalCones) noexcept {
     const std::size_t meshletCount = page.meshlets.size();
 

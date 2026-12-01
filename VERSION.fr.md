@@ -1,5 +1,19 @@
 # Historique des versions de Cyprisme
 
+## 0.5.0 (pas encore publiée)
+
+Suppression de l’API dépréciée en 0.4.0 (format `.cyprisme` 2.0, inchangé). **Rupture de
+compatibilité** pour le code qui passe encore un `CpuBackend` à `refitMeshletBounds`.
+
+- **Refit :** la surcharge de `refitMeshletBounds` qui prenait un `CpuBackend` est supprimée.
+  Retirer l’argument : CySkalyr choisit le jeu d’instructions (`cysokl::setMaxCpuBackend` le
+  plafonne). Les fonctions de culling gardent leur paramètre `CpuBackend` : elles utilisent les
+  kernels propres à Cyprisme.
+- **CMake :** `find_package(Cyprisme 0.5)` ; CySkalyr 0.8 et CySokl 0.2, comme en 0.4.0.
+- **Commentaires :** les en-têtes installés et le shader de parcours du DAG ne parlent plus des
+  formats 1.x.
+- Mêmes résultats qu’en 0.4.0 : les empreintes sont inchangées sous Windows, Linux et Android ARM64.
+
 ## 0.4.0 (pas encore publiée)
 
 Passage à CySkalyr et au repère de Cyngine (format `.cyprisme` 2.0). **Rupture de compatibilité** :
