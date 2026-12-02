@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/Writer.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include "cyprisme/core/Hash.h"
@@ -238,6 +239,7 @@ struct EncodedPage {
 
 Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                               const WriteOptions& options) {
+    CYI_SCOPE("Cyprisme.Cook.WriteMemory");
     std::vector<EncodedSection> sections;
     std::vector<EncodedPage> encodedPages;
     std::vector<std::vector<u8>> blobPieces;
@@ -583,6 +585,7 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
 
 Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath,
                            const WriteOptions& options) {
+    CYI_SCOPE("Cyprisme.Cook.WriteFile");
     auto memRes = writeCyprismeToMemory(asset, options);
     if (!memRes) {
         return memRes.status();

@@ -1,8 +1,10 @@
+#include "detail/Trace.h"
 #include "cyprisme/rt/OpacityMicromap.h"
 
 namespace cyprisme {
 
 Result<OmmBuildDesc> buildOmmBuildDesc(const CyprismeAsset& asset) {
+    CYI_SCOPE("Cyprisme.Runtime.OmmDesc");
     if (asset.ommData.empty()) {
         return Result<OmmBuildDesc>::error(StatusCode::NotFound,
                                            "Asset contains no Opacity Micromap data");

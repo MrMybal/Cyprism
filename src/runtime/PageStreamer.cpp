@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/PageStreamer.h"
 #include "cyprisme/runtime/Reader.h"
 
@@ -47,6 +48,9 @@ void PageStreamer::configure(const CyprismeAsset& asset, const PageStreamerConfi
 
 StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset,
                                    const std::vector<u32>& requestedPages, u64 frameIndex) {
+    CYI_SCOPE("Cyprisme.Streaming.PlanFrame");
+    CYI_VALUE_SET(trace::requestedPages, requestedPages.size());
+    CYI_VALUE_SET(trace::residentBytes, residentBytes_);
     (void)asset;
     StreamPlan plan{};
     plan.budgetBytes = config_.budgetBytes;
@@ -187,6 +191,7 @@ bool PageStreamer::isPageResident(u32 pageIndex) const noexcept {
 Status PageStreamer::applyPlanFromMemory(ByteSpan fileBytes, CyprismeAsset& asset,
                                          const StreamPlan& plan, u64 frameIndex,
                                          bool skipShadingAttributes) {
+    CYI_SCOPE("Cyprisme.Streaming.ApplyPlan");
     // Single compaction pass for all evictions (instead of one erase/remove per evicted page).
     if (!plan.pagesToEvict.empty()) {
         if (mark_.size() != resident_.size()) {

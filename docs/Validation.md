@@ -22,6 +22,12 @@ All validation targets are opt-in (`CYPRISME_BUILD_TESTS=ON`, `CYPRISME_BUILD_ME
 
 ## Running Validation
 
+With `CYPRISME_TRACE=ON`, `cyprisme_trace_regression` records a real `.cytrace`
+and checks that Runtime, Cook, Gltf and asynchronous workers share one session,
+including live timings, frame markers, counters, diagnostics and decoded file
+records. The ordinary suites also run in this mode. Configure OFF separately
+to verify ordinary operation without a tracing runtime or output file.
+
 ```bash
 # Full validation (manifest SHA-256 + build + CTest + examples + measurements + perf guard)
 python scripts/validate.py --run-measurements

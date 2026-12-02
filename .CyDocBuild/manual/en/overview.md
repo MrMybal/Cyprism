@@ -4,7 +4,7 @@ title: Cyprisme
 description: Prepare, stream and reuse 3D geometry with the C++20 library.
 section: Manual
 order: 0
-revision: 5
+revision: 6
 next: quickstart
 ---
 
@@ -32,6 +32,7 @@ come from CySkalyr, whose types (`cyskalyr::Vec3`, `Aabb`, `Sphere`, `Frustum`,
 - [Read the binary format](doc:binary-format).
 - [Find public API entry points](doc:api).
 - [Resolve common failures](doc:troubleshooting).
+- [Capture debug timings](doc:tracing).
 - [Read license terms](doc:licensing).
 
 ## Geometry pipeline {#pipeline}

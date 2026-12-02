@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/GeometryExtract.h"
 #include <cyskalyr/CySkalyr.h>
 
@@ -229,6 +230,7 @@ void buildSubmeshRanges(const std::vector<u16>& triMats, const std::vector<Surfa
 
 Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
                                                  const CollisionExtractOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.ExtractCollision");
     ExtractedGeometry out{};
     out.localAabb = cyskalyr::Aabb{};
 
@@ -404,6 +406,7 @@ Result<ExtractedGeometry> extractCollisionSource(const CyprismeAsset& asset,
 
 Result<ExtractedVisibilityGeometry> extractVisibilityGeometry(
     const CyprismeAsset& asset, const VisibilityExtractOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.ExtractVisibility");
     ExtractedVisibilityGeometry out{};
     out.localAabb = cyskalyr::Aabb{};
 

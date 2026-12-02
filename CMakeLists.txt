@@ -8,6 +8,7 @@ endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 include(cmake/SimdTargets.cmake)
+include(cmake/Trace.cmake)
 
 option(CYPRISME_BUILD_TESTS "Build Cyprisme contract and regression tests" OFF)
 option(CYPRISME_BUILD_MEASUREMENTS "Build Cyprisme benchmark measurements" OFF)
@@ -83,9 +84,9 @@ if(MSVC AND NOT "DEBUG" IN_LIST _cyp_cyskalyr_configs)
                    "-DCYPRISME_CYSKALYR_PREFIX=<prefix printed by scripts/build_deps.py>")
 endif()
 
-# Executables linked to the shared CySkalyr on Windows need its DLL and CySokl's next to them.
+# Deploy the shared runtimes used by an executable (CySkalyr/CySokl and/or CyInsightLib).
 function(cyprisme_copy_runtime_dlls target_name)
-    if(WIN32 AND CYPRISME_CYSKALYR_SHARED)
+    if(WIN32 AND (CYPRISME_CYSKALYR_SHARED OR CYPRISME_TRACE))
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
@@ -192,6 +193,7 @@ target_link_libraries(CyprismeRuntime PUBLIC CySkalyr::CySkalyr)
 cyprisme_configure_simd(CyprismeRuntime)
 cyprisme_apply_strict_warnings(CyprismeRuntime)
 cyprisme_apply_sanitizer(CyprismeRuntime)
+cyprisme_instrument(CyprismeRuntime)
 
 # ---------------------------------------------------------------------------
 # Cyprisme::Cook — Offline cooking pipeline
@@ -225,6 +227,7 @@ target_include_directories(CyprismeCook
 )
 cyprisme_apply_strict_warnings(CyprismeCook)
 cyprisme_apply_sanitizer(CyprismeCook)
+cyprisme_instrument(CyprismeCook)
 
 # ---------------------------------------------------------------------------
 # Cyprisme::Gltf — Optional glTF 2.0 / GLB importer
@@ -250,6 +253,7 @@ if(CYPRISME_BUILD_GLTF)
     )
     cyprisme_apply_strict_warnings(CyprismeGltf)
     cyprisme_apply_sanitizer(CyprismeGltf)
+    cyprisme_instrument(CyprismeGltf)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -271,10 +275,25 @@ endif()
 if(CYPRISME_BUILD_CLI)
     add_executable(cyprisme_cli cli/main.cpp)
     target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme)
+    cyprisme_trace_application(cyprisme_cli)
     cyprisme_apply_strict_warnings(cyprisme_cli)
     cyprisme_apply_sanitizer(cyprisme_cli)
     cyprisme_copy_runtime_dlls(cyprisme_cli)
     install(TARGETS cyprisme_cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    if(CYPRISME_TRACE)
+        get_target_property(_cyp_trace_imported CyInsightLib::CyInsightLib IMPORTED)
+        if(_cyp_trace_imported)
+            install(IMPORTED_RUNTIME_ARTIFACTS CyInsightLib::CyInsightLib
+                RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+        endif()
+        file(RELATIVE_PATH _cyp_trace_libdir "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+        if(APPLE)
+            set_property(TARGET cyprisme_cli APPEND PROPERTY INSTALL_RPATH "@loader_path/${_cyp_trace_libdir}")
+        elseif(UNIX)
+            set_property(TARGET cyprisme_cli APPEND PROPERTY INSTALL_RPATH "$ORIGIN/${_cyp_trace_libdir}")
+        endif()
+    endif()
     if(CYPRISME_CYSKALYR_SHARED)
         # The installed tool runs on its own: ship the shared libraries it loads.
         install(IMPORTED_RUNTIME_ARTIFACTS CySkalyr::CySkalyr CySokl::CySokl
@@ -357,6 +376,11 @@ if(CYPRISME_BUILD_TESTS)
     endif()
     # CySkalyr is wired in: headers and linked library agree, the float environment is strict.
     cyprisme_add_test(cyprisme_cyskalyr_link tests/CySkalyrLink.cpp)
+    if(CYPRISME_TRACE)
+        cyprisme_add_test(cyprisme_trace_regression tests/TraceRegression.cpp)
+        cyprisme_trace_application(cyprisme_trace_regression)
+        target_link_libraries(cyprisme_trace_regression PRIVATE CyInsightLib::Trace)
+    endif()
     target_compile_definitions(cyprisme_cyskalyr_link PRIVATE
         CYPRISME_EXPECT_CYSKALYR_SHARED=$<BOOL:${CYPRISME_CYSKALYR_SHARED}>)
 
@@ -421,6 +445,7 @@ endif()
 if(CYPRISME_BUILD_MEASUREMENTS)
     add_executable(cyprisme_measurements tests/Measurements.cpp)
     target_link_libraries(cyprisme_measurements PRIVATE Cyprisme::Cyprisme)
+    cyprisme_trace_application(cyprisme_measurements)
     target_include_directories(cyprisme_measurements PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_measurements)
     cyprisme_apply_sanitizer(cyprisme_measurements)
@@ -429,6 +454,7 @@ if(CYPRISME_BUILD_MEASUREMENTS)
     # Performance regression guard: ratio/complexity checks, fails on algorithmic regressions.
     add_executable(cyprisme_perf_guard tests/PerfGuard.cpp)
     target_link_libraries(cyprisme_perf_guard PRIVATE Cyprisme::Cyprisme)
+    cyprisme_trace_application(cyprisme_perf_guard)
     target_include_directories(cyprisme_perf_guard PRIVATE src tests)
     cyprisme_apply_strict_warnings(cyprisme_perf_guard)
     cyprisme_copy_runtime_dlls(cyprisme_perf_guard)
@@ -445,6 +471,7 @@ if(CYPRISME_BUILD_EXAMPLES)
         ExtractForCollisionAndVisibility)
         add_executable(cyprisme_example_${ex_name} examples/${ex_name}.cpp)
         target_link_libraries(cyprisme_example_${ex_name} PRIVATE Cyprisme::Cyprisme)
+        cyprisme_trace_application(cyprisme_example_${ex_name})
         cyprisme_apply_strict_warnings(cyprisme_example_${ex_name})
         cyprisme_apply_sanitizer(cyprisme_example_${ex_name})
         cyprisme_copy_runtime_dlls(cyprisme_example_${ex_name})

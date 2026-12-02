@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 
@@ -7,6 +8,8 @@
 #include <vector>
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.Example.SkeletalRefit");
+    CYI_SCOPE("Cyprisme.Example.SkeletalRefit");
     cyprisme::RawMesh cyl{};
     cyl.materials.push_back({"character", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
     cyl.skeleton = {

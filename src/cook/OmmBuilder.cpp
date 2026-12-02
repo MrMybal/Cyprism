@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/OmmBuilder.h"
 #include "cyprisme/rt/AccelerationDesc.h"
 #include "cyprisme/rt/OpacityMicromap.h"
@@ -88,6 +89,7 @@ void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const cy
 Result<OmmData> buildOpacityMicromaps(const CleanedMesh& cleaned,
                                       std::span<const AlphaTextureView> materialAlphaTextures,
                                       const OmmBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.OpacityMicromaps");
     const auto& mesh = cleaned.mesh;
     if (mesh.positions.empty() || mesh.indices.empty()) {
         return Result<OmmData>::error(StatusCode::EmptyInput, "CleanedMesh is empty");
@@ -129,6 +131,7 @@ Result<OmmData> buildOpacityMicromaps(const CleanedMesh& cleaned,
 Result<OmmData> buildOpacityMicromapsForBlas(const CyprismeAsset& asset, u32 targetLodLevel,
                                              std::span<const AlphaTextureView> materialAlphaTextures,
                                              const OmmBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.BlasOpacityMicromaps");
     BlasBuildOptions opts{};
     opts.includeUv0 = true;
     auto blasRes = buildBlasBuildDesc(asset, targetLodLevel, opts);

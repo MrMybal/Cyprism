@@ -15,6 +15,7 @@ await mkdir(output, { recursive: true });
 await copyFile(resolve(root, '../LICENSE'), join(output, 'Cyprisme.LICENSE.txt'));
 await copyFile(resolve(root, '../third_party/licenses/meshoptimizer.LICENSE.md'), join(output, 'meshoptimizer.LICENSE.txt'));
 await copyFile(resolve(root, '../third_party/licenses/cgltf.LICENSE.txt'), join(output, 'cgltf.LICENSE.txt'));
+await copyFile(resolve(root, '../third_party/licenses/CyInsightLib.LICENSE.txt'), join(output, 'CyInsightLib.LICENSE.txt'));
 const lines = ['# Documentation components', '', '| Component | Version | License | Scope |', '| --- | --- | --- | --- |'];
 for (const [name, notice, scope] of components) {
   const source = join(root, 'node_modules', name);

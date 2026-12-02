@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/SkeletalCooker.h"
 #include <cyskalyr/CySkalyr.h>
 
@@ -91,6 +92,7 @@ Status remapMorphTargetsToPages(CyprismeAsset& asset, std::size_t sourceVertexCo
 Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                              const SkeletalCookSettings& settings,
                              std::span<const std::vector<u32>> pageVertexMaps) {
+    CYI_SCOPE("Cyprisme.Cook.Skeletal");
     const auto& mesh = cleaned.mesh;
 
     // 1. Copy skeleton hierarchy

@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/AsyncPageLoader.h"
 #include "cyprisme/runtime/Reader.h"
 
@@ -416,6 +417,7 @@ bool AsyncPageLoader::cancelPending(u32 pageIndex) {
 }
 
 PageLoadCompletion AsyncPageLoader::executeJob(const InternalJob& job) {
+    CYI_SCOPE("Cyprisme.Streaming.LoadPage");
     PageLoadCompletion comp{};
     comp.pageIndex = job.req.pageIndex;
 
@@ -473,6 +475,12 @@ void AsyncPageLoader::finishJob(const InternalJob& job, PageLoadCompletion&& com
     if (job.slot < inFlightMask_.size()) {
         inFlightMask_[job.slot] = 0u;
     }
+    if (comp.status) {
+        CYI_COUNTER_ADD(trace::pageLoads, 1);
+    } else {
+        CYI_COUNTER_ADD(trace::pageFailures, 1);
+        CYI_LOG(Warning, "Cyprisme.Streaming", comp.status.message.c_str());
+    }
     completed_.push_back(std::move(comp));
 }
 
@@ -491,6 +499,7 @@ bool AsyncPageLoader::pumpOne() {
 }
 
 void AsyncPageLoader::workerLoop() {
+    CYI_THREAD_NAME("Cyprisme.Streaming.Worker");
     while (true) {
         InternalJob job{};
         {
@@ -520,6 +529,7 @@ void AsyncPageLoader::pollCompletions(std::vector<PageLoadCompletion>& outComple
 
 u32 AsyncPageLoader::applyCompletions(PageStreamer& streamer, CyprismeAsset& asset,
                                       u64 frameIndex) {
+    CYI_SCOPE("Cyprisme.Streaming.ApplyCompletions");
     std::vector<PageLoadCompletion> done;
     pollCompletions(done);
     u32 installed = 0;

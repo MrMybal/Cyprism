@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/ProxyBuilder.h"
 #include <cyskalyr/CySkalyr.h>
 #include "meshoptimizer.h"
@@ -232,12 +233,14 @@ namespace {
 
 Result<ProxyMeshData> buildCollisionProxy(const CleanedMesh& cleaned,
                                           const ProxyBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.CollisionProxy");
     return buildFilteredProxy(cleaned, SurfaceFlags::BlocksCollision, /*excludeRenderOnly=*/true,
                               /*keepAlphaUvs=*/false, settings);
 }
 
 Result<ProxyMeshData> buildVisibilityProxy(const CleanedMesh& cleaned,
                                            const ProxyBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.VisibilityProxy");
     return buildFilteredProxy(cleaned, SurfaceFlags::BlocksVisibility, /*excludeRenderOnly=*/false,
                               settings.preserveAlphaTestUvs, settings);
 }

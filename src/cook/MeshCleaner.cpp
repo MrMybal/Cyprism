@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
@@ -309,6 +310,7 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskaly
 } // namespace
 
 Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Clean");
     if (input.positions.empty()) {
         return Result<CleanedMesh>::error(StatusCode::EmptyInput, "RawMesh has no positions");
     }

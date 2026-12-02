@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/DagSelector.h"
 #include <cyskalyr/CySkalyr.h>
 
@@ -36,6 +37,7 @@ float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometri
 
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept {
+    CYI_SCOPE("Cyprisme.Runtime.SelectDag");
     scratch.clear();
     const sk::Frustum frustum = view.frustum;
     const sk::Vec3 camera = view.cameraLocalPos;

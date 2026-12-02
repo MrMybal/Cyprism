@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
@@ -7,6 +8,8 @@
 #include <cstdio>
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.Example.CookAndInspect");
+    CYI_SCOPE("Cyprisme.Example.CookAndInspect");
     // Build a procedural UV sphere in memory: Cyngine's frame (+Z up), radius 2 m = 200 cm, with
     // triangles wound so that cross(b - a, c - a) points outward.
     cyprisme::RawMesh raw{};

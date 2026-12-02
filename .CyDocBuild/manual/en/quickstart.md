@@ -5,7 +5,7 @@ description: Compile the library and convert a glTF mesh with the CLI.
 section: Manual
 parent: overview
 order: 10
-revision: 4
+revision: 5
 previous: overview
 next: integration
 ---
@@ -20,8 +20,8 @@ next: integration
   `CySkalyr/` and `CySokl/` checkouts (`build/install`, `build/install-linux`,
   or their `-shared` variants with `CYPRISME_CYSKALYR_SHARED=ON`).
 
-The other C++ dependencies are vendored in `third_party/`; configuring and
-building them does not download packages. On MSVC, Debug and AddressSanitizer
+meshoptimizer and cgltf are vendored in `third_party/`. The tracing SDK is
+located or fetched during configuration; see [tracing requirements](doc:tracing#enable). On MSVC, Debug and AddressSanitizer
 builds need Debug or ASan variants of CySkalyr and CySokl: the helper scripts
 build them into `build/deps/` with `scripts/build_deps.py`. Node.js is not
 required to use the library or read this manual. ARM64EC is rejected by the

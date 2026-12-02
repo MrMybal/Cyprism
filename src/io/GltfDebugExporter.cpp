@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
 #define _CRT_SECURE_NO_WARNINGS
@@ -57,6 +58,7 @@ void pushU32Le(std::vector<u8>& dst, u32 v) {
 
 Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
                                                const DebugGlbExportOptions& options) {
+    CYI_SCOPE("Cyprisme.Gltf.ExportDebug");
     std::vector<cyskalyr::Vec3> positions;
     std::vector<cyskalyr::Vec4> colors;
     std::vector<u32> indices;
@@ -287,6 +289,7 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
 
 Status exportDebugGlbToFile(const CyprismeAsset& asset, std::string_view filePath,
                             const DebugGlbExportOptions& options) {
+    CYI_SCOPE("Cyprisme.Gltf.ExportDebugFile");
     auto res = exportDebugGlbToMemory(asset, options);
     if (!res) {
         return res.status();

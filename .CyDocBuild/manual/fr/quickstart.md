@@ -5,7 +5,7 @@ description: Compiler la bibliothèque et convertir un maillage glTF avec la CLI
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 4
+sourceRevision: 5
 previous: overview
 next: integration
 ---
@@ -21,8 +21,8 @@ next: integration
   `build/install-linux`, ou leurs variantes `-shared` avec
   `CYPRISME_CYSKALYR_SHARED=ON`).
 
-Les autres dépendances C++ sont incluses dans `third_party/` ; leur
-configuration et leur compilation ne téléchargent aucun paquet. Avec MSVC, les
+meshoptimizer et cgltf sont inclus dans `third_party/`. Le SDK de traçage est
+trouvé ou récupéré pendant la configuration ; consulter les [prérequis du traçage](doc:tracing#enable). Avec MSVC, les
 compilations Debug et AddressSanitizer demandent des variantes Debug ou ASan de
 CySkalyr et CySokl : les scripts d’aide les construisent dans `build/deps/` avec
 `scripts/build_deps.py`. Node.js n’est nécessaire ni

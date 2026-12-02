@@ -1,5 +1,13 @@
 # Cyprisme Version History
 
+## Unreleased
+
+- Optional CyInsightLib instrumentation (`CYPRISME_TRACE`): operation timings,
+  streaming metrics and diagnostics share the host application's runtime/session.
+- CLI, examples and measurement tools can write `.cytrace` captures through
+  `CYPRISME_TRACE_FILE`. OFF builds compile the events out and need no tracing runtime.
+- [Tracing guide](Documentation/Documentation.html#/en/tracing).
+
 ## 0.5.0 (not yet released)
 
 Removal of the API deprecated in 0.4.0 (`.cyprisme` format 2.0, unchanged). **Breaking** for code

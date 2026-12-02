@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 // Performance regression guard (run by `scripts/validate.py --run-measurements` in CI).
 //
 // Checks ratios and complexity rather than absolute times, so it stays stable on shared CI
@@ -163,6 +164,8 @@ void guardCookLinearity() {
 } // namespace
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.PerfGuard");
+    CYI_SCOPE("Cyprisme.PerfGuard");
     const auto asset = cookDagAsset(1024, 512);
     std::printf("PerfGuard: %zu DAG nodes, %zu pages, backend %s\n", asset.dagNodes.size(),
                 asset.pageTable.size(),

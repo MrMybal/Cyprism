@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/DagBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
@@ -247,6 +248,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
                                            std::vector<BuiltCluster> clusterData,
                                            const QuantizationConfig& quantization,
                                            MeshFlags meshFlags, const DagBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Dag");
     const auto& mesh = cleaned.mesh;
     if (mesh.positions.empty() || clusterData.empty()) {
         return Result<BuiltDagResult>::error(StatusCode::EmptyInput,

@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/MeshletBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
@@ -41,6 +42,7 @@ struct Lod0Task {
 
 Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
                                       const MeshletBuildSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Meshlets");
     const auto& mesh = cleaned.mesh;
     if (mesh.positions.empty() || mesh.indices.empty()) {
         return Result<BuiltMeshletSet>::error(StatusCode::EmptyInput, "CleanedMesh is empty");
@@ -231,6 +233,7 @@ Result<MeshletPageData> packClustersIntoPage(
     const RawMesh& sourceMesh, const std::vector<BuiltCluster>& clusters,
     const std::vector<u32>& clusterIndices, const QuantizationConfig& quantization,
     MeshFlags meshFlags, u32 pageIndex, u32 pageFlags, std::vector<u32>* outLocalToGlobal) {
+    CYI_SCOPE("Cyprisme.Cook.PackPage");
     MeshletPageData page{};
     page.pageIndex = pageIndex;
     page.flags = pageFlags;

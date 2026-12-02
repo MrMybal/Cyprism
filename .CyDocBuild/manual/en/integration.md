@@ -5,7 +5,7 @@ description: Choose targets and install a relocatable package for another applic
 section: Manual
 parent: overview
 order: 20
-revision: 5
+revision: 6
 ---
 
 ## Choose a target {#targets}
@@ -63,6 +63,7 @@ this complete folder to retain local reading.
 
 | CMake option | Default | Effect |
 | --- | --- | --- |
+| `CYPRISME_TRACE` | OFF | [CyInsightLib instrumentation](doc:tracing); one shared runtime when ON. |
 | `CYPRISME_BUILD_GLTF` | ON | Importer and GLB exporter. |
 | `CYPRISME_BUILD_CLI` | ON | Command line executable. |
 | `CYPRISME_BUILD_TESTS` | OFF | Contract and regression executables. |

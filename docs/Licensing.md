@@ -2,7 +2,7 @@
 
 **Cyprisme** is licensed under the **MIT License** (Copyright © 2026 MrMybal CyberAlien). See [`LICENSE`](../LICENSE).
 
-All C++ third-party dependencies are pinned and vendored offline inside `third_party/` with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). Zero network downloads occur during CMake configuration or C++ builds.
+meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). CySkalyr and CySokl are installed packages. The CyInsightLib SDK is reused from a parent target or installed package when available; otherwise CMake retrieves the private GitHub repository at revision `fc67532b4e4d4a848820e537b594ccb003ef3895`, even for trace-OFF configuration. A populated cache or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permits offline configuration.
 
 ## Third-Party Components
 
@@ -19,6 +19,14 @@ Cyprisme links two Cyngine libraries, by the same author and under the same **MI
 | --- | --- | --- | --- |
 | CySkalyr | 0.10 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
 | CySokl | 0.2 | MIT | Foundation library of CySkalyr (assertions, hashing, CPU features). |
+
+## Tracing Component
+
+[CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) uses the
+[MIT license](../third_party/licenses/CyInsightLib.LICENSE.txt). Its shared runtime
+is linked only with `CYPRISME_TRACE=ON`; OFF compiles the macros out and has no
+runtime dependency. Only Cyprisme's implementations are instrumented. Preserve
+the SDK license when distributing a traced application or library package.
 
 ## Documentation Components
 

@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/rt/AccelerationDesc.h"
 #include <cyskalyr/CySkalyr.h>
 
@@ -8,11 +9,13 @@
 namespace cyprisme {
 
 Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetLodLevel) {
+    CYI_SCOPE("Cyprisme.Runtime.BlasDesc");
     return buildBlasBuildDesc(asset, targetLodLevel, BlasBuildOptions{});
 }
 
 Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetLodLevel,
                                          const BlasBuildOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.BlasDesc");
     if (asset.pages.empty()) {
         return Result<BlasBuildDesc>::error(StatusCode::EmptyInput,
                                             "Asset has no resident pages for BLAS build");
@@ -115,6 +118,7 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
 }
 
 std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset& asset) {
+    CYI_SCOPE("Cyprisme.Runtime.ClusterGroupBlas");
     std::vector<ClusterGroupBlasDesc> out;
 
     if (!asset.rtMetadata.clusterGroups.empty()) {
@@ -171,6 +175,7 @@ std::vector<ClusterGroupBlasDesc> buildClusterGroupBlasDescs(const CyprismeAsset
 
 std::vector<ClusterAccelerationDesc> buildClusterAccelerationDescs(const CyprismeAsset& asset,
                                                                    u32 filterPageIndex) {
+    CYI_SCOPE("Cyprisme.Runtime.ClusterAcceleration");
     std::vector<ClusterAccelerationDesc> out;
     u32 runningClusterId = 0;
 

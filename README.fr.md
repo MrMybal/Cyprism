@@ -82,8 +82,9 @@ dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `build/install-linux
 leurs variantes `-shared` avec `CYPRISME_CYSKALYR_SHARED=ON`). Ces préfixes
 contiennent des bibliothèques Release : les compilations MSVC Debug et ASan
 utilisent des variantes que `scripts/build_deps.py` construit dans `build/deps/`
-(les scripts d’aide l’appellent eux-mêmes). Les autres dépendances C++ sont
-incluses et ne demandent aucun téléchargement pendant la compilation CMake.
+(les scripts d’aide l’appellent eux-mêmes). meshoptimizer et cgltf sont
+inclus et ne demandent aucun téléchargement. Le SDK de traçage est trouvé ou
+récupéré comme décrit ci-dessous.
 Télécharger ou cloner les sources, puis compiler la bibliothèque et la CLI
 optionnelle.
 
@@ -91,6 +92,8 @@ Pour lire le manuel, extraire l’archive complète des sources et ouvrir
 [`Documentation/Documentation.html`](Documentation/Documentation.html#/fr/overview).
 Conserver `DocData/` à côté. La lecture ne nécessite ni serveur ni Node.js ; la
 vue de fichiers GitHub affiche le code HTML sans exécuter le lecteur.
+
+Le [traçage CyInsightLib](Documentation/Documentation.html#/fr/tracing) est contrôlé par `CYPRISME_TRACE` (OFF par défaut). La première configuration trouve un SDK installé ou récupère sa révision figée depuis le dépôt GitHub privé, y compris en mode OFF. Elle nécessite votre accès Git habituel ou un SDK local/en cache. En mode ON, renseigner `CYPRISME_TRACE_FILE` pour capturer une commande CLI ou un exemple. Seul Cyprisme est instrumenté ; CySkalyr, CySokl et le code tiers restent inchangés.
 
 ## Sources, compilation et bibliothèques nécessaires
 
@@ -165,6 +168,7 @@ Conserver les textes complets lors de la redistribution des composants.
 | --- | --- | --- |
 | CySkalyr 0.10 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
 | CySokl 0.2 | MIT | Bibliothèque de fondations de CySkalyr (paquet installé, non incluse). |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Runtime partagé de traçage optionnel ; en-têtes seuls en mode OFF. |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Codecs du runtime et algorithmes de géométrie hors ligne. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Import glTF/GLB et export GLB optionnels. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Lecteur hors ligne et génération du manuel. |

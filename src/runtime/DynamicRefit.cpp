@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/DynamicRefit.h"
 #include <cyskalyr/CySkalyr.h>
 #include "simd/SimdDispatch.h"
@@ -12,6 +13,7 @@ namespace sk = cyskalyr;
 void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& page,
                           std::span<const cyskalyr::Mat4> boneSkinMatrices,
                           std::span<cyskalyr::Vec3> outPositions) noexcept {
+    CYI_SCOPE("Cyprisme.Runtime.Skinning");
     const std::size_t count = std::min<std::size_t>(page.vertexCount, outPositions.size());
     const bool hasSkin = page.hasSkinning && page.skinWeights.size() >= count &&
                          !boneSkinMatrices.empty();
@@ -177,6 +179,7 @@ void refitMeshletBounds(const MeshletPageData& page, std::span<const cyskalyr::V
                         std::span<gpu::GpuMeshletBounds> outBounds,
                         std::span<cyskalyr::Aabb> outAabbs, DynamicRefitScratch& scratch,
                         bool recomputeNormalCones) noexcept {
+    CYI_SCOPE("Cyprisme.Runtime.RefitBounds");
     const std::size_t meshletCount = page.meshlets.size();
 
     // 1. Gather the valid vertices of every meshlet into one page-wide structure of arrays:
@@ -267,6 +270,7 @@ std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> boun
                                      const cyskalyr::Frustum& frustum, const cyskalyr::Vec3& cameraLocalPos,
                                      bool enableConeCull, std::span<u32> outVisibleIndices,
                                      CpuBackend backend) noexcept {
+    CYI_SCOPE("Cyprisme.Runtime.CullMeshletsCompact");
     const std::size_t count = std::min(bounds.size(), outVisibleIndices.size());
     if (count == 0u) {
         return 0u;
@@ -306,6 +310,7 @@ std::size_t cullMeshletsBatchCompact(std::span<const gpu::GpuMeshletBounds> boun
 void cullMeshletsBatch(std::span<const gpu::GpuMeshletBounds> bounds, const cyskalyr::Frustum& frustum,
                        const cyskalyr::Vec3& cameraLocalPos, bool enableConeCull,
                        std::span<u8> outVisibleMask, CpuBackend backend) noexcept {
+    CYI_SCOPE("Cyprisme.Runtime.CullMeshlets");
     const std::size_t count = std::min(bounds.size(), outVisibleMask.size());
     if (count == 0u) {
         return;

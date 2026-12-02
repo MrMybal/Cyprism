@@ -5,7 +5,7 @@ description: Choisir les cibles et installer un paquet déplaçable pour une aut
 section: Manuel
 parent: overview
 order: 20
-sourceRevision: 5
+sourceRevision: 6
 ---
 
 ## Choisir une cible {#targets}
@@ -63,6 +63,7 @@ Distribuer ce dossier complet pour conserver la lecture locale.
 
 | Option CMake | Défaut | Effet |
 | --- | --- | --- |
+| `CYPRISME_TRACE` | OFF | [Instrumentation CyInsightLib](doc:tracing) ; un runtime partagé en mode ON. |
 | `CYPRISME_BUILD_GLTF` | ON | Importeur et exporteur GLB. |
 | `CYPRISME_BUILD_CLI` | ON | Exécutable en ligne de commande. |
 | `CYPRISME_BUILD_TESTS` | OFF | Exécutables de contrats et de régression. |

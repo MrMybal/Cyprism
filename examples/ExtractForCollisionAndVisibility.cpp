@@ -1,9 +1,12 @@
+#include "TraceSession.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 
 #include <cstdio>
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.Example.Extraction");
+    CYI_SCOPE("Cyprisme.Example.Extraction");
     // 2 vertical quads 2 m wide (Cyngine's frame, cm, +Z up): 1 solid opaque wall (collision +
     // visibility), 1 alpha-tested grille 1 m behind it (visibility only)
     cyprisme::RawMesh scene{};

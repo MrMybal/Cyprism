@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/DagBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
@@ -22,6 +23,7 @@ struct ProxyResults {
 };
 
 [[nodiscard]] ProxyResults buildProxies(const CleanedMesh& cleaned, const CookSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Proxies");
     ProxyResults out{};
     if (settings.buildCollisionProxy) {
         ProxyBuildSettings pCfg{};
@@ -43,6 +45,8 @@ struct ProxyResults {
 } // namespace
 
 Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Mesh");
+    CYI_VALUE_SET(trace::inputTriangles, input.indices.size() / 3u);
     const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
 
     // Triangle reordering for the post-transform vertex cache is pointless here: meshlet building
@@ -52,6 +56,7 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     cleanCfg.workerThreadCount = workers;
     auto cleanedRes = cleanMesh(input, cleanCfg);
     if (!cleanedRes) {
+        CYI_LOG(Warning, "Cyprisme.Cook", cleanedRes.status().message.c_str());
         return cleanedRes.status();
     }
     CleanedMesh cleaned = cleanedRes.takeValue();
@@ -62,7 +67,10 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     ProxyResults proxies{};
     if (wantProxies && workers > 1u) {
         proxyFuture = std::async(std::launch::async,
-                                 [&cleaned, &settings]() { return buildProxies(cleaned, settings); });
+                                 [&cleaned, &settings]() {
+                                     CYI_THREAD_NAME("Cyprisme.Cook.ProxyWorker");
+                                     return buildProxies(cleaned, settings);
+                                 });
     }
     // Any early return below waits for the proxy task in the future's destructor.
 
@@ -188,6 +196,8 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
     CookedResult result{};
     result.asset = std::move(asset);
     result.cleanStats = cleaned.stats;
+    CYI_VALUE_SET(trace::outputMeshlets, result.asset.totalResidentMeshlets());
+    CYI_VALUE_SET(trace::outputPages, result.asset.pages.size());
     return result;
 }
 

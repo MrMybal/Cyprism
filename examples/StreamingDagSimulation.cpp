@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
@@ -8,6 +9,8 @@
 #include <cstdio>
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.Example.StreamingDag");
+    CYI_SCOPE("Cyprisme.Example.StreamingDag");
     // Build a procedural torus about the up axis (Cyngine's frame, cm) and cook a multi-page
     // Cluster DAG
     cyprisme::RawMesh torus{};
@@ -59,6 +62,7 @@ int main() {
     const cyskalyr::DVec3 meshWorld{1.0e10, 0.0, 0.0};
     const double distances[] = {100.0, 40.0, 15.0, 5.0}; // metres, for the printout
     for (cyprisme::u64 frame = 1; frame <= 4; ++frame) {
+        cyprisme::tools::TraceFrame traceFrame(frame);
         const cyskalyr::DVec3 camWorld{1.0e10, distances[frame - 1] * 100.0, 0.0};
         cyprisme::DagViewParams view{};
         view.cameraLocalPos = cyskalyr::toCameraRelative(camWorld, meshWorld);

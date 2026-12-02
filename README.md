@@ -76,14 +76,16 @@ Cyprisme is built on two Cyngine libraries: **CySkalyr 0.10** (maths) and
 and `CySokl/` checkouts (`build/install`, `build/install-linux`, their `-shared`
 variants with `CYPRISME_CYSKALYR_SHARED=ON`). Those prefixes hold Release
 libraries: MSVC Debug and ASan builds use variants that `scripts/build_deps.py`
-builds into `build/deps/` (the helper scripts call it themselves). Every other
-C++ dependency is vendored and requires no download during CMake builds.
+builds into `build/deps/` (the helper scripts call it themselves). meshoptimizer and cgltf are vendored and require no downloads.
+The optional tracing SDK is located or fetched as described below.
 Download or clone the sources, then compile the library and optional CLI.
 
 To read the manual, extract the complete source ZIP and open
 [`Documentation/Documentation.html`](Documentation/Documentation.html#/en/overview).
 Keep `DocData/` alongside it. Reading requires no server or Node.js; GitHub's
 file viewer displays HTML source rather than running the reader.
+
+Optional [CyInsightLib tracing](Documentation/Documentation.html#/en/tracing) is controlled by `CYPRISME_TRACE` (OFF by default). The first configure locates an installed SDK or fetches its pinned revision from the private GitHub repository, including in OFF mode. It requires your normal Git access or a cached/local SDK. In an ON build, set `CYPRISME_TRACE_FILE` to capture a CLI command or example. Cyprisme alone is instrumented; CySkalyr, CySokl and third-party code are unchanged.
 
 ## Source, build and required libraries
 
@@ -156,6 +158,7 @@ Retain the full license texts when redistributing components.
 | --- | --- | --- |
 | CySkalyr 0.10 | MIT | Mathematics, frames, large-world coordinates and batch kernels (installed package, not vendored). |
 | CySokl 0.2 | MIT | Foundation library of CySkalyr (installed package, not vendored). |
+| [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Optional shared tracing runtime; headers only in OFF builds. |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Runtime codecs and offline geometry algorithms. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Optional glTF/GLB import and GLB export. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Offline manual reader and documentation generation. |

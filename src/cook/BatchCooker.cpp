@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/BatchCooker.h"
 #include "cyprisme/cook/ParallelFor.h"
 
@@ -11,6 +12,7 @@ namespace cyprisme {
 namespace {
 
 void cookOne(const RawMesh& input, const CookSettings& settings, BatchCookItemResult& out) {
+    CYI_SCOPE("Cyprisme.Cook.BatchItem");
     try {
         auto r = cookMesh(input, settings);
         if (r) {
@@ -34,6 +36,8 @@ void cookOne(const RawMesh& input, const CookSettings& settings, BatchCookItemRe
 std::vector<BatchCookItemResult> cookMeshBatch(std::span<const RawMesh> inputs,
                                                const CookSettings& settings,
                                                const BatchCookOptions& batchOptions) {
+    CYI_SCOPE("Cyprisme.Cook.Batch");
+    CYI_VALUE_SET(trace::batchSize, inputs.size());
     const std::size_t count = inputs.size();
     std::vector<BatchCookItemResult> results(count);
     for (std::size_t i = 0; i < count; ++i) {

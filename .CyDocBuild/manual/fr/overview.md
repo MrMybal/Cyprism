@@ -4,7 +4,7 @@ title: Cyprisme
 description: Préparer, charger progressivement et réutiliser la géométrie 3D avec la bibliothèque C++20.
 section: Manuel
 order: 0
-sourceRevision: 5
+sourceRevision: 6
 next: quickstart
 ---
 
@@ -34,6 +34,7 @@ directement dans l’API publique.
 - [Consulter le format binaire](doc:binary-format).
 - [Trouver les points d’entrée de l’API publique](doc:api).
 - [Résoudre les erreurs courantes](doc:troubleshooting).
+- [Capturer les temps de débogage](doc:tracing).
 - [Consulter les licences](doc:licensing).
 
 ## Parcours de la géométrie {#pipeline}

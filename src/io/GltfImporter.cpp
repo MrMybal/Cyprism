@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
 #define _CRT_SECURE_NO_WARNINGS
@@ -719,6 +720,7 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
 
 Result<GltfImportResult> importGltfFromFile(std::string_view filePath,
                                             const GltfImportOptions& options) {
+    CYI_SCOPE("Cyprisme.Gltf.ImportFile");
     cgltf_options copt{};
     cgltf_data* raw = nullptr;
     const std::string pathStr(filePath);
@@ -737,6 +739,7 @@ Result<GltfImportResult> importGltfFromFile(std::string_view filePath,
 }
 
 Result<GltfImportResult> importGltfFromMemory(ByteSpan bytes, const GltfImportOptions& options) {
+    CYI_SCOPE("Cyprisme.Gltf.ImportMemory");
     if (bytes.empty()) {
         return Result<GltfImportResult>::error(StatusCode::EmptyInput, "Empty glTF buffer");
     }

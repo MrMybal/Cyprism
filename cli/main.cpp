@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
@@ -309,6 +310,9 @@ int cmdDumpDebug(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.CLI");
+    cyprisme::tools::TraceFrame traceFrame(0);
+    CYI_SCOPE("Cyprisme.CLI");
     if (argc < 2) {
         printUsage();
         return 1;

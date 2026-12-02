@@ -1,3 +1,4 @@
+#include "TraceSession.h"
 #include "TestMeshes.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
@@ -18,6 +19,8 @@ double elapsedMs(Clock::time_point start, Clock::time_point end) {
 } // namespace
 
 int main() {
+    cyprisme::tools::TraceSession traceSession("Cyprisme.Measurements");
+    CYI_SCOPE("Cyprisme.Measurements");
     std::printf("=== Cyprisme v%s Reproducible Measurements ===\n", cyprisme::versionString());
     const auto activeBackend = cyprisme::resolveBackend(cyprisme::CpuBackend::automatic);
     std::printf("Active SIMD backend: %s\n\n", cyprisme::backendName(activeBackend));

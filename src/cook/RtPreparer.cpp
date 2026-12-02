@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/cook/RtPreparer.h"
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 namespace cyprisme {
 
 Status prepareRtMetadata(CyprismeAsset& asset, const RtPrepareSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.RayTracing");
     asset.rtMetadata.clusterGroups.clear();
     asset.rtMetadata.fallbackLodLevel = std::min(settings.preferredFallbackLod, asset.maxLodLevel);
     asset.rtMetadata.allowDynamicUpdate =

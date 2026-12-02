@@ -1,3 +1,4 @@
+#include "detail/Trace.h"
 #include "cyprisme/runtime/Reader.h"
 #include "cyprisme/core/Hash.h"
 #include "cyprisme/core/Version.h"
@@ -521,6 +522,7 @@ Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
 }
 
 Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.ReadMemory");
     auto headerRes = inspectCyprismeHeader(bytes);
     if (!headerRes) {
         return headerRes.status();
@@ -893,6 +895,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
 }
 
 Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath, const ReadOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.ReadFile");
     auto bytesRes = loadFileBytes(filePath);
     if (!bytesRes) {
         return bytesRes.status();
@@ -911,6 +914,7 @@ Result<PageBlobLayout> inspectCyprismePageBlob(ByteSpan compressedPageBytes) {
 Status decodeCyprismePageBlobInto(ByteSpan compressedPageBytes, const StreamingPageDesc& desc,
                                   PositionQuantizationMode expectedPosMode,
                                   const PageDecodeTargets& targets) {
+    CYI_SCOPE("Cyprisme.Runtime.DecodePageInto");
     ParsedPageBlob parsed{};
     if (Status st = preparePageBlob(compressedPageBytes, desc, expectedPosMode, parsed); !st) {
         return st;
@@ -922,11 +926,13 @@ Result<MeshletPageData> decodeCyprismePageBlob(ByteSpan compressedPageBytes,
                                                const StreamingPageDesc& desc,
                                                PositionQuantizationMode expectedPosMode,
                                                bool skipShadingAttributes) {
+    CYI_SCOPE("Cyprisme.Runtime.DecodePage");
     return decodePageBlob(compressedPageBytes, desc, expectedPosMode, skipShadingAttributes);
 }
 
 Result<MeshletPageData> readCyprismePageFromMemory(ByteSpan fileBytes, const CyprismeAsset& asset,
                                                    u32 pageIndex, bool skipShadingAttributes) {
+    CYI_SCOPE("Cyprisme.Runtime.ReadPageMemory");
     auto headerRes = inspectCyprismeHeader(fileBytes);
     if (!headerRes) {
         return headerRes.status();
@@ -954,6 +960,7 @@ Result<MeshletPageData> readCyprismePageFromMemory(ByteSpan fileBytes, const Cyp
 Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath,
                                                  const CyprismeAsset& asset, u32 pageIndex,
                                                  bool skipShadingAttributes) {
+    CYI_SCOPE("Cyprisme.Runtime.ReadPageFile");
     std::ifstream file(std::string(filePath), std::ios::binary);
     if (!file) {
         return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to open file");
