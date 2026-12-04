@@ -15,9 +15,12 @@ struct DagBuildSettings {
     u32 maxLodLevels = 12;
     u32 targetPageSizeBytes = 128u * 1024u;
     float simplifyTargetRatio = 0.5f;
-    /// Worker threads for per-group simplification and page packing (0 = hardware concurrency).
-    /// Output is bit-identical for any value.
+    /// Workers for per-group simplification and page packing (0 = every lane of `jobs`, or the
+    /// hardware concurrency). Output is bit-identical for any value.
     u32 workerThreadCount = 0;
+    /// Runs the parallel loops (see ICookJobs). Null: a CookThreadPool created for this call when
+    /// more than one worker is wanted. The host's own jobs mean Cyprisme creates no thread.
+    ICookJobs* jobs = nullptr;
     /// Also return each page's local -> source vertex table (needed to remap morph targets).
     bool keepPageVertexMaps = false;
 };

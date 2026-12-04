@@ -5,7 +5,7 @@ description: Trouver les en-têtes, signatures, valeurs de retour et règles de 
 section: Référence
 parent: overview
 order: 80
-sourceRevision: 3
+sourceRevision: 4
 kind: api
 ---
 
@@ -25,6 +25,13 @@ Result<CookedResult> cookMesh(const RawMesh& input,
 std::vector<BatchCookItemResult> cookMeshBatch(
     std::span<const RawMesh> inputs, const CookSettings& settings = {},
     const BatchCookOptions& batchOptions = {});
+// <cyprisme/cook/CookJobs.h> : le système de tâches de l’hôte (CookSettings::jobs)
+class ICookJobs {
+public:
+    virtual u32 laneCount() const noexcept = 0;
+    virtual void run(u32 slots, const std::function<void(u32 slot)>& body) = 0;
+};
+class CookThreadPool final : public ICookJobs { explicit CookThreadPool(u32 lanes = 0); };
 // <cyprisme/cook/Writer.h>
 Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                             const WriteOptions& options = {});
@@ -35,7 +42,9 @@ Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath
 `cookMesh` renvoie l’asset et les statistiques de nettoyage. Chaque résultat
 de lot conserve son indice d’entrée et son propre statut. Les fonctions
 d’écriture sérialisent l’asset fourni vers des octets possédés ou un fichier.
-Consulter le [guide de préparation](doc:cooking).
+Une cuisson qui reçoit un `ICookJobs` ne crée aucun thread ; consulter
+[le système de tâches de l’hôte](doc:cooking#jobs) et le
+[guide de préparation](doc:cooking).
 
 ## Lecture {#reading}
 

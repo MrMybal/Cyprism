@@ -1,4 +1,5 @@
 #include "cyprisme/quantize/Quantize.h"
+#include "detail/Directions.h"
 #include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
@@ -9,8 +10,7 @@ namespace sk = cyskalyr;
 
 namespace {
 
-/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
-constexpr float kMinDirectionLength = 1.0e-10f;
+using detail::kMinDirectionLength;
 
 /// An axis of the bounds shorter than this (cm) is not scaled.
 constexpr float kMinQuantizationExtent = 1.0e-10f;

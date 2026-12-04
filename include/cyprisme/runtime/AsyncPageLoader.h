@@ -9,11 +9,11 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 namespace cyprisme {
@@ -139,8 +139,22 @@ struct PageLoadCompletion {
     MeshletPageData page{};
 };
 
-/// Non-blocking streaming page loader supporting both background worker execution and deterministic
+/// Who decodes pages in the background. The loader hands it pieces of work; the executor runs each of
+/// them once, later, on a thread of its own (Cyngine gives its pool's background threads). The
+/// executor must outlive the loader's background work (see `AsyncPageLoader::stopWorker`).
+class IPageExecutor {
+public:
+    virtual ~IPageExecutor() = default;
+    virtual void post(std::function<void()> work) = 0;
+};
+
+/// Non-blocking streaming page loader supporting both background execution and deterministic
 /// synchronous `pumpOne()` execution for single-threaded engines or unit tests.
+///
+/// In the background, a "runner" (one piece of work handed to the executor) decodes one page, then
+/// hands itself over again while pages are pending, so the executor's other work gets its turn
+/// between two pages. At most `workerCount` runners exist at a time. With an executor of the host
+/// the loader owns no thread; `startWorker()` / `startWorkers(n)` create the loader's own.
 class AsyncPageLoader {
 public:
     AsyncPageLoader();
@@ -152,14 +166,24 @@ public:
     /// Binds an I/O backend and asset page table metadata. Stops any running worker before rebinding.
     void initialize(std::shared_ptr<const IPageIoBackend> backend, const CyprismeAsset& asset);
 
-    /// Starts one background decode worker thread (idempotent). Same as `startWorkers(1)`.
+    /// Decodes in the background on `executor`, one page at a time. Same as `startWorkers(executor, 1)`.
+    void startWorker(IPageExecutor& executor);
+
+    /// Decodes in the background on `executor`, up to `workerCount` pages at a time (0 counts as 1).
+    /// Decoding is CPU-bound, so several raise streaming throughput. Idempotent while running.
+    /// Starts no thread; pages queued from now on are handed to the executor.
+    void startWorkers(IPageExecutor& executor, u32 workerCount);
+
+    /// Standalone use: decodes on one thread the loader creates. Same as `startWorkers(1)`.
     void startWorker();
 
-    /// Starts `workerCount` background decode threads (0 = hardware concurrency). Decoding is
-    /// CPU-bound, so several workers raise streaming throughput. Idempotent while running.
+    /// Standalone use: decodes on `workerCount` threads the loader creates (0 = hardware
+    /// concurrency) and joins in `stopWorker`. Idempotent while running.
     void startWorkers(u32 workerCount);
 
-    /// Cleanly drains/stops the background worker threads.
+    /// Stops handing work to the executor and waits until what was handed has ended (and joins the
+    /// loader's own threads). Pending requests stay queued: `pumpOne`, or the next start, serves
+    /// them. Not from the executor's own work.
     void stopWorker();
 
     /// Enqueues a page load request (deduplicates already pending/in-flight requests).
@@ -196,7 +220,12 @@ private:
     [[nodiscard]] static PageLoadCompletion executeJob(const InternalJob& job);
     void finishJob(const InternalJob& job, PageLoadCompletion&& comp);
     [[nodiscard]] bool findSlot(u32 pageIndex, u32& slot) const noexcept;
-    void workerLoop();
+    void startOn(IPageExecutor& executor, u32 workerCount, std::unique_lock<std::mutex>& lock);
+    /// Hands the executor the runners that are missing. Unlocks `lock`.
+    void startRunners(std::unique_lock<std::mutex>& lock);
+    void runOne();
+
+    class OwnedThreads; ///< the executor behind `startWorkers(u32)`
 
     std::shared_ptr<const IPageIoBackend> backend_;
     std::vector<StreamingPageDesc> pageTable_;
@@ -207,9 +236,11 @@ private:
     std::deque<InternalJob> pending_;
     std::vector<u8> inFlightMask_;
     std::vector<PageLoadCompletion> completed_;
-    bool stopRequested_ = false;
     u64 generation_ = 0;
-    std::vector<std::thread> workers_;
+    IPageExecutor* executor_ = nullptr; ///< null: nothing runs in the background
+    u32 maxRunners_ = 0;
+    u32 runners_ = 0; ///< pieces of work handed to the executor and not ended
+    std::unique_ptr<OwnedThreads> ownedThreads_;
 };
 
 } // namespace cyprisme

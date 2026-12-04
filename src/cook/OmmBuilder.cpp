@@ -2,7 +2,7 @@
 #include "cyprisme/cook/OmmBuilder.h"
 #include "cyprisme/rt/AccelerationDesc.h"
 #include "cyprisme/rt/OpacityMicromap.h"
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <algorithm>
 #include <vector>

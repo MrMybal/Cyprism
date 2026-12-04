@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Cyprisme VERSION 0.6.1 LANGUAGES CXX)
+project(Cyprisme VERSION 0.7.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC needs a separate Cyprisme ABI/dispatch implementation")
@@ -20,6 +20,46 @@ option(CYPRISME_ENABLE_AVX512 "Build optional x64 AVX-512 kernels" ON)
 option(CYPRISME_ENABLE_SVE "Build optional ARM64 Linux/Android scalable SVE kernels" ON)
 option(CYPRISME_SANITIZE_ADDRESS "Enable AddressSanitizer/UBSan for validation builds" OFF)
 option(CYPRISME_CYSKALYR_SHARED "Link the shared CySkalyr and CySokl libraries instead of the static ones" OFF)
+
+# Cyngine build conditions (docs/BuildManifest.md). The engine compiles Cyprisme's sources itself;
+# these options reproduce its compiler options and its four build tiers in a standalone build
+# (scripts/validate_cyngine.py drives them with the engine's toolchain).
+option(CYPRISME_CYNGINE_STRICT "Compile Cyprisme targets with the warning, floating-point and C runtime options of Cyngine (Clang only)" OFF)
+set(CYPRISME_CYNGINE_TIER "" CACHE STRING "Reproduce a Cyngine build tier: empty, Debug, Development, Test or Shipping (implies CYPRISME_CYNGINE_STRICT)")
+set_property(CACHE CYPRISME_CYNGINE_TIER PROPERTY STRINGS "" Debug Development Test Shipping)
+if(NOT CYPRISME_CYNGINE_TIER STREQUAL "")
+    if(NOT CYPRISME_CYNGINE_TIER MATCHES "^(Debug|Development|Test|Shipping)$")
+        message(FATAL_ERROR "CYPRISME_CYNGINE_TIER must be empty, Debug, Development, Test or Shipping (got '${CYPRISME_CYNGINE_TIER}')")
+    endif()
+    if(NOT PROJECT_IS_TOP_LEVEL)
+        message(FATAL_ERROR "CYPRISME_CYNGINE_TIER is for a standalone Cyprisme build only")
+    endif()
+    if(CYPRISME_SANITIZE_ADDRESS)
+        message(FATAL_ERROR "CYPRISME_CYNGINE_TIER does not combine with the sanitizers")
+    endif()
+    set(CYPRISME_CYNGINE_STRICT ON)
+    # The tier alone decides optimisation and NDEBUG, whatever CMAKE_BUILD_TYPE says.
+    foreach(_cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        set(CMAKE_CXX_FLAGS_${_cfg} "")
+        set(CMAKE_EXE_LINKER_FLAGS_${_cfg} "")
+        set(CMAKE_SHARED_LINKER_FLAGS_${_cfg} "")
+    endforeach()
+endif()
+if(CYPRISME_CYNGINE_STRICT AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "CYPRISME_CYNGINE_STRICT needs Clang (clang-cl on Windows), as Cyngine does (found ${CMAKE_CXX_COMPILER_ID})")
+endif()
+
+# CyInsightLib's CYI_SCOPE expands __COUNTER__, which Clang 23 reports under -Wpedantic as a C2y
+# extension (traced builds only, but harmless elsewhere).
+set(CYPRISME_COUNTER_WARNING_OFF "")
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include(CheckCXXCompilerFlag)
+    # Test the positive form: compilers accept any unknown -Wno-... silently.
+    check_cxx_compiler_flag(-Wc2y-extensions CYPRISME_HAS_WC2Y_EXTENSIONS)
+    if(CYPRISME_HAS_WC2Y_EXTENSIONS)
+        set(CYPRISME_COUNTER_WARNING_OFF -Wno-c2y-extensions)
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # CySkalyr (Cyngine's maths) and CySokl (its foundation library)
@@ -56,7 +96,8 @@ if(DEFINED CYPRISME_PREFIX_PATTERN_USED AND NOT CYPRISME_PREFIX_PATTERN_USED STR
     unset(CySokl_DIR CACHE)
     unset(CYPRISME_PREFIX_PATTERN_USED CACHE)
 endif()
-if(CYPRISME_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT CMAKE_PREFIX_PATH MATCHES "CySkalyr"))
+string(TOLOWER "${CMAKE_PREFIX_PATH}" _cyp_prefix_path_lower)
+if(CYPRISME_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT _cyp_prefix_path_lower MATCHES "cyskalyr"))
     foreach(_cyp_lib IN ITEMS CySkalyr CySokl)
         string(REPLACE "<lib>" "${_cyp_lib}" _cyp_dir "${_cyp_dir_pattern}")
         if(EXISTS "${_cyp_dir}/${_cyp_lib}Config.cmake")
@@ -85,8 +126,12 @@ if(MSVC AND NOT "DEBUG" IN_LIST _cyp_cyskalyr_configs)
 endif()
 
 # Deploy the shared runtimes used by an executable (CySkalyr/CySokl and/or CyInsightLib).
+# The executables copy the same DLLs into the same directory: with Ninja their links (which run the
+# copy) go through a pool of one, or two copies of one file collide ("Permission denied").
+set_property(GLOBAL APPEND PROPERTY JOB_POOLS cyprisme_runtime_dll_copy=1)
 function(cyprisme_copy_runtime_dlls target_name)
     if(WIN32 AND (CYPRISME_CYSKALYR_SHARED OR CYPRISME_TRACE))
+        set_target_properties(${target_name} PROPERTIES JOB_POOL_LINK cyprisme_runtime_dll_copy)
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     $<TARGET_RUNTIME_DLLS:${target_name}> $<TARGET_FILE_DIR:${target_name}>
@@ -94,11 +139,65 @@ function(cyprisme_copy_runtime_dlls target_name)
     endif()
 endfunction()
 
+# Warnings, floating-point model (no contraction, no fast-math: results do not depend on the
+# machine, the tier or the SIMD kernel) and, with CYPRISME_CYNGINE_STRICT, Cyngine's options.
 function(cyprisme_apply_strict_warnings target_name)
+    set_target_properties(${target_name} PROPERTIES CXX_EXTENSIONS OFF)
     if(MSVC)
-        target_compile_options(${target_name} PRIVATE /W4 /permissive- /fp:strict /utf-8)
+        target_compile_options(${target_name} PRIVATE /W4 /permissive- /utf-8)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            # clang-cl: Clang 23 rejects /fp:... next to -ffp-contract=off (-Woverriding-option).
+            target_compile_options(${target_name} PRIVATE /clang:-ffp-contract=off /clang:-fno-fast-math)
+        else()
+            target_compile_options(${target_name} PRIVATE /fp:strict)
+        endif()
+        if(CYPRISME_CYNGINE_STRICT)
+            target_compile_options(${target_name} PRIVATE /WX /EHsc /Zi)
+            target_compile_definitions(${target_name} PRIVATE _ITERATOR_DEBUG_LEVEL=0)
+            set_target_properties(${target_name} PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+            target_link_options(${target_name} PRIVATE /DEBUG)
+        endif()
     else()
-        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
+        target_compile_options(${target_name} PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off -fno-fast-math)
+        if(CYPRISME_CYNGINE_STRICT)
+            target_compile_options(${target_name} PRIVATE -Werror -g -fno-omit-frame-pointer)
+            target_link_options(${target_name} PRIVATE -fuse-ld=lld)
+            # Cyngine links libstdc++ into the executable. Not when another C++ shared library
+            # (CySkalyr, CySokl, the trace runtime) shares the process: one copy of libstdc++ only.
+            get_target_property(_type ${target_name} TYPE)
+            if(_type STREQUAL "EXECUTABLE" AND NOT CYPRISME_CYSKALYR_SHARED AND NOT CYPRISME_TRACE)
+                target_link_options(${target_name} PRIVATE -static-libstdc++ -static-libgcc)
+            endif()
+        endif()
+    endif()
+    if(CYPRISME_COUNTER_WARNING_OFF)
+        target_compile_options(${target_name} PRIVATE ${CYPRISME_COUNTER_WARNING_OFF})
+    endif()
+    cyprisme_apply_cyngine_tier(${target_name})
+endfunction()
+
+# cyprisme_apply_cyngine_tier(<target>): optimisation and definitions of a Cyngine build tier.
+function(cyprisme_apply_cyngine_tier target_name)
+    if(CYPRISME_CYNGINE_TIER STREQUAL "")
+        return()
+    endif()
+    string(TOUPPER "${CYPRISME_CYNGINE_TIER}" _tier)
+    target_compile_definitions(${target_name} PRIVATE CYNGINE_BUILD_${_tier}=1)
+    if(CYPRISME_CYNGINE_TIER MATCHES "^(Debug|Development)$")
+        target_compile_definitions(${target_name} PRIVATE CYNGINE_ASSERTS=1)
+    else()
+        target_compile_definitions(${target_name} PRIVATE CYNGINE_ASSERTS=0 NDEBUG)
+    endif()
+    if(CYPRISME_CYNGINE_TIER STREQUAL "Debug")
+        target_compile_options(${target_name} PRIVATE $<IF:$<BOOL:${MSVC}>,/Od,-O0>)
+    elseif(CYPRISME_CYNGINE_TIER STREQUAL "Shipping")
+        # ThinLTO: the archiver must be llvm-lib / llvm-ar (the Cyngine toolchain file sets them).
+        target_compile_options(${target_name} PRIVATE $<IF:$<BOOL:${MSVC}>,/clang:-O3,-O3> -flto=thin)
+        if(NOT MSVC)
+            target_link_options(${target_name} PRIVATE -flto=thin)
+        endif()
+    else()
+        target_compile_options(${target_name} PRIVATE $<IF:$<BOOL:${MSVC}>,/O2,-O2>)
     endif()
 endfunction()
 
@@ -142,17 +241,25 @@ set(CYPRISME_MESHOPT_COOK_SOURCES
     third_party/meshoptimizer/src/vfetchoptimizer.cpp
 )
 
-if(MSVC)
+if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # clang-cl (Cyngine: meshoptimizer compiled with /w, in the target's floating-point model).
+    set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES} ${CYPRISME_MESHOPT_COOK_SOURCES}
+        PROPERTIES COMPILE_OPTIONS "/w")
+elseif(MSVC)
     set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES}
         PROPERTIES COMPILE_OPTIONS "/W0")
     # Offline cook algorithms: /fp:precise instead of the target-wide /fp:strict (~10-20% faster
-    # clusterization/simplification; results stay deterministic for a given compiler build).
+    # clusterization/simplification; MSVC's /fp:precise does not contract either).
     set_source_files_properties(${CYPRISME_MESHOPT_COOK_SOURCES}
         PROPERTIES COMPILE_OPTIONS "/W0;/fp:precise")
 else()
     set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES} ${CYPRISME_MESHOPT_COOK_SOURCES}
         PROPERTIES COMPILE_OPTIONS "-w")
 endif()
+
+# meshoptimizer keeps its own compile options: never grouped with Cyprisme's sources.
+set_source_files_properties(${CYPRISME_MESHOPT_RUNTIME_SOURCES} ${CYPRISME_MESHOPT_COOK_SOURCES}
+    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
 # ---------------------------------------------------------------------------
 # Cyprisme::Runtime — Lightweight standalone runtime (no cooking, no cgltf)
@@ -200,6 +307,7 @@ cyprisme_instrument(CyprismeRuntime)
 # ---------------------------------------------------------------------------
 add_library(CyprismeCook STATIC
     src/cook/BatchCooker.cpp
+    src/cook/CookJobs.cpp
     src/cook/Cooker.cpp
     src/cook/DagBuilder.cpp
     src/cook/MeshCleaner.cpp
@@ -252,6 +360,11 @@ if(CYPRISME_BUILD_GLTF)
             ${CMAKE_CURRENT_SOURCE_DIR}/third_party/cgltf
     )
     cyprisme_apply_strict_warnings(CyprismeGltf)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # GCC reports cgltf_write's snprintf(nullptr, 0, ...) size queries after inlining them into
+        # glibc's fortified snprintf, outside the reach of the pragmas around the cgltf include.
+        set_source_files_properties(src/io/GltfDebugExporter.cpp PROPERTIES COMPILE_OPTIONS -Wno-format-truncation)
+    endif()
     cyprisme_apply_sanitizer(CyprismeGltf)
     cyprisme_instrument(CyprismeGltf)
 endif()
@@ -376,6 +489,8 @@ if(CYPRISME_BUILD_TESTS)
     endif()
     # CySkalyr is wired in: headers and linked library agree, the float environment is strict.
     cyprisme_add_test(cyprisme_cyskalyr_link tests/CySkalyrLink.cpp)
+    # Same cooked bytes whoever runs the cook loops; page decoding on a host executor.
+    cyprisme_add_test(cyprisme_cook_jobs_regression tests/CookJobsRegression.cpp)
     if(CYPRISME_TRACE)
         cyprisme_add_test(cyprisme_trace_regression tests/TraceRegression.cpp)
         cyprisme_trace_application(cyprisme_trace_regression)
@@ -430,6 +545,13 @@ if(CYPRISME_BUILD_TESTS)
         else()
             target_compile_options(cyprisme_gpu_shader_sim PRIVATE -w)
         endif()
+        # slangc's generated C++ is third-party code (no warning option), but the tier's
+        # optimisation and C runtime settings still apply.
+        if(CYPRISME_CYNGINE_STRICT AND MSVC)
+            target_compile_definitions(cyprisme_gpu_shader_sim PRIVATE _ITERATOR_DEBUG_LEVEL=0)
+            set_target_properties(cyprisme_gpu_shader_sim PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+        endif()
+        cyprisme_apply_cyngine_tier(cyprisme_gpu_shader_sim)
         # Same sanitizer as the libraries it links: MSVC refuses to mix ASan and non-ASan objects.
         cyprisme_apply_sanitizer(cyprisme_gpu_shader_sim)
         cyprisme_copy_runtime_dlls(cyprisme_gpu_shader_sim)

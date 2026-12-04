@@ -1,6 +1,8 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.6.1** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.7.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.7.0**: the host's task system runs the cook and the page decoding. `ICookJobs` (`<cyprisme/cook/CookJobs.h>`), passed in `CookSettings::jobs` (and `WriteOptions::jobs`), runs every parallel loop of a cook: no thread is created then; without it a cook creates one `CookThreadPool` for its duration. `IPageExecutor` with `AsyncPageLoader::startWorker(executor)` / `startWorkers(executor, n)` decodes pages on the host's executor without any thread. **`stopWorker()` now leaves pending requests queued** (it decoded them all before): `pumpOne()` or a new start finishes them. Same cooked bytes, format 2.0. Build conditions for engines that compile the sources themselves: `docs/BuildManifest.md`.
 
 **What changed in 0.6.1**: it requires CySkalyr 0.11.1 and CySokl 0.3.1 (0.6.0 accepted 0.11.0 and 0.3.0), with the same results; traced builds use CyInsightLib 0.1.1. No API change; the format stays 2.0. 0.6.0 had moved to CySkalyr 0.11 and CySokl 0.3 and added optional CyInsightLib tracing (`CYPRISME_TRACE`, OFF by default).
 
@@ -25,7 +27,7 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.6.1** (`.
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme 0.6 CONFIG REQUIRED)
+find_package(Cyprisme 0.7 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)
@@ -256,17 +258,25 @@ DynamicBlasRefitDesc buildDynamicBlasRefitDesc(const CyprismeAsset& asset) noexc
 // OMM RT descriptor view (VK_EXT_opacity_micromap / DXR OMM compatible, zero GPU headers):
 Result<OmmBuildDesc> buildOmmBuildDesc(const CyprismeAsset& asset);
 
-// Pluggable async page I/O & decode worker:
+// Pluggable async page I/O & decode worker (host executor since v0.7.0):
 class IPageIoBackend {
     virtual u64 pagesBlobBaseOffset() const noexcept = 0;
     virtual Status readRange(u64 offset, std::size_t size, MutableByteSpan dst) const = 0;
 };
 // Built-ins: MemoryPageIoBackend::create(ByteSpan), FilePageIoBackend::create(string_view),
 //            MappedFilePageIoBackend::create(string_view) [Win32 MapViewOfFile / POSIX mmap]
+class IPageExecutor {                 // the host's task system (Cyngine's Tasks)
+public:
+    virtual ~IPageExecutor() = default;
+    virtual void post(std::function<void()> work) = 0;
+};
 class AsyncPageLoader {
     void initialize(std::shared_ptr<const IPageIoBackend> backend, const CyprismeAsset& asset);
-    void startWorker();
-    void stopWorker();
+    void startWorker(IPageExecutor& executor);              // one runner at a time, no thread
+    void startWorkers(IPageExecutor& executor, u32 count);  // at most `count` runners at once
+    void startWorker();                                     // standalone: the loader's own thread
+    void startWorkers(u32 count);                           // standalone: `count` own threads
+    void stopWorker();  // waits for the runners handed over; pending requests stay queued
     bool enqueue(const PageLoadRequest& request);
     bool cancelPending(u32 pageIndex);
     bool pumpOne();

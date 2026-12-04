@@ -16,11 +16,24 @@ All validation targets are opt-in (`CYPRISME_BUILD_TESTS=ON`, `CYPRISME_BUILD_ME
 | `cyprisme_v02_features_regression` | Regression | Opacity micromaps, async page loading and GLB debug export. |
 | `cyprisme_v03_features_regression` | Regression | Memory-mapped page I/O and deterministic batch cooking. |
 | `cyprisme_cyskalyr_link` | Contracts | The linked CySkalyr matches its headers, CySokl is the one CySkalyr was built against, and the floating-point environment is strict. |
+| `cyprisme_cook_jobs_regression` | Regression | The same cooked bytes with no jobs, `CookThreadPool` of 1, 2 and 7 lanes and a host's jobs (meshes, DAG, proxies, batches); `AsyncPageLoader` on a host `IPageExecutor` (at most `n` runners, no thread), `stopWorker` with a runner handed over and not run yet, the loader's own threads. |
+| `cyprisme_trace_regression` | Regression | Trace on only: Runtime, Cook, Gltf and the page workers in one CyInsightLib session, nothing dropped. |
 | `cyprisme_gpu_shader_sim` | Regression | The reference Slang shaders (DAG traversal, refit with normal cones) compiled to C++ by `slangc` and compared with the CPU (`selectDagCut`, `refitMeshletBounds`). Built only when `slangc` is found. |
 | `cyprisme_measurements` | Measurements | Reproducible benchmarks for cooking, compression ratio, decompression throughput, refit/culling speed and geometry extraction. |
 | `cyprisme_perf_guard` | Measurements | Performance ratios with limits (DAG traversal, culling SIMD/scalar, `resolveBackend`, `planFrame`, cook scaling); fails when a limit is exceeded. |
 
 ## Running Validation
+
+### Under Cyngine's conditions
+
+`scripts/validate_cyngine.py` builds CySokl, CySkalyr and Cyprisme with the engine's Clang 23.1.7,
+CMake, Ninja, toolchain file and `slangc`, in the four tiers (Debug, Development, Test, Shipping),
+with `CYPRISME_CYNGINE_TIER` (warnings as errors, the engine's floating-point and C runtime
+options), offline, then runs every suite. See [the build manifest](BuildManifest.md).
+
+```bash
+python scripts/validate_cyngine.py --wsl --cyinsight-source <CyInsightLib 0.1.1 checkout>
+```
 
 With `CYPRISME_TRACE=ON`, `cyprisme_trace_regression` records a real `.cytrace`
 and checks that Runtime, Cook, Gltf and asynchronous workers share one session,

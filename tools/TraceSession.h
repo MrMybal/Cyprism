@@ -2,7 +2,7 @@
 
 #include "CyprismeInsight.h"
 #include <cstdint>
-#if CYINSIGHTLIB_ENABLED
+#if CYPRISME_TRACE_ENABLED
 #include <CyInsightLib/CyInsight.hpp>
 #include <cstdio>
 #include <cstdlib>
@@ -16,7 +16,7 @@ namespace cyprisme::tools {
 class TraceSession {
 public:
     explicit TraceSession(const char* threadName) noexcept {
-#if CYINSIGHTLIB_ENABLED
+#if CYPRISME_TRACE_ENABLED
         try {
             const std::string file = capturePath();
             if (!file.empty()) {
@@ -41,14 +41,14 @@ public:
 #endif
     }
     ~TraceSession() noexcept {
-#if CYINSIGHTLIB_ENABLED
+#if CYPRISME_TRACE_ENABLED
         if (session_) session_->Stop();
 #endif
     }
     TraceSession(const TraceSession&) = delete;
     TraceSession& operator=(const TraceSession&) = delete;
 private:
-#if CYINSIGHTLIB_ENABLED
+#if CYPRISME_TRACE_ENABLED
     static std::string capturePath() {
 #ifdef _MSC_VER
         char* value = nullptr;

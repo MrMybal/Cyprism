@@ -5,7 +5,7 @@
 #include "cyprisme/core/Version.h"
 #include "cyprisme/runtime/Reader.h"
 #include "detail/BinaryCodec.h"
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <algorithm>
 #include <cstring>
@@ -331,8 +331,8 @@ Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
         // Pages are encoded independently (in parallel), then laid out with a serial prefix sum
         // so the blob is identical for any thread count.
         encodedPages.resize(sortedPages.size());
-        cookdetail::parallelFor(sortedPages.size(),
-                                cookdetail::resolveWorkerCount(options.workerThreadCount),
+        const cookdetail::JobsScope cookPool(options.jobs, options.workerThreadCount);
+        cookdetail::parallelFor(cookPool.jobs(), sortedPages.size(), cookPool.workers(),
                                 [&](std::size_t i, u32) {
                                     encodedPages[i] = encodePage(asset, sortedPages[i], options);
                                 },

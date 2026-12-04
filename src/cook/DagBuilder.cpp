@@ -2,7 +2,7 @@
 #include "cyprisme/cook/DagBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <algorithm>
 #include <limits>
@@ -259,7 +259,8 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
     const u32 maxTris = std::clamp(settings.meshlet.maxTriangles, 1u, 512u);
     const u32 targetGroupSize = std::max(2u, settings.targetGroupSize);
     const u32 maxLodLevels = std::max(1u, settings.maxLodLevels);
-    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+    const cookdetail::JobsScope cookPool(settings.jobs, settings.workerThreadCount);
+    const u32 workers = cookPool.workers();
     const std::size_t vertexCount = mesh.positions.size();
 
     // Position-only remap so seam vertices sharing the exact same 3D coordinate are treated as shared.
@@ -463,7 +464,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
 
         // Populate per-vertex lock mask for meshopt_simplifyWithAttributes
         for (std::size_t v = 0; v < vertexCount; ++v) {
-            vertexLock[v] = posIsSharedAcrossGroups[posRemap[v]] ? meshopt_SimplifyVertex_Lock : 0u;
+            vertexLock[v] = posIsSharedAcrossGroups[posRemap[v]] ? static_cast<u8>(meshopt_SimplifyVertex_Lock) : u8{0};
         }
 
         // Step 3a (parallel): simplify each group with locked outer boundaries and split the result
@@ -490,7 +491,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
         if (scratch.size() < slots) {
             scratch.resize(slots);
         }
-        cookdetail::parallelFor(levelGroupCount, workers, [&](std::size_t k, u32 worker) {
+        cookdetail::parallelFor(cookPool.jobs(), levelGroupCount, workers, [&](std::size_t k, u32 worker) {
             simplifyGroup(ctx, allGroups[levelGroupStart + k], scratch[worker], groupResults[k]);
         });
 
@@ -622,7 +623,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
 
     // Pages are independent: pack in parallel into per-page slots.
     std::vector<Status> pageStatus(pageCount, Status::ok());
-    cookdetail::parallelFor(pageCount, workers, [&](std::size_t p, u32) {
+    cookdetail::parallelFor(cookPool.jobs(), pageCount, workers, [&](std::size_t p, u32) {
         const u32 pIdx = static_cast<u32>(p);
         const u32 pFlags = (pIdx == 0u) ? static_cast<u32>(StreamingPageFlags::RootPage) : 0u;
         auto pageRes = packClustersIntoPage(

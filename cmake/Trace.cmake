@@ -35,10 +35,10 @@ if(CYPRISME_TRACE)
     if(NOT _cyp_trace_type STREQUAL "SHARED_LIBRARY")
         message(FATAL_ERROR "Cyprisme tracing requires a shared CyInsightLib runtime common to the process")
     endif()
-    # The runtime target defines CYINSIGHTLIB_ENABLED=1 for its consumers.
     target_link_libraries(CyprismeTrace INTERFACE CyInsightLib::Headers CyInsightLib::CyInsightLib)
+    target_compile_definitions(CyprismeTrace INTERFACE CYPRISME_TRACE_ENABLED=1)
 else()
-    target_compile_definitions(CyprismeTrace INTERFACE CYINSIGHTLIB_ENABLED=0)
+    target_compile_definitions(CyprismeTrace INTERFACE CYPRISME_TRACE_ENABLED=0)
 endif()
 
 function(cyprisme_instrument target)

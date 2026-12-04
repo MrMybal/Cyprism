@@ -5,7 +5,7 @@ description: Transformer les entrées RawMesh en fichiers compressés détermini
 section: Manuel
 parent: overview
 order: 30
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Préparer les entrées {#input}
@@ -66,6 +66,27 @@ settings, batchOptions)`. `BatchCookOptions::workerThreads` vaut 0 pour le
 choix automatique ou 1 pour une exécution séquentielle. Les résultats conservent
 l’ordre des entrées ; vérifier le `status` de chaque élément avant d’utiliser
 son champ `cooked`. Le nombre de threads ne change pas la sortie sérialisée visée.
+
+## Cuire sur le système de tâches de l’hôte {#jobs}
+
+Les boucles parallèles d’une cuisson (nettoyage, découpage en meshlets, niveaux
+du DAG, encodage des pages, maillages de remplacement) passent par un
+`ICookJobs` de `<cyprisme/cook/CookJobs.h>`. Un moteur doté de son propre
+système de tâches l’implémente et renseigne `CookSettings::jobs` (et
+`WriteOptions::jobs` pour l’écriture ; un lot transmet les tâches de ses réglages
+à chaque élément) : Cyprisme ne crée alors aucun thread. `laneCount()` indique
+combien de tranches il vaut la peine de demander ; `run(slots, body)` appelle
+`body(slot)` une fois par tranche et revient quand toutes sont finies. `run` est
+aussi appelé depuis un `body` (les maillages de remplacement sont construits à
+côté des meshlets, un lot exécute les boucles de chaque maillage dans la sienne) :
+une implémentation doit alors progresser, par exemple en laissant le thread
+appelant prendre lui-même des tranches.
+
+Sans tâches, une cuisson ou un lot crée un seul `CookThreadPool` pour sa durée.
+Garder un `CookThreadPool` en vie et le passer comme `jobs` réutilise ses threads
+d’une cuisson à l’autre. `workerThreadCount` limite les tranches de chaque boucle
+(0 : toutes les voies). Les octets cuits sont les mêmes avec et sans tâches,
+quel que soit le nombre de voies.
 
 Le fichier `examples/CookAndInspect.cpp` du dépôt contient un exemple complet
 de maillage procédural. Continuer avec la [lecture et le streaming](doc:streaming).

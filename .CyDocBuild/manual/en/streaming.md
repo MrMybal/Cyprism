@@ -5,7 +5,7 @@ description: Select resident geometry and integrate asynchronous page loading.
 section: Manual
 parent: overview
 order: 40
-revision: 2
+revision: 3
 ---
 
 ## Read an asset {#read}
@@ -45,10 +45,18 @@ selection and page residency over successive camera positions.
 
 1. Create a `MemoryPageIoBackend`, `FilePageIoBackend` or `MappedFilePageIoBackend`.
 2. Call `AsyncPageLoader::initialize(backend, asset)` with the asset metadata.
-3. Start its worker with `startWorker()`, or call `pumpOne()` for synchronous progress.
+3. Hand the decoding to the host's `IPageExecutor` with `startWorker(executor)` or
+   `startWorkers(executor, n)`, start the loader's own threads with `startWorker()` or
+   `startWorkers(n)`, or call `pumpOne()` for synchronous progress.
 4. Enqueue `PageLoadRequest` values for requested page IDs. Higher priorities run first.
 5. Call `applyCompletions(streamer, asset, frameIndex)` on the application side.
 6. Handle planned evictions in the application's residency/asset storage and stop the worker before teardown.
+
+With an executor the loader owns no thread: `post` receives at most `n`
+runners at once; each decodes a page, then hands itself over again while
+requests are pending. `stopWorker()` waits for the runners already handed over
+and for the loader's own threads. Pending requests stay queued: `pumpOne()` or
+a new start takes them.
 
 Pending and in-flight requests are deduplicated. `cancelPending` can remove
 requests that have not started. Use `pollCompletions` instead when the host

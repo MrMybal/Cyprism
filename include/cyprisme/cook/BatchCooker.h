@@ -9,8 +9,9 @@
 namespace cyprisme {
 
 struct BatchCookOptions {
-    /// Number of worker threads (0 = auto-detect hardware concurrency, 1 = single-threaded).
-    /// Output is guaranteed bit-for-bit identical regardless of thread count.
+    /// Meshes cooked at the same time (0 = every lane of `CookSettings::jobs`, or the hardware
+    /// concurrency; 1 = one after the other). Output is bit-for-bit identical for any value.
+    /// Without `CookSettings::jobs`, the batch creates one CookThreadPool, shared by every mesh.
     u32 workerThreads = 0;
 };
 

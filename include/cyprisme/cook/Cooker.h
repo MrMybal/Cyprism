@@ -24,9 +24,13 @@ struct CookSettings {
     float visibilityProxyTargetRatio = 0.5f;
     /// Relative to the size of the mesh (meshoptimizer's error), not a length.
     float visibilityProxyTargetError = 0.01f;
-    /// Worker threads used inside one cook (0 = hardware concurrency, 1 = single-threaded).
-    /// The cooked asset is bit-identical for any value.
+    /// Workers used inside one cook (0 = every lane of `jobs`, or the hardware concurrency;
+    /// 1 = single-threaded). The cooked asset is bit-identical for any value.
     u32 workerThreadCount = 0;
+    /// Runs every parallel loop of the cook, and the proxies next to the meshlets (see ICookJobs).
+    /// Null: a CookThreadPool created once for this cook when more than one worker is wanted.
+    /// The host's own jobs mean Cyprisme creates no thread. `cookMeshBatch` uses them as well.
+    ICookJobs* jobs = nullptr;
 };
 
 struct CookedResult {

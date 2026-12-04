@@ -1,5 +1,6 @@
 #include "detail/Trace.h"
 #include "cyprisme/runtime/GeometryExtract.h"
+#include "detail/Directions.h"
 #include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
@@ -11,8 +12,7 @@ namespace sk = cyskalyr;
 
 namespace {
 
-/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
-constexpr float kMinDirectionLength = 1.0e-10f;
+using detail::kMinDirectionLength;
 
 /// Inverse of the weld cell used when the caller passes weldEpsilon <= 0 (1 / 0.01 cm).
 constexpr double kFallbackWeldInverse = 1.0e2;

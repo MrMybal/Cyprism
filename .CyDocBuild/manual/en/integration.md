@@ -5,7 +5,7 @@ description: Choose targets and install a relocatable package for another applic
 section: Manual
 parent: overview
 order: 20
-revision: 9
+revision: 10
 ---
 
 ## Choose a target {#targets}
@@ -46,7 +46,7 @@ installation prefixes of Cyprisme, CySkalyr 0.11.1 and CySokl 0.3.1, in the flav
 (static or shared) Cyprisme was built with, then:
 
 ```cmake
-find_package(Cyprisme 0.6 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.7 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 

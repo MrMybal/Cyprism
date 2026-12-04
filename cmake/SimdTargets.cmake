@@ -58,6 +58,11 @@ function(cyprisme_configure_simd target_name)
         endif()
     endif()
 
+    # Kernel files are never grouped by a unity build: each has options of its own and defines the
+    # same kernel names as the others (docs/BuildManifest.md).
+    set_source_files_properties(src/simd/Sse2.cpp src/simd/Avx2.cpp src/simd/Avx512.cpp
+        src/simd/Neon.cpp src/simd/Sve.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
     target_compile_definitions(${target_name} PRIVATE
         CYPRISME_HAS_SSE2=${cyprisme_sse2}
         CYPRISME_HAS_AVX2=${cyprisme_avx2}

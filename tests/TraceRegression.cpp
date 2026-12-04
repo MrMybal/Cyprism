@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -75,6 +76,10 @@ int main() {
             loader.initialize(backend.value(), read.value());
             loader.startWorkers(2);
             require(loader.enqueue({0, 1, false}), "page request failed");
+            // stopWorker leaves pending requests queued: wait until a worker took this one.
+            for (int spin = 0; spin < 100000 && loader.pendingCount() != 0u; ++spin) {
+                std::this_thread::yield();
+            }
             loader.stopWorker(); // Producers must be joined before stopping the session.
             cyprisme::PageStreamer streamer;
             streamer.configure(read.value(), {});
@@ -85,6 +90,11 @@ int main() {
         session.Stop();
         const auto snapshot = session.Read();
         require(snapshot.error.empty(), "collector reported an error");
+        if (snapshot.dropped != 0 || snapshot.oversized != 0) {
+            std::fprintf(stderr, "TraceRegression: %llu events dropped, %llu oversized\n",
+                         static_cast<unsigned long long>(snapshot.dropped),
+                         static_cast<unsigned long long>(snapshot.oversized));
+        }
         require(snapshot.dropped == 0 && snapshot.oversized == 0, "capture lost events");
         require(!snapshot.latest_scopes.empty(), "application cannot read library timings");
         require(std::any_of(snapshot.frames.begin(), snapshot.frames.end(),

@@ -2,7 +2,8 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
+#include "detail/Directions.h"
 
 #include <algorithm>
 #include <cstring>
@@ -14,8 +15,7 @@ namespace sk = cyskalyr;
 
 namespace {
 
-/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
-constexpr float kMinDirectionLength = 1.0e-10f;
+using detail::kMinDirectionLength;
 
 [[nodiscard]] inline bool isFiniteVec2(const cyskalyr::Vec2& v) noexcept {
     return sk::isFinite(v.x) && sk::isFinite(v.y);
@@ -72,8 +72,8 @@ void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
 /// a local vertex space numbered in global vertex order, with its triangles in global order, so
 /// every union and float accumulation happens in the same relative order as in a single call.
 /// A vertex belongs to one batch, so batches accumulate into disjoint entries.
-void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskalyr::Vec3>& accumT,
-                              std::vector<float>& accumSign) {
+void accumulateVertexTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
+                              std::vector<cyskalyr::Vec3>& accumT, std::vector<float>& accumSign) {
     const std::size_t indexCount = m.indices.size();
     const std::size_t vertexCount = m.positions.size();
     const std::size_t triCount = indexCount / 3u;
@@ -150,7 +150,7 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskaly
     constexpr std::size_t kChunk = 16384u;
     const std::size_t chunks = (vertexCount + kChunk - 1u) / kChunk;
     std::vector<u64> hashes(vertexCount);
-    cookdetail::parallelFor(chunks, workers, [&](std::size_t c, u32) {
+    cookdetail::parallelFor(jobs, chunks, workers, [&](std::size_t c, u32) {
         const std::size_t end = std::min(vertexCount, (c + 1u) * kChunk);
         for (std::size_t v = c * kChunk; v < end; ++v) {
             u32 k[8];
@@ -179,7 +179,7 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskaly
         }
     }
     std::vector<u32> rep(vertexCount);
-    cookdetail::parallelFor(kShards, workers, [&](std::size_t sh, u32) {
+    cookdetail::parallelFor(jobs, kShards, workers, [&](std::size_t sh, u32) {
         const u32 begin = shardStart[sh];
         const u32 count = shardStart[sh + 1u] - begin;
         std::size_t tableSize = 16u;
@@ -276,7 +276,7 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskaly
     }
 
     // 4. Each batch: tangents in its local space, accumulated into its own vertices.
-    cookdetail::parallelFor(batchCount, workers, [&](std::size_t bt, u32) {
+    cookdetail::parallelFor(jobs, batchCount, workers, [&](std::size_t bt, u32) {
         const auto& tris = batchTris[bt];
         const auto& verts = batchVerts[bt];
         const std::size_t lv = verts.size();
@@ -311,6 +311,7 @@ void accumulateVertexTangents(const RawMesh& m, u32 workers, std::vector<cyskaly
 
 Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& settings) {
     CYI_SCOPE("Cyprisme.Cook.Clean");
+    const cookdetail::JobsScope cookPool(settings.jobs, settings.workerThreadCount);
     if (input.positions.empty()) {
         return Result<CleanedMesh>::error(StatusCode::EmptyInput, "RawMesh has no positions");
     }
@@ -486,12 +487,11 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
         !work.uv0.empty()) {
         std::vector<cyskalyr::Vec3> accumT(work.positions.size(), cyskalyr::Vec3{0.0f, 0.0f, 0.0f});
         std::vector<float> accumSign(work.positions.size(), 0.0f);
-        accumulateVertexTangents(work, cookdetail::resolveWorkerCount(settings.workerThreadCount),
-                                 accumT, accumSign);
+        accumulateVertexTangents(work, cookPool.jobs(), cookPool.workers(), accumT, accumSign);
         work.tangents.resize(work.positions.size());
         constexpr std::size_t kFinalizeChunk = 16384u;
         const std::size_t finalizeChunks = (work.positions.size() + kFinalizeChunk - 1u) / kFinalizeChunk;
-        cookdetail::parallelFor(finalizeChunks, cookdetail::resolveWorkerCount(settings.workerThreadCount),
+        cookdetail::parallelFor(cookPool.jobs(), finalizeChunks, cookPool.workers(),
                                 [&](std::size_t chunk, u32) {
         const std::size_t vEnd = std::min(work.positions.size(), (chunk + 1u) * kFinalizeChunk);
         for (std::size_t v = chunk * kFinalizeChunk; v < vEnd; ++v) {
@@ -512,7 +512,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     }
 
     // Helper to remap all vertex streams given a remap table
-    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+    const u32 workers = cookPool.workers();
     const auto applyRemap = [&](const std::vector<unsigned int>& remap, std::size_t uniqueCount) {
         // Streams and the index buffer are independent: remap them in parallel.
         std::vector<std::function<void()>> jobs;
@@ -540,7 +540,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             meshopt_remapIndexBuffer(work.indices.data(), work.indices.data(), work.indices.size(),
                                      remap.data());
         });
-        cookdetail::parallelFor(jobs.size(), workers, [&](std::size_t j, u32) { jobs[j](); });
+        cookdetail::parallelFor(cookPool.jobs(), jobs.size(), workers, [&](std::size_t j, u32) { jobs[j](); });
 
         if (!work.morphTargets.empty()) {
             remapMorphTargets(work.morphTargets, remap, uniqueCount);

@@ -1,5 +1,35 @@
 # Cyprisme Version History
 
+## 0.7.0 (not yet released)
+
+Cyngine integration: the host's task system and the engine's build conditions (`.cyprisme`
+format 2.0, unchanged). The cooked bytes and the result fingerprints are the same.
+**Behaviour change** for `AsyncPageLoader::stopWorker()`.
+
+- **Cook jobs**: `ICookJobs` (`<cyprisme/cook/CookJobs.h>`) runs the parallel loops of a cook. A
+  host passes its own in `CookSettings::jobs` (also `CleanSettings`, `MeshletBuildSettings`,
+  `DagBuildSettings`, `WriteOptions`, and a batch through its settings): Cyprisme then creates no
+  thread. Without one, a cook or a batch creates one `CookThreadPool` for its duration (threads
+  created when a loop first needs them) instead of threads for each loop. The collision and
+  visibility proxies are built next to the meshlets on the same jobs (no more `std::async`). Same
+  bytes with and without jobs, for any thread count (`cyprisme_cook_jobs_regression`).
+- **Page loader on a host executor**: `IPageExecutor`, `AsyncPageLoader::startWorker(executor)`
+  and `startWorkers(executor, n)`: at most `n` runners are handed to the host, each decoding pages
+  and handing itself over again while some are pending; no thread is created. `startWorker()` and
+  the new `startWorkers(n)` keep the loader's own threads. A page's staging buffer is no longer
+  `thread_local`: nothing outlives the job.
+- **Behaviour change**: `stopWorker()` waits for the runners handed over and **leaves pending
+  requests queued** (it used to decode them all first): call `pumpOne()` or start again to finish
+  them.
+- **Cyngine build** ([build manifest](docs/BuildManifest.md)): `CYPRISME_CYNGINE_STRICT` and
+  `CYPRISME_CYNGINE_TIER` reproduce the engine's options and tiers; `scripts/validate_cyngine.py`
+  builds and tests the four tiers with the engine's Clang 23.1.7 on Windows and Linux. clang-cl
+  takes `/clang:-ffp-contract=off /clang:-fno-fast-math` instead of `/fp:strict`; third-party
+  headers are included between pragma push/pop; `CYPRISME_TRACE_ENABLED` follows
+  `CYINSIGHTLIB_ENABLED` when it is not defined; the sources can be grouped (unity build).
+- **CMake**: `find_package(Cyprisme 0.7)`; same dependencies (CySkalyr 0.11.1, CySokl 0.3.1,
+  CyInsightLib 0.1.1 when traced).
+
 ## 0.6.1 (not yet released)
 
 Dependency patch releases (`.cyprisme` format 2.0, unchanged). No API change; the result

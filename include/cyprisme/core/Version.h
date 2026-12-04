@@ -26,7 +26,7 @@ struct VersionInfo {
 }
 
 [[nodiscard]] constexpr const char* versionString() noexcept {
-    return "0.6.1";
+    return "0.7.0";
 }
 
 } // namespace cyprisme

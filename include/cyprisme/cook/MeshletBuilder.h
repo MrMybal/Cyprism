@@ -17,8 +17,12 @@ struct MeshletBuildSettings {
     bool spatialSplitForRt = false;
     float spatialFillWeight = 0.5f;
     int meshletOptimizeLevel = 3;
-    /// Worker threads (0 = hardware concurrency). Output is bit-identical for any value.
+    /// Workers (0 = every lane of `jobs`, or the hardware concurrency). Output is bit-identical for
+    /// any value.
     u32 workerThreadCount = 0;
+    /// Runs the parallel loops (see ICookJobs). Null: a CookThreadPool created for this call when
+    /// more than one worker is wanted. The host's own jobs mean Cyprisme creates no thread.
+    ICookJobs* jobs = nullptr;
     /// Submeshes with more triangles than this are spatially sorted and split into chunks of about
     /// this size, clusterized in parallel (meshlets never cross a chunk border, a negligible
     /// quality cost at this size). Depends only on the mesh, never on the thread count.

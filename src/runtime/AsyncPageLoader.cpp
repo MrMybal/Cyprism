@@ -5,10 +5,15 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <thread>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #else
 #include <fcntl.h>
@@ -299,6 +304,68 @@ Status MappedFilePageIoBackend::readRange(u64 offset, std::size_t size,
     return Status::ok();
 }
 
+// The executor behind `startWorkers(u32)`: threads of the loader's own, for standalone use. The host
+// that gives its own executor (Cyngine) never creates one.
+class AsyncPageLoader::OwnedThreads final : public IPageExecutor {
+public:
+    explicit OwnedThreads(u32 count) {
+        threads_.reserve(count);
+        try {
+            for (u32 i = 0; i < count; ++i) {
+                threads_.emplace_back([this]() { loop(); });
+            }
+        } catch (...) {
+            if (threads_.empty()) {
+                throw;
+            }
+            // Thread creation failed (resource exhaustion): fewer threads, same pages.
+        }
+    }
+    ~OwnedThreads() override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+        }
+        cv_.notify_all();
+        for (auto& t : threads_) {
+            t.join();
+        }
+    }
+    OwnedThreads(const OwnedThreads&) = delete;
+    OwnedThreads& operator=(const OwnedThreads&) = delete;
+
+    void post(std::function<void()> work) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queue_.push_back(std::move(work));
+        }
+        cv_.notify_one();
+    }
+
+private:
+    void loop() {
+        CYI_THREAD_NAME("Cyprisme.Streaming.Worker");
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (true) {
+            cv_.wait(lock, [this]() { return stopping_ || !queue_.empty(); });
+            if (queue_.empty()) {
+                return;
+            }
+            std::function<void()> work = std::move(queue_.front());
+            queue_.pop_front();
+            lock.unlock();
+            work();
+            lock.lock();
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::deque<std::function<void()>> queue_;
+    bool stopping_ = false;
+    std::vector<std::thread> threads_;
+};
+
 AsyncPageLoader::AsyncPageLoader() = default;
 
 AsyncPageLoader::~AsyncPageLoader() {
@@ -315,8 +382,19 @@ void AsyncPageLoader::initialize(std::shared_ptr<const IPageIoBackend> backend,
     pending_.clear();
     completed_.clear();
     inFlightMask_.assign(pageTable_.size(), 0u);
-    stopRequested_ = false;
     ++generation_; // completions from a previous binding (e.g. pumpOne in flight) are dropped
+}
+
+void AsyncPageLoader::startWorker(IPageExecutor& executor) {
+    startWorkers(executor, 1u);
+}
+
+void AsyncPageLoader::startWorkers(IPageExecutor& executor, u32 workerCount) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (executor_ != nullptr) {
+        return;
+    }
+    startOn(executor, workerCount, lock);
 }
 
 void AsyncPageLoader::startWorker() {
@@ -324,35 +402,81 @@ void AsyncPageLoader::startWorker() {
 }
 
 void AsyncPageLoader::startWorkers(u32 workerCount) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!workers_.empty()) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (executor_ != nullptr) {
         return;
     }
     if (workerCount == 0u) {
         workerCount = std::max(1u, std::thread::hardware_concurrency());
     }
-    stopRequested_ = false;
-    workers_.reserve(workerCount);
-    for (u32 i = 0; i < workerCount; ++i) {
-        workers_.emplace_back([this]() { workerLoop(); });
-    }
+    ownedThreads_ = std::make_unique<OwnedThreads>(workerCount);
+    startOn(*ownedThreads_, workerCount, lock);
+}
+
+void AsyncPageLoader::startOn(IPageExecutor& executor, u32 workerCount,
+                              std::unique_lock<std::mutex>& lock) {
+    executor_ = &executor;
+    maxRunners_ = std::max(1u, workerCount);
+    startRunners(lock); // what was queued before now
 }
 
 void AsyncPageLoader::stopWorker() {
-    std::vector<std::thread> joining;
+    std::unique_ptr<OwnedThreads> owned;
     {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (workers_.empty()) {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (executor_ == nullptr) {
             return;
         }
-        stopRequested_ = true;
-        joining.swap(workers_); // a concurrent stop/start never sees a half-joined thread
+        executor_ = nullptr; // no runner hands itself over again from here on
+        cv_.wait(lock, [this]() { return runners_ == 0u; });
+        maxRunners_ = 0u;
+        owned = std::move(ownedThreads_);
     }
-    cv_.notify_all();
-    for (auto& t : joining) {
-        if (t.joinable()) {
-            t.join();
+    owned.reset(); // joins the loader's own threads, if any: every runner has ended
+}
+
+void AsyncPageLoader::startRunners(std::unique_lock<std::mutex>& lock) {
+    u32 missing = 0u;
+    IPageExecutor* const executor = executor_;
+    if (executor != nullptr) {
+        const std::size_t wanted = std::min<std::size_t>(maxRunners_, pending_.size());
+        missing = wanted > runners_ ? static_cast<u32>(wanted - runners_) : 0u;
+        runners_ += missing;
+    }
+    lock.unlock();
+    for (u32 i = 0; i < missing; ++i) {
+        executor->post([this]() { runOne(); });
+    }
+}
+
+void AsyncPageLoader::runOne() {
+    InternalJob job{};
+    bool haveJob = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (executor_ != nullptr && !pending_.empty()) {
+            job = std::move(pending_.front());
+            pending_.pop_front();
+            haveJob = true;
         }
+    }
+    if (haveJob) {
+        finishJob(job, executeJob(job));
+    }
+    IPageExecutor* again = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (haveJob && executor_ != nullptr && !pending_.empty()) {
+            again = executor_;
+        } else {
+            --runners_;
+            // Notified under the lock: stopWorker() cannot return, and the loader cannot be
+            // destroyed, before this runner has let go of it.
+            cv_.notify_all();
+        }
+    }
+    if (again != nullptr) {
+        again->post([this]() { runOne(); });
     }
 }
 
@@ -371,7 +495,7 @@ bool AsyncPageLoader::findSlot(u32 pageIndex, u32& slot) const noexcept {
 }
 
 bool AsyncPageLoader::enqueue(const PageLoadRequest& request) {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_lock<std::mutex> lock(mutex_);
     if (!backend_) {
         return false;
     }
@@ -397,7 +521,7 @@ bool AsyncPageLoader::enqueue(const PageLoadRequest& request) {
         pending_.begin(), pending_.end(),
         [&request](const InternalJob& j) { return j.req.priority >= request.priority; });
     pending_.insert(it, std::move(job));
-    cv_.notify_one();
+    startRunners(lock);
     return true;
 }
 
@@ -434,14 +558,13 @@ PageLoadCompletion AsyncPageLoader::executeJob(const InternalJob& job) {
         }
         const u64 absOffset = base + job.desc.blobOffset;
 
-        // Memory-resident backends: decode in place, no copy. Otherwise read into a per-thread
-        // staging buffer that is reused across jobs (no per-page allocation once warmed up).
+        // Memory-resident backends: decode in place, no copy. Otherwise read into a staging buffer
+        // that lives for this job only: nothing stays allocated on the thread once the job ended
+        // (a thread_local buffer outlived the work, past a host's end-of-run leak count).
         ByteSpan pageBytes = job.backend->viewRange(absOffset, job.desc.compressedSize);
+        std::vector<u8> staging;
         if (pageBytes.empty() && job.desc.compressedSize > 0u) {
-            thread_local std::vector<u8> staging;
-            if (staging.size() < job.desc.compressedSize) {
-                staging.resize(job.desc.compressedSize);
-            }
+            staging.resize(job.desc.compressedSize);
             const MutableByteSpan dst(staging.data(), job.desc.compressedSize);
             const Status ioStatus = job.backend->readRange(absOffset, dst.size(), dst);
             if (!ioStatus) {
@@ -496,23 +619,6 @@ bool AsyncPageLoader::pumpOne() {
     }
     finishJob(job, executeJob(job));
     return true;
-}
-
-void AsyncPageLoader::workerLoop() {
-    CYI_THREAD_NAME("Cyprisme.Streaming.Worker");
-    while (true) {
-        InternalJob job{};
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            cv_.wait(lock, [this]() { return stopRequested_ || !pending_.empty(); });
-            if (stopRequested_ && pending_.empty()) {
-                return;
-            }
-            job = std::move(pending_.front());
-            pending_.pop_front();
-        }
-        finishJob(job, executeJob(job));
-    }
 }
 
 void AsyncPageLoader::pollCompletions(std::vector<PageLoadCompletion>& outCompletions) {

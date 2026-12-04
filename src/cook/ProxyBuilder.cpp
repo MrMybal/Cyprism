@@ -1,7 +1,7 @@
 #include "detail/Trace.h"
 #include "cyprisme/cook/ProxyBuilder.h"
 #include <cyskalyr/CySkalyr.h>
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <algorithm>
 #include <vector>

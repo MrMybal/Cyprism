@@ -1,22 +1,17 @@
-#include "detail/Trace.h"
-#if defined(_MSC_VER)
-#pragma warning(push, 0)
+// The CRT deprecation switch must be seen before the first CRT header, so it comes first.
+#if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Weverything"
 #endif
+#include "detail/Trace.h"
+#include "detail/ThirdPartyWarnings.h"
 
+CYPRISME_THIRD_PARTY_BEGIN
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
-
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+CYPRISME_THIRD_PARTY_END
 
 #include "cyprisme/io/GltfImporter.h"
+#include "detail/Directions.h"
 #include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
@@ -32,8 +27,7 @@ namespace sk = cyskalyr;
 
 namespace {
 
-/// Below this length (cm) a vector has no direction: the threshold of the former normalizeSafe.
-constexpr float kMinDirectionLength = 1.0e-10f;
+using detail::kMinDirectionLength;
 
 struct CgltfDeleter {
     void operator()(cgltf_data* data) const noexcept {

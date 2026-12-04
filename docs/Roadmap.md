@@ -34,6 +34,12 @@
 - [x] **Same results everywhere**: the result fingerprints are identical on Windows, Linux (GCC, Clang, ASan) and Android ARM64 (Quest 3).
 - [x] **Seam-welding keys on CySkalyr 0.7's `roundToI64`**: `extractCollisionSource` faster than before the move (x86-64 and ARM64).
 
+## Completed Milestones (v0.7.0) — Cyngine integration
+
+- [x] **Cooking on the host's task system**: `ICookJobs` in the cook settings, `CookThreadPool` when there is none; proxies built next to the meshlets; same bytes for any thread count.
+- [x] **Page loader on the host's executor**: `IPageExecutor`, `startWorker(executor)` / `startWorkers(executor, n)`, no `thread_local` buffer.
+- [x] **Cyngine build conditions**: `CYPRISME_CYNGINE_STRICT` / `CYPRISME_CYNGINE_TIER`, `scripts/validate_cyngine.py` (Clang 23.1.7, four tiers, Windows and Linux), `docs/BuildManifest.md`, unity build.
+
 ## Completed Milestones (v0.6.1)
 
 - [x] **Dependency patch releases**: CySkalyr 0.11.1, CySokl 0.3.1 and CyInsightLib 0.1.1, same results.
@@ -49,4 +55,4 @@
 
 ## Planned
 
-- [ ] Multi-threaded cooking, planned after the move to CySkalyr.
+Nothing scheduled.

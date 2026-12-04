@@ -5,7 +5,7 @@ description: Turn RawMesh inputs into deterministic compressed assets.
 section: Manual
 parent: overview
 order: 30
-revision: 2
+revision: 3
 ---
 
 ## Prepare input {#input}
@@ -63,6 +63,24 @@ settings, batchOptions)`. `BatchCookOptions::workerThreads` is 0 for automatic
 selection or 1 for serial execution. Returned results retain input order;
 check each item's `status` before using its `cooked` field. Thread count does
 not change the intended serialized output.
+
+## Run on the host's task system {#jobs}
+
+The parallel loops of a cook (cleaning, clusterization, DAG levels, page
+encoding, proxies) run on an `ICookJobs` from `<cyprisme/cook/CookJobs.h>`.
+An engine with its own task system implements it and sets `CookSettings::jobs`
+(and `WriteOptions::jobs` for the writer; a batch passes the settings' jobs to
+every item): Cyprisme then creates no thread. `laneCount()` says how many
+slots are worth asking for; `run(slots, body)` calls `body(slot)` once per slot
+and returns when all are done. `run` is also called from inside a body (the
+proxies are built next to the meshlets, a batch runs each mesh's loops inside
+its own), so an implementation must make progress then, for example by
+letting the calling thread take slots itself.
+
+Without jobs, a cook or a batch creates one `CookThreadPool` for its duration.
+Keep a `CookThreadPool` alive and pass it as `jobs` to reuse its threads across
+cooks. `workerThreadCount` caps the slots of each loop (0: every lane). The
+cooked bytes are the same with and without jobs, whatever the lane count.
 
 For a complete procedural mesh example, see `examples/CookAndInspect.cpp` in
 the source repository. Continue with [loading and streaming](doc:streaming).

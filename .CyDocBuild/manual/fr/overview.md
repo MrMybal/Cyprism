@@ -4,13 +4,13 @@ title: Cyprisme
 description: Préparer, charger progressivement et réutiliser la géométrie 3D avec la bibliothèque C++20.
 section: Manuel
 order: 0
-sourceRevision: 9
+sourceRevision: 10
 next: quickstart
 ---
 
 ## Ce que fournit Cyprisme {#purpose}
 
-Cyprisme 0.6.1 est une bibliothèque de géométrie C++20 sous licence MIT pour les
+Cyprisme 0.7.0 est une bibliothèque de géométrie C++20 sous licence MIT pour les
 développeurs de moteurs, de moteurs de rendu et d’outils. Son préparateur hors
 ligne transforme des maillages triangulés en fichiers `.cyprisme` compressés.
 Le runtime sélectionne les niveaux de détail des meshlets, charge les pages à
@@ -45,7 +45,7 @@ directement dans l’API publique.
 
 ## Versions et périmètre {#versions}
 
-La bibliothèque est en version **0.6.1** ; les fichiers utilisent le format
+La bibliothèque est en version **0.7.0** ; les fichiers utilisent le format
 **2.0**, dans le repère de Cyngine (+X vers l’avant, +Y vers la droite, +Z vers
 le haut, main gauche) et en centimètres. Les fichiers au format 1.x (mètres,
 +Y vers le haut) sont refusés : les préparer de nouveau depuis leur source. Ce manuel utilise **CyDoc 0.2.0** et

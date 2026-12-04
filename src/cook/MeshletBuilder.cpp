@@ -2,7 +2,7 @@
 #include "cyprisme/cook/MeshletBuilder.h"
 #include "cyprisme/cook/ParallelFor.h"
 #include <cyskalyr/CySkalyr.h>
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <algorithm>
 #include <limits>
@@ -51,7 +51,8 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
     const u32 maxVerts = std::clamp(settings.maxVertices, 3u, 256u);
     const u32 maxTris = std::clamp(settings.maxTriangles, 1u, 512u);
     const u32 minTris = std::max(1u, maxTris / 2u);
-    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
+    const cookdetail::JobsScope cookPool(settings.jobs, settings.workerThreadCount);
+    const u32 workers = cookPool.workers();
     const std::size_t vertexCount = mesh.positions.size();
 
     // 1. Task list: one per submesh, or spatially sorted chunks for very large submeshes.
@@ -107,7 +108,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
     //    same relative vertex order as with global ids) and no O(V) table is needed per worker.
     const u32 slots = cookdetail::parallelSlotCount(tasks.size(), workers);
     std::vector<std::vector<u32>> localIndexScratch(slots);
-    cookdetail::parallelFor(tasks.size(), workers, [&](std::size_t ti, u32 worker) {
+    cookdetail::parallelFor(cookPool.jobs(), tasks.size(), workers, [&](std::size_t ti, u32 worker) {
         Lod0Task& t = tasks[ti];
         auto& localIdx = localIndexScratch[worker];
         localIdx.resize(t.indexCount);
@@ -166,7 +167,7 @@ Result<BuiltMeshletSet> buildMeshlets(const CleanedMesh& cleaned,
                     tasks[ti].meshlets.size(), ti);
     }
     const int optimizeLevel = std::clamp(settings.meshletOptimizeLevel, 0, 9);
-    cookdetail::parallelFor(totalClusters, workers, [&](std::size_t ci, u32) {
+    cookdetail::parallelFor(cookPool.jobs(), totalClusters, workers, [&](std::size_t ci, u32) {
         Lod0Task& t = tasks[clusterTask[ci]];
         const auto& rm = t.meshlets[ci - t.firstCluster];
         unsigned int* vPtr = t.vertices.data() + rm.vertex_offset;

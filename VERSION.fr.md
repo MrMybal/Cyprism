@@ -1,5 +1,37 @@
 # Historique des versions de Cyprisme
 
+## 0.7.0 (pas encore publiée)
+
+Intégration à Cyngine : le système de tâches de l’hôte et les conditions de construction du
+moteur (format `.cyprisme` 2.0, inchangé). Les octets cuits et les empreintes sont les mêmes.
+**Changement de comportement** pour `AsyncPageLoader::stopWorker()`.
+
+- **Tâches de cuisson :** `ICookJobs` (`<cyprisme/cook/CookJobs.h>`) exécute les boucles
+  parallèles d’une cuisson. Un hôte passe la sienne dans `CookSettings::jobs` (aussi
+  `CleanSettings`, `MeshletBuildSettings`, `DagBuildSettings`, `WriteOptions`, et un lot par ses
+  réglages) : Cyprisme ne crée alors aucun fil. Sans elle, une cuisson ou un lot crée un seul
+  `CookThreadPool` pour sa durée (fils créés quand une boucle en a besoin pour la première fois)
+  au lieu de fils pour chaque boucle. Les maillages de remplacement (collision, visibilité) sont
+  construits à côté des meshlets, sur les mêmes tâches (plus de `std::async`). Mêmes octets avec
+  et sans tâches, quel que soit le nombre de fils (`cyprisme_cook_jobs_regression`).
+- **Chargeur de pages sur un exécuteur de l’hôte :** `IPageExecutor`,
+  `AsyncPageLoader::startWorker(executor)` et `startWorkers(executor, n)` : au plus `n`
+  coureurs sont confiés à l’hôte ; chacun décode des pages et se remet à l’exécuteur tant qu’il en
+  reste ; aucun fil n’est créé. `startWorker()` et le nouveau `startWorkers(n)` gardent les fils
+  du chargeur. Le tampon de lecture d’une page n’est plus `thread_local` : rien ne survit au travail.
+- **Changement de comportement :** `stopWorker()` attend les coureurs confiés et **laisse les
+  demandes en attente dans la file** (il les décodait toutes avant) : appeler `pumpOne()` ou
+  relancer pour les terminer.
+- **Construction pour Cyngine** ([manifeste de construction](docs/BuildManifest.md)) :
+  `CYPRISME_CYNGINE_STRICT` et `CYPRISME_CYNGINE_TIER` reproduisent les options et les paliers du
+  moteur ; `scripts/validate_cyngine.py` construit et teste les quatre paliers avec le Clang 23.1.7
+  du moteur sous Windows et Linux. clang-cl reçoit `/clang:-ffp-contract=off
+  /clang:-fno-fast-math` au lieu de `/fp:strict` ; les en-têtes tiers sont inclus entre
+  `push`/`pop` de pragmas ; `CYPRISME_TRACE_ENABLED` suit `CYINSIGHTLIB_ENABLED` quand il n’est
+  pas défini ; les sources peuvent être regroupées (unity build).
+- **CMake :** `find_package(Cyprisme 0.7)` ; mêmes dépendances (CySkalyr 0.11.1, CySokl 0.3.1,
+  CyInsightLib 0.1.1 avec le traçage).
+
 ## 0.6.1 (pas encore publiée)
 
 Versions correctives des dépendances (format `.cyprisme` 2.0, inchangé). Pas de changement

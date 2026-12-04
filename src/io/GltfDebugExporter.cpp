@@ -1,20 +1,14 @@
-#include "detail/Trace.h"
-#if defined(_MSC_VER)
-#pragma warning(push, 0)
+// The CRT deprecation switch must be seen before the first CRT header, so it comes first.
+#if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Weverything"
 #endif
+#include "detail/Trace.h"
+#include "detail/ThirdPartyWarnings.h"
 
+CYPRISME_THIRD_PARTY_BEGIN
 #define CGLTF_WRITE_IMPLEMENTATION
 #include "cgltf_write.h"
-
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+CYPRISME_THIRD_PARTY_END
 
 #include "cyprisme/io/GltfDebugExporter.h"
 #include <cyskalyr/CySkalyr.h>

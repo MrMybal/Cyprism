@@ -8,7 +8,7 @@
 #include "cyprisme/cook/Writer.h"
 #include "cyprisme/core/Hash.h"
 
-#include <future>
+#include <exception>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -42,47 +42,18 @@ struct ProxyResults {
     return out;
 }
 
-} // namespace
-
-Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings) {
-    CYI_SCOPE("Cyprisme.Cook.Mesh");
-    CYI_VALUE_SET(trace::inputTriangles, input.indices.size() / 3u);
-    const u32 workers = cookdetail::resolveWorkerCount(settings.workerThreadCount);
-
-    // Triangle reordering for the post-transform vertex cache is pointless here: meshlet building
-    // reorders triangles and page packing reindexes vertices per page.
-    CleanSettings cleanCfg = settings.clean;
-    cleanCfg.optimizeTriangleOrder = false;
-    cleanCfg.workerThreadCount = workers;
-    auto cleanedRes = cleanMesh(input, cleanCfg);
-    if (!cleanedRes) {
-        CYI_LOG(Warning, "Cyprisme.Cook", cleanedRes.status().message.c_str());
-        return cleanedRes.status();
-    }
-    CleanedMesh cleaned = cleanedRes.takeValue();
-
-    // Proxies only depend on the cleaned mesh: build them concurrently with meshlets/DAG.
-    const bool wantProxies = settings.buildCollisionProxy || settings.buildVisibilityProxy;
-    std::future<ProxyResults> proxyFuture;
-    ProxyResults proxies{};
-    if (wantProxies && workers > 1u) {
-        proxyFuture = std::async(std::launch::async,
-                                 [&cleaned, &settings]() {
-                                     CYI_THREAD_NAME("Cyprisme.Cook.ProxyWorker");
-                                     return buildProxies(cleaned, settings);
-                                 });
-    }
-    // Any early return below waits for the proxy task in the future's destructor.
-
+/// Meshlets, cluster DAG (or one page), skeletal data and RT metadata: all but the proxies.
+[[nodiscard]] Status cookGeometry(const CleanedMesh& cleaned, const CookSettings& settings,
+                                  ICookJobs* jobs, u32 workers, CyprismeAsset& asset) {
     MeshletBuildSettings meshletCfg = settings.meshlet;
     meshletCfg.workerThreadCount = workers;
+    meshletCfg.jobs = jobs;
     auto builtRes = buildMeshlets(cleaned, meshletCfg);
     if (!builtRes) {
         return builtRes.status();
     }
     BuiltMeshletSet built = builtRes.takeValue();
 
-    CyprismeAsset asset{};
     asset.localAabb = cleaned.localAabb;
     asset.boundingSphere = cleaned.boundingSphere;
     asset.quantization =
@@ -110,6 +81,7 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
         dagCfg.meshlet = settings.meshlet;
         dagCfg.targetPageSizeBytes = settings.targetPageSizeBytes;
         dagCfg.workerThreadCount = workers;
+        dagCfg.jobs = jobs;
         dagCfg.keepPageVertexMaps = !cleaned.mesh.morphTargets.empty();
         auto dagRes =
             buildClusterDag(cleaned, std::move(built), asset.quantization, flags, dagCfg);
@@ -167,10 +139,65 @@ Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings
             return rtSt;
         }
     }
+    return Status::ok();
+}
 
-    if (wantProxies) {
-        proxies = proxyFuture.valid() ? proxyFuture.get() : buildProxies(cleaned, settings);
+} // namespace
+
+Result<CookedResult> cookMesh(const RawMesh& input, const CookSettings& settings) {
+    CYI_SCOPE("Cyprisme.Cook.Mesh");
+    CYI_VALUE_SET(trace::inputTriangles, input.indices.size() / 3u);
+    const cookdetail::JobsScope cookPool(settings.jobs, settings.workerThreadCount);
+    const u32 workers = cookPool.workers();
+
+    // Triangle reordering for the post-transform vertex cache is pointless here: meshlet building
+    // reorders triangles and page packing reindexes vertices per page.
+    CleanSettings cleanCfg = settings.clean;
+    cleanCfg.optimizeTriangleOrder = false;
+    cleanCfg.workerThreadCount = workers;
+    cleanCfg.jobs = cookPool.jobs();
+    auto cleanedRes = cleanMesh(input, cleanCfg);
+    if (!cleanedRes) {
+        CYI_LOG(Warning, "Cyprisme.Cook", cleanedRes.status().message.c_str());
+        return cleanedRes.status();
     }
+    CleanedMesh cleaned = cleanedRes.takeValue();
+
+    // Proxies only depend on the cleaned mesh. With jobs, they are built next to the meshlets and
+    // the DAG: two slots, whose own loops run on the same jobs. Without, after them.
+    const bool wantProxies = settings.buildCollisionProxy || settings.buildVisibilityProxy;
+    CyprismeAsset asset{};
+    Status geometry = Status::ok();
+    ProxyResults proxies{};
+    ICookJobs* const jobs = cookPool.jobs();
+    if (wantProxies && jobs != nullptr && workers > 1u) {
+        std::exception_ptr errors[2];
+        jobs->run(2u, [&](u32 slot) {
+            try {
+                if (slot == 0u) {
+                    geometry = cookGeometry(cleaned, settings, jobs, workers, asset);
+                } else {
+                    proxies = buildProxies(cleaned, settings);
+                }
+            } catch (...) {
+                errors[slot] = std::current_exception();
+            }
+        });
+        for (const std::exception_ptr& error : errors) {
+            if (error) {
+                std::rethrow_exception(error);
+            }
+        }
+    } else {
+        geometry = cookGeometry(cleaned, settings, jobs, workers, asset);
+        if (geometry && wantProxies) {
+            proxies = buildProxies(cleaned, settings);
+        }
+    }
+    if (!geometry) {
+        return geometry;
+    }
+
     if (proxies.collision) {
         if (!*proxies.collision) {
             return proxies.collision->status();

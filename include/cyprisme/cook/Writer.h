@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cyprisme/core/Status.h"
+#include "cyprisme/cook/CookJobs.h"
 #include "cyprisme/runtime/Asset.h"
 
 #include <cstdint>
@@ -12,9 +13,12 @@ namespace cyprisme {
 struct WriteOptions {
     /// Vertex compression level passed to meshoptimizer [0..3], default 2.
     int vertexCompressionLevel = 2;
-    /// Worker threads for per-page stream encoding (0 = hardware concurrency). The written bytes
-    /// are identical for any value.
+    /// Workers for per-page stream encoding (0 = every lane of `jobs`, or the hardware
+    /// concurrency). The written bytes are identical for any value.
     u32 workerThreadCount = 0;
+    /// Runs the parallel loops (see ICookJobs). Null: a CookThreadPool created for this call when
+    /// more than one worker is wanted. The host's own jobs mean Cyprisme creates no thread.
+    ICookJobs* jobs = nullptr;
 };
 
 /// Deterministically serializes a `CyprismeAsset` into the binary `.cyprisme` v1 format.

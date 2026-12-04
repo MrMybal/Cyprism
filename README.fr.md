@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.6.1</strong></a><br><strong>Distribution des sources</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.7.0</strong></a><br><strong>Distribution des sources</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Télécharger les sources</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -25,7 +25,7 @@ de rendu, de moteurs et d’outils. Préparer des fichiers compressés depuis de
 maillages triangulés, charger les LOD des meshlets à la demande et extraire la
 géométrie pour le rendu, les collisions et la visibilité.
 
-> **0.6.1 · Distribution des sources**
+> **0.7.0 · Distribution des sources**
 >
 > Les fichiers actuels utilisent le format `.cyprisme` 2.0 (centimètres, +Z vers le haut) ;
 > les fichiers au format 1.x doivent être préparés de nouveau depuis leur source. Consulter les
@@ -129,7 +129,7 @@ et scalar. Consulter les [instructions de validation](docs/Validation.md).
 ### Intégration CMake
 
 ```cmake
-find_package(Cyprisme 0.6 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.7 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 

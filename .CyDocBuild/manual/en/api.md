@@ -5,7 +5,7 @@ description: Find headers, signatures, return values and ownership rules.
 section: Reference
 parent: overview
 order: 80
-revision: 3
+revision: 4
 kind: api
 ---
 
@@ -25,6 +25,13 @@ Result<CookedResult> cookMesh(const RawMesh& input,
 std::vector<BatchCookItemResult> cookMeshBatch(
     std::span<const RawMesh> inputs, const CookSettings& settings = {},
     const BatchCookOptions& batchOptions = {});
+// <cyprisme/cook/CookJobs.h>: the host's task system (CookSettings::jobs)
+class ICookJobs {
+public:
+    virtual u32 laneCount() const noexcept = 0;
+    virtual void run(u32 slots, const std::function<void(u32 slot)>& body) = 0;
+};
+class CookThreadPool final : public ICookJobs { explicit CookThreadPool(u32 lanes = 0); };
 // <cyprisme/cook/Writer.h>
 Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                             const WriteOptions& options = {});
@@ -34,7 +41,8 @@ Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath
 
 `cookMesh` returns the asset and cleaning statistics. Batch items retain their
 input index and independent status. Writers serialize the supplied asset to
-owned bytes or a file. See [the cooking guide](doc:cooking).
+owned bytes or a file. A cook given an `ICookJobs` creates no thread; see
+[the host's task system](doc:cooking#jobs) and [the cooking guide](doc:cooking).
 
 ## Reading {#reading}
 

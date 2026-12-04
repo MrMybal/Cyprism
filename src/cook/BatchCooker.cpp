@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <exception>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -47,18 +48,30 @@ std::vector<BatchCookItemResult> cookMeshBatch(std::span<const RawMesh> inputs,
         return results;
     }
 
-    const u32 hw = cookdetail::resolveWorkerCount(0u);
-    u32 threads = cookdetail::resolveWorkerCount(batchOptions.workerThreads);
+    ICookJobs* const given = settings.jobs;
+    const u32 lanes = cookdetail::resolveWorkerCount(given, 0u);
+    u32 threads = cookdetail::resolveWorkerCount(given, batchOptions.workerThreads);
     threads = static_cast<u32>(std::min<std::size_t>(threads, count));
 
-    // Split the machine between batch items and intra-cook parallelism to avoid oversubscription.
-    // The cooked output does not depend on either thread count.
+    // Split the lanes between batch items and intra-cook parallelism to avoid oversubscription.
+    // The cooked output does not depend on either count.
     CookSettings itemSettings = settings;
     if (itemSettings.workerThreadCount == 0u) {
-        itemSettings.workerThreadCount = std::max(1u, hw / std::max(1u, threads));
+        itemSettings.workerThreadCount = std::max(1u, lanes / std::max(1u, threads));
     }
 
-    cookdetail::parallelFor(count, threads, [&](std::size_t idx, u32) {
+    // Without jobs from the host, one pool for the whole batch: every mesh, and every loop inside
+    // each of them, runs on it (nested runs), so no thread is created per mesh or per loop.
+    std::optional<CookThreadPool> owned;
+    ICookJobs* jobs = given;
+    const u32 poolLanes = std::min(threads * itemSettings.workerThreadCount,
+                                   std::max({hardwareLaneCount(), threads, itemSettings.workerThreadCount}));
+    if (jobs == nullptr && poolLanes > 1u) {
+        jobs = &owned.emplace(poolLanes);
+    }
+    itemSettings.jobs = jobs;
+
+    cookdetail::parallelFor(jobs, count, threads, [&](std::size_t idx, u32) {
         cookOne(inputs[idx], itemSettings, results[idx]);
     });
     return results;

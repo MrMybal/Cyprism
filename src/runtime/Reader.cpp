@@ -3,7 +3,7 @@
 #include "cyprisme/core/Hash.h"
 #include "cyprisme/core/Version.h"
 #include "detail/BinaryCodec.h"
-#include "meshoptimizer.h"
+#include "detail/MeshoptApi.h"
 
 #include <bit>
 #include <cstring>

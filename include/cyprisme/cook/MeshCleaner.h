@@ -2,6 +2,7 @@
 
 #include "cyprisme/core/Status.h"
 #include "cyprisme/core/Types.h"
+#include "cyprisme/cook/CookJobs.h"
 #include <cyskalyr/geom/Aabb.h>
 #include <cyskalyr/geom/Frustum.h>
 #include <cyskalyr/geom/NormalCone.h>
@@ -57,9 +58,12 @@ struct CleanSettings {
     /// Triangles whose |cross(e1, e2)|^2 (twice the area, squared: cm^4) is not above this are
     /// dropped. 1e-4 cm^4 is the former 1e-12 m^4.
     float degenerateAreaEpsilon = 1e-4f;
-    /// Worker threads for vertex stream remapping (0 = hardware concurrency). Output is
-    /// bit-identical for any value.
+    /// Workers for vertex stream remapping (0 = every lane of `jobs`, or the hardware concurrency).
+    /// Output is bit-identical for any value.
     u32 workerThreadCount = 0;
+    /// Runs the parallel loops (see ICookJobs). Null: a CookThreadPool created for this call when
+    /// more than one worker is wanted. The host's own jobs mean Cyprisme creates no thread.
+    ICookJobs* jobs = nullptr;
     float normalCreaseAngleRadians = 1.04719755f; // 60 degrees
 };
 

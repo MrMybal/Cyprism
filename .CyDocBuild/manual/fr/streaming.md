@@ -5,7 +5,7 @@ description: Sélectionner la géométrie résidente et intégrer le chargement 
 section: Manuel
 parent: overview
 order: 40
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Lire un fichier {#read}
@@ -48,10 +48,18 @@ des pages pour plusieurs positions successives de caméra.
 
 1. Créer un `MemoryPageIoBackend`, `FilePageIoBackend` ou `MappedFilePageIoBackend`.
 2. Appeler `AsyncPageLoader::initialize(backend, asset)` avec les métadonnées.
-3. Lancer le worker avec `startWorker()`, ou appeler `pumpOne()` pour avancer de façon synchrone.
+3. Confier le décodage à l’`IPageExecutor` de l’hôte avec `startWorker(executor)` ou
+   `startWorkers(executor, n)`, lancer les threads du chargeur avec `startWorker()` ou
+   `startWorkers(n)`, ou appeler `pumpOne()` pour avancer de façon synchrone.
 4. Ajouter des `PageLoadRequest` pour les identifiants demandés. Les priorités les plus hautes passent d’abord.
 5. Appeler `applyCompletions(streamer, asset, frameIndex)` côté application.
 6. Appliquer les évictions prévues au stockage et à la résidence de l’application, puis arrêter le worker avant destruction.
+
+Avec un exécuteur, le chargeur ne possède aucun thread : `post` reçoit au plus
+`n` coureurs à la fois ; chacun décode une page, puis se remet à l’exécuteur tant
+que des demandes attendent. `stopWorker()` attend les coureurs déjà confiés et
+les threads du chargeur. Les demandes en attente restent dans la file :
+`pumpOne()` ou un nouveau démarrage les prend.
 
 Les demandes en attente et en cours sont dédupliquées. `cancelPending` retire
 celles qui n’ont pas commencé. Employer `pollCompletions` si l’hôte doit
