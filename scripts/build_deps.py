@@ -4,7 +4,7 @@
 CySkalyr's install prefixes (../CySkalyr/build/install, install-shared, install-linux...) hold
 Release libraries. That is enough everywhere except where the compiler refuses to mix them with
 the build being made: MSVC in Debug (debug CRT, iterator debug level) and MSVC with ASan
-(annotated containers); and Android while CySokl's own Android prefix predates 0.2. For those,
+(annotated containers); and Android while CySokl's own Android prefix predates 0.3. For those,
 this script builds both libraries from the LAST COMMIT of the sibling checkouts (git archive HEAD,
 never their working tree, which may hold work in progress), out of tree, into
 build/deps/<variant>/ of THIS repository, and prints the prefix to pass as
@@ -122,11 +122,11 @@ def installed_version(config_version_file: Path) -> tuple[int, ...] | None:
 
 
 def android_needs_own_deps(abi: str = "arm64-v8a", cyngine_root: Path | None = None) -> bool:
-    """True while the sibling CySokl Android prefix is older than the 0.2 CySkalyr 0.10 requires."""
+    """True while the sibling CySokl Android prefix is older than the 0.3 CySkalyr 0.11 requires."""
     root = (cyngine_root or ROOT.parent).resolve()
     version = installed_version(root / "CySokl" / "build" / f"install-android-{abi}" / "lib" / "cmake" / "CySokl" /
                                 "CySoklConfigVersion.cmake")
-    return version is None or version[:2] < (0, 2)
+    return version is None or version[:2] < (0, 3)
 
 
 def needs_own_deps(config: str, asan: bool) -> bool:

@@ -1,6 +1,8 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.5.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.6.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.6.0**: it requires CySkalyr 0.11 and CySokl 0.3 (instead of 0.10 and 0.2), with the same results; optional CyInsightLib tracing (`CYPRISME_TRACE`, OFF by default). No API change; the format stays 2.0.
 
 **What changed in 0.5.0**: the deprecated `refitMeshletBounds` overload that took a `CpuBackend` is removed (call it without one: CySkalyr chooses the instruction set). It requires CySkalyr 0.10 instead of 0.8, with the same results. Nothing else changes; the format stays 2.0.
 
@@ -15,15 +17,15 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.5.0** (`.
 ## 1. Installed Package Location & CMake Integration
 
 - **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`, plus
-  the prefixes of **CySkalyr 0.10** and **CySokl 0.2**: `CyprismeConfig.cmake` calls
-  `find_dependency(CySkalyr 0.10)`. Use the flavour (static or shared) Cyprisme was built with.
+  the prefixes of **CySkalyr 0.11** and **CySokl 0.3**: `CyprismeConfig.cmake` calls
+  `find_dependency(CySkalyr 0.11)`. Use the flavour (static or shared) Cyprisme was built with.
 - **MSVC configurations**: install `Release` (`Cyprisme*.lib`) and `Debug` (`Cyprisme*d.lib`) separately when consumers need both `/MD` and `/MDd`.
 
 ```cmake
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme 0.5 CONFIG REQUIRED)
+find_package(Cyprisme 0.6 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)

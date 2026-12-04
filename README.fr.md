@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Licence de la bibliothèque</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.5.0</strong></a><br><strong>Distribution des sources</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.fr.md"><strong>0.6.0</strong></a><br><strong>Distribution des sources</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Télécharger les sources</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -25,7 +25,7 @@ de rendu, de moteurs et d’outils. Préparer des fichiers compressés depuis de
 maillages triangulés, charger les LOD des meshlets à la demande et extraire la
 géométrie pour le rendu, les collisions et la visibilité.
 
-> **0.5.0 · Distribution des sources**
+> **0.6.0 · Distribution des sources**
 >
 > Les fichiers actuels utilisent le format `.cyprisme` 2.0 (centimètres, +Z vers le haut) ;
 > les fichiers au format 1.x doivent être préparés de nouveau depuis leur source. Consulter les
@@ -75,8 +75,8 @@ portables utilisent Ninja. Les configurations CI couvrent Windows, Linux et macO
 Un script Android ARM64 est fourni ; ARM64EC n’est pas pris en charge. Ces
 configurations ne garantissent pas tous les compilateurs ou appareils.
 
-Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.10** (maths) et
-**CySokl 0.2** (fondations), trouvées comme paquets CMake installés. Sans
+Cyprisme repose sur deux bibliothèques Cyngine : **CySkalyr 0.11** (maths) et
+**CySokl 0.3** (fondations), trouvées comme paquets CMake installés. Sans
 `CMAKE_PREFIX_PATH`, la compilation utilise les préfixes d’installation des
 dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`, `build/install-linux`,
 leurs variantes `-shared` avec `CYPRISME_CYSKALYR_SHARED=ON`). Ces préfixes
@@ -129,7 +129,7 @@ et scalar. Consulter les [instructions de validation](docs/Validation.md).
 ### Intégration CMake
 
 ```cmake
-find_package(Cyprisme 0.5 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.6 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
@@ -166,8 +166,8 @@ Conserver les textes complets lors de la redistribution des composants.
 
 | Bibliothèque · source | Licence · conditions | Utilisation / périmètre |
 | --- | --- | --- |
-| CySkalyr 0.10 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
-| CySokl 0.2 | MIT | Bibliothèque de fondations de CySkalyr (paquet installé, non incluse). |
+| CySkalyr 0.11 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots (paquet installé, non inclus). |
+| CySokl 0.3 | MIT | Bibliothèque de fondations de CySkalyr (paquet installé, non incluse). |
 | [CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Runtime partagé de traçage optionnel ; en-têtes seuls en mode OFF. |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Codecs du runtime et algorithmes de géométrie hors ligne. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Import glTF/GLB et export GLB optionnels. |

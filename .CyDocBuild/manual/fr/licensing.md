@@ -5,7 +5,7 @@ description: Retrouver les textes de licence du logiciel et des dépendances.
 section: Référence
 parent: overview
 order: 100
-sourceRevision: 5
+sourceRevision: 6
 ---
 
 ## Licence de Cyprisme {#application}
@@ -18,8 +18,8 @@ installé. Ce texte définit les autorisations et l’absence de garantie.
 
 | Composant | Licence | Utilisation |
 | --- | --- | --- |
-| CySkalyr 0.10 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots ; paquet installé. |
-| CySokl 0.2 | MIT | Bibliothèque de fondations de CySkalyr ; paquet installé. |
+| CySkalyr 0.11 | MIT | Mathématiques, repères, coordonnées des grands mondes et kernels par lots ; paquet installé. |
+| CySokl 0.3 | MIT | Bibliothèque de fondations de CySkalyr ; paquet installé. |
 | CyInsightLib 0.1.0 | MIT | SDK de traçage ; runtime partagé seulement avec `CYPRISME_TRACE=ON`. |
 | meshoptimizer 1.3 | MIT | Codecs du runtime et algorithmes de géométrie hors ligne. |
 | cgltf 1.15 | MIT | Importeur glTF/GLB et exporteur de diagnostic GLB optionnels. |

@@ -39,7 +39,9 @@ int main() {
                 unsigned{cysokl::linkedVersion().minor}, unsigned{cysokl::linkedVersion().patch});
 
     CYPRISME_CHECK(linked == cyskalyr::kCySkalyrVersion);
-    CYPRISME_CHECK(cyskalyr::kCySkalyrVersion.major == 0 && cyskalyr::kCySkalyrVersion.minor == 10);
+    // At least the versions Cyprisme requires (CMake already refuses older ones).
+    CYPRISME_CHECK(cyskalyr::kCySkalyrVersion.major == 0 && cyskalyr::kCySkalyrVersion.minor >= 11);
+    CYPRISME_CHECK(cysokl::kCySoklVersion.major == 0 && cysokl::kCySoklVersion.minor >= 3);
     // One CySokl per process: the one CySkalyr was built against is the one linked here.
     CYPRISME_CHECK(cyskalyr::builtAgainstCySoklVersion() == cysokl::linkedVersion());
     CYPRISME_CHECK(cysokl::linkedVersion() == cysokl::kCySoklVersion);

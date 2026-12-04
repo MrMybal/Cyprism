@@ -1,7 +1,13 @@
 # Historique des versions de Cyprisme
 
-## À paraître
+## 0.6.0 (pas encore publiée)
 
+Dernières dépendances Cyngine et traçage optionnel (format `.cyprisme` 2.0, inchangé). Pas de
+changement d’API ; les empreintes sont les mêmes sous Windows, Linux et Android ARM64.
+
+- **CMake :** `find_package(Cyprisme 0.6)` ; exige CySkalyr 0.11 et CySokl 0.3 (la 0.5.0
+  exigeait 0.10 et 0.2). CySkalyr 0.11 donne les mêmes bits que la 0.10 pour toutes les
+  fonctions exactes.
 - Instrumentation CyInsightLib optionnelle (`CYPRISME_TRACE`) : durées des
   opérations, métriques de streaming et diagnostics dans la session commune de l’hôte.
 - La CLI, les exemples et les outils de mesure peuvent écrire des captures

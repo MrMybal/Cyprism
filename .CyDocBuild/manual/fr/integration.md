@@ -5,7 +5,7 @@ description: Choisir les cibles et installer un paquet déplaçable pour une aut
 section: Manuel
 parent: overview
 order: 20
-sourceRevision: 6
+sourceRevision: 8
 ---
 
 ## Choisir une cible {#targets}
@@ -42,11 +42,11 @@ cmake --install build/default --config Release --prefix build/install
 ```
 
 Configurer le consommateur avec, dans `CMAKE_PREFIX_PATH`, les préfixes
-d’installation absolus de Cyprisme, CySkalyr 0.10 et CySokl 0.2, dans la
+d’installation absolus de Cyprisme, CySkalyr 0.11 et CySokl 0.3, dans la
 variante (statique ou partagée) utilisée pour compiler Cyprisme, puis :
 
 ```cmake
-find_package(Cyprisme 0.5 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.6 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 

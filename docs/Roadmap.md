@@ -26,13 +26,18 @@
 
 ## Completed Milestones (v0.4.0) — move to CySkalyr
 
-- [x] **CySkalyr 0.10 / CySokl 0.2**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
+- [x] **CySkalyr 0.11 / CySokl 0.3**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
 - [x] **Cyngine's frame and unit**: +X forward, +Y right, +Z up, left-handed, centimetres; glTF converted once at import (`cyskalyr::kGltfFrame`).
 - [x] **`.cyprisme` format 2.0**: files of format 1.x are refused with `UnsupportedVersion` (re-cook them from their source).
 - [x] **CySkalyr types in the public API**: `cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`; Cyprisme's own `cyprisme/math/` headers are removed.
 - [x] **Refit on CySkalyr's batch kernel** (`boundsOfPointRanges`), with an overload of `refitMeshletBounds` without `CpuBackend`; the former one is deprecated.
 - [x] **Same results everywhere**: the result fingerprints are identical on Windows, Linux (GCC, Clang, ASan) and Android ARM64 (Quest 3).
 - [x] **Seam-welding keys on CySkalyr 0.7's `roundToI64`**: `extractCollisionSource` faster than before the move (x86-64 and ARM64).
+
+## Completed Milestones (v0.6.0)
+
+- [x] **Latest Cyngine dependencies**: CySkalyr 0.11 and CySokl 0.3, same results.
+- [x] **Optional tracing**: CyInsightLib instrumentation (`CYPRISME_TRACE`).
 
 ## Completed Milestones (v0.5.0)
 
