@@ -1,6 +1,6 @@
 #pragma once
 
-#include <CyInsightLib/Macros.hpp>
+#include "CyprismeInsight.h"
 
 // Metadata is static and belongs to Cyprisme. Libraries only emit events;
 // the executable owns the CyInsightLib session and capture destination.

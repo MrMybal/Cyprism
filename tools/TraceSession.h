@@ -1,6 +1,7 @@
 #pragma once
 
-#include <CyInsightLib/Macros.hpp>
+#include "CyprismeInsight.h"
+#include <cstdint>
 #if CYINSIGHTLIB_ENABLED
 #include <CyInsightLib/CyInsight.hpp>
 #include <cstdio>

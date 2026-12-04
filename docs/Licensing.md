@@ -2,7 +2,7 @@
 
 **Cyprisme** is licensed under the **MIT License** (Copyright © 2026 MrMybal CyberAlien). See [`LICENSE`](../LICENSE).
 
-meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). CySkalyr and CySokl are installed packages. The CyInsightLib SDK is reused from a parent target or installed package when available; otherwise CMake retrieves the private GitHub repository at revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`, even for trace-OFF configuration. A populated cache or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permits offline configuration.
+meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). CySkalyr and CySokl are installed packages. The CyInsightLib SDK is needed only with `CYPRISME_TRACE=ON`: it is reused from a parent target or installed package when available; otherwise CMake retrieves the private GitHub repository at revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`. A populated cache or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permits offline traced configuration. Trace-OFF configuration neither searches for nor downloads the SDK.
 
 ## Third-Party Components
 

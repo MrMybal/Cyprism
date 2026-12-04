@@ -85,7 +85,7 @@ To read the manual, extract the complete source ZIP and open
 Keep `DocData/` alongside it. Reading requires no server or Node.js; GitHub's
 file viewer displays HTML source rather than running the reader.
 
-Optional [CyInsightLib tracing](Documentation/Documentation.html#/en/tracing) is controlled by `CYPRISME_TRACE` (OFF by default). The first configure locates an installed SDK or fetches its pinned revision from the private GitHub repository, including in OFF mode. It requires your normal Git access or a cached/local SDK. In an ON build, set `CYPRISME_TRACE_FILE` to capture a CLI command or example. Cyprisme alone is instrumented; CySkalyr, CySokl and third-party code are unchanged.
+Optional [CyInsightLib tracing](Documentation/Documentation.html#/en/tracing) is controlled by `CYPRISME_TRACE` (OFF by default). OFF builds need no SDK and download nothing. An ON configure locates an installed SDK or fetches its pinned revision from the private GitHub repository, which requires your normal Git access or a cached/local SDK. In an ON build, set `CYPRISME_TRACE_FILE` to capture a CLI command or example. Cyprisme alone is instrumented; CySkalyr, CySokl and third-party code are unchanged.
 
 ## Source, build and required libraries
 
@@ -158,7 +158,7 @@ Retain the full license texts when redistributing components.
 | --- | --- | --- |
 | CySkalyr 0.11.1 | MIT | Mathematics, frames, large-world coordinates and batch kernels (installed package, not vendored). |
 | CySokl 0.3.1 | MIT | Foundation library of CySkalyr (installed package, not vendored). |
-| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Optional shared tracing runtime; headers only in OFF builds. |
+| [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Optional shared tracing runtime; not used in OFF builds. |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Runtime codecs and offline geometry algorithms. |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf) | [MIT](third_party/licenses/cgltf.LICENSE.txt) | Optional glTF/GLB import and GLB export. |
 | [CyDoc 0.2.0](https://github.com/MrMybal/CyDoc) | [MIT](Documentation/DocData/licenses/cydoc.LICENSE.txt) | Offline manual reader and documentation generation. |

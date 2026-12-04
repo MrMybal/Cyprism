@@ -5,7 +5,7 @@ description: Capturer les opérations et workers de Cyprisme dans la session com
 section: Manuel
 parent: overview
 order: 85
-sourceRevision: 2
+sourceRevision: 3
 ---
 
 ## Activer l’instrumentation {#enable}
@@ -19,13 +19,16 @@ cmake -S . -B build/trace -DCMAKE_BUILD_TYPE=Release -DCYPRISME_TRACE=ON -DCYPRI
 cmake --build build/trace --config Release
 ```
 
-CMake réutilise une cible `CyInsightLib::Headers` existante ou un paquet
-CyInsightLib 0.1.1 installé. Sinon, il récupère le dépôt GitHub privé à la
-révision `bc844721f2c1be0d037cc506be4f7d0d921329a4`. La première configuration
-nécessite l’accès GitHub via le gestionnaire d’identifiants Git habituel, même
-avec le traçage OFF. Garder les identifiants hors de CMake et des URL. Pour une
-compilation hors ligne, renseigner `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` avec
-une copie des sources à cette révision.
+Avec le traçage OFF, le réglage par défaut, Cyprisme retire les macros avec son
+propre en-tête : CMake ne cherche pas CyInsightLib et ne télécharge rien.
+
+Avec le traçage ON, CMake réutilise une cible `CyInsightLib::Headers` existante
+ou un paquet CyInsightLib 0.1.1 installé. Sinon, il récupère le dépôt GitHub
+privé à la révision `bc844721f2c1be0d037cc506be4f7d0d921329a4`, ce qui nécessite
+l’accès GitHub via le gestionnaire d’identifiants Git habituel. Garder les
+identifiants hors de CMake et des URL. Pour une compilation tracée hors ligne,
+renseigner `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` avec une copie des sources à
+cette révision.
 
 ## Capturer une commande ou un exemple {#capture}
 

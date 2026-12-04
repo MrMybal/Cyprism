@@ -8,7 +8,8 @@ fingerprints are the same.
 - **CMake**: `find_package(Cyprisme 0.6)`; requires CySkalyr 0.11.1 and CySokl 0.3.1 (0.6.0
   accepted 0.11.0 and 0.3.0). CySokl 0.3.1 fixes `String` growth under GCC.
 - **Tracing**: `CYPRISME_TRACE` uses CyInsightLib 0.1.1 (tag `v0.1.1`, commit `bc84472`), from an
-  installed package or fetched from GitHub.
+  installed package or fetched from GitHub. Tracing OFF (the default) no longer searches for
+  CyInsightLib nor downloads it: Cyprisme compiles the macros out with its own header.
 
 ## 0.6.0 (not yet released)
 
