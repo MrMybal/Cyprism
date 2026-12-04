@@ -5,7 +5,7 @@ description: Compiler la bibliothèque et convertir un maillage glTF avec la CLI
 section: Manuel
 parent: overview
 order: 10
-sourceRevision: 6
+sourceRevision: 7
 previous: overview
 next: integration
 ---
@@ -15,7 +15,7 @@ next: integration
 - CMake 3.24 ou ultérieur et un compilateur compatible C++20.
 - Python 3 pour les scripts. Les presets Windows ciblent Visual Studio 2022 x64.
 - Ninja pour les presets `portable`, ou un générateur CMake adapté à la plateforme.
-- **CySkalyr 0.11** et **CySokl 0.3**, installés comme paquets CMake. Sans
+- **CySkalyr 0.11.1** et **CySokl 0.3.1**, installés comme paquets CMake. Sans
   `CMAKE_PREFIX_PATH`, la compilation cherche dans les préfixes d’installation
   des dépôts voisins `CySkalyr/` et `CySokl/` (`build/install`,
   `build/install-linux`, ou leurs variantes `-shared` avec

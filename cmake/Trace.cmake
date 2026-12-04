@@ -2,13 +2,13 @@
 option(CYPRISME_TRACE "Compile CyInsightLib instrumentation into Cyprisme" OFF)
 
 if(NOT TARGET CyInsightLib::Headers)
-    find_package(CyInsightLib 0.1.0 CONFIG QUIET)
+    find_package(CyInsightLib 0.1.1 CONFIG QUIET)
 endif()
 if(NOT TARGET CyInsightLib::Headers)
     include(FetchContent)
     FetchContent_Declare(CyInsightLib
         GIT_REPOSITORY https://github.com/MrMybal/CyInsightLib.git
-        GIT_TAG fc67532b4e4d4a848820e537b594ccb003ef3895
+        GIT_TAG bc844721f2c1be0d037cc506be4f7d0d921329a4 # v0.1.1
         GIT_SUBMODULES "")
     function(cyprisme_provide_cyinsightlib)
         set(BUILD_SHARED_LIBS ON)

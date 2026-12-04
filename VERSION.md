@@ -1,5 +1,15 @@
 # Cyprisme Version History
 
+## 0.6.1 (not yet released)
+
+Dependency patch releases (`.cyprisme` format 2.0, unchanged). No API change; the result
+fingerprints are the same.
+
+- **CMake**: `find_package(Cyprisme 0.6)`; requires CySkalyr 0.11.1 and CySokl 0.3.1 (0.6.0
+  accepted 0.11.0 and 0.3.0). CySokl 0.3.1 fixes `String` growth under GCC.
+- **Tracing**: `CYPRISME_TRACE` uses CyInsightLib 0.1.1 (tag `v0.1.1`, commit `bc84472`), from an
+  installed package or fetched from GitHub.
+
 ## 0.6.0 (not yet released)
 
 Latest Cyngine dependencies and optional tracing (`.cyprisme` format 2.0, unchanged). No API

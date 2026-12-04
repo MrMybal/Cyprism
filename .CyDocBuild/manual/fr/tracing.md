@@ -5,7 +5,7 @@ description: Capturer les opérations et workers de Cyprisme dans la session com
 section: Manuel
 parent: overview
 order: 85
-sourceRevision: 1
+sourceRevision: 2
 ---
 
 ## Activer l’instrumentation {#enable}
@@ -20,8 +20,8 @@ cmake --build build/trace --config Release
 ```
 
 CMake réutilise une cible `CyInsightLib::Headers` existante ou un paquet
-CyInsightLib 0.1.0 installé. Sinon, il récupère le dépôt GitHub privé à la
-révision `fc67532b4e4d4a848820e537b594ccb003ef3895`. La première configuration
+CyInsightLib 0.1.1 installé. Sinon, il récupère le dépôt GitHub privé à la
+révision `bc844721f2c1be0d037cc506be4f7d0d921329a4`. La première configuration
 nécessite l’accès GitHub via le gestionnaire d’identifiants Git habituel, même
 avec le traçage OFF. Garder les identifiants hors de CMake et des URL. Pour une
 compilation hors ligne, renseigner `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` avec

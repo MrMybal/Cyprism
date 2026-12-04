@@ -4,7 +4,7 @@
 
 #define CYPRISME_VERSION_MAJOR 0
 #define CYPRISME_VERSION_MINOR 6
-#define CYPRISME_VERSION_PATCH 0
+#define CYPRISME_VERSION_PATCH 1
 
 // Format 2.0: Cyngine's frame and unit (+X forward, +Y right, +Z up, left-handed, centimetres).
 // Files of format 1.x (metres, +Y up, right-handed) are refused: re-cook them from their source.
@@ -26,7 +26,7 @@ struct VersionInfo {
 }
 
 [[nodiscard]] constexpr const char* versionString() noexcept {
-    return "0.6.0";
+    return "0.6.1";
 }
 
 } // namespace cyprisme

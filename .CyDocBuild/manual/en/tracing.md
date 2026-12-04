@@ -5,7 +5,7 @@ description: Capture Cyprisme operations and workers in the application's shared
 section: Manual
 parent: overview
 order: 85
-revision: 1
+revision: 2
 ---
 
 ## Enable instrumentation {#enable}
@@ -20,8 +20,8 @@ cmake --build build/trace --config Release
 ```
 
 CMake reuses an existing `CyInsightLib::Headers` target or an installed
-CyInsightLib 0.1.0 package. Otherwise it fetches the private GitHub repository at
-revision `fc67532b4e4d4a848820e537b594ccb003ef3895`. The first configuration
+CyInsightLib 0.1.1 package. Otherwise it fetches the private GitHub repository at
+revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`. The first configuration
 requires GitHub access through your normal Git credential manager, even with
 tracing OFF. Keep credentials outside CMake and URLs. For offline source builds,
 set `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` to a checkout of that revision.

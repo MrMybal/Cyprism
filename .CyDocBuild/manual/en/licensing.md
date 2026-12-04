@@ -5,7 +5,7 @@ description: Locate the application and dependency license texts.
 section: Reference
 parent: overview
 order: 100
-revision: 6
+revision: 7
 ---
 
 ## Cyprisme license {#application}
@@ -18,9 +18,9 @@ package. The permission and warranty terms are defined by that text.
 
 | Component | License | Use |
 | --- | --- | --- |
-| CySkalyr 0.11 | MIT | Mathematics, frames, large-world coordinates and batch kernels; installed package. |
-| CySokl 0.3 | MIT | Foundation library of CySkalyr; installed package. |
-| CyInsightLib 0.1.0 | MIT | Tracing SDK; shared runtime only with `CYPRISME_TRACE=ON`. |
+| CySkalyr 0.11.1 | MIT | Mathematics, frames, large-world coordinates and batch kernels; installed package. |
+| CySokl 0.3.1 | MIT | Foundation library of CySkalyr; installed package. |
+| CyInsightLib 0.1.1 | MIT | Tracing SDK; shared runtime only with `CYPRISME_TRACE=ON`. |
 | meshoptimizer 1.3 | MIT | Runtime codecs and offline geometry algorithms. |
 | cgltf 1.15 | MIT | Optional glTF/GLB importer and GLB debug exporter. |
 

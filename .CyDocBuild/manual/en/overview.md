@@ -4,13 +4,13 @@ title: Cyprisme
 description: Prepare, stream and reuse 3D geometry with the C++20 library.
 section: Manual
 order: 0
-revision: 8
+revision: 9
 next: quickstart
 ---
 
 ## What Cyprisme provides {#purpose}
 
-Cyprisme 0.6.0 is an MIT-licensed C++20 geometry library for engine, renderer and
+Cyprisme 0.6.1 is an MIT-licensed C++20 geometry library for engine, renderer and
 tool developers. Its offline cooker turns triangle meshes into compressed
 `.cyprisme` assets. The runtime selects meshlet LODs, streams pages and extracts
 geometry for rendering, collision and visibility consumers.
@@ -43,14 +43,14 @@ come from CySkalyr, whose types (`cyskalyr::Vec3`, `Aabb`, `Sphere`, `Frustum`,
 
 ## Versions and scope {#versions}
 
-The library version is **0.6.0**; files use format **2.0**, in Cyngine's frame
+The library version is **0.6.1**; files use format **2.0**, in Cyngine's frame
 (+X forward, +Y right, +Z up, left-handed) and in centimetres. Files of format
 1.x (metres, +Y up) are refused: cook them again from their source. The manual
 uses **CyDoc 0.2.0** and can be read directly from `Documentation.html`,
 including search and both languages.
 
 Build from source with CMake and a C++20 compiler, against installed
-**CySkalyr 0.11** and **CySokl 0.3** packages. Windows, Linux and Android ARM64
+**CySkalyr 0.11.1** and **CySokl 0.3.1** packages. Windows, Linux and Android ARM64
 are built and tested; macOS has a CI definition but has not been built with
 CySkalyr. These configurations do not provide a guarantee for every compiler,
 CPU or device. See the [build requirements](doc:quickstart#requirements) and

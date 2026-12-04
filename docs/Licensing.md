@@ -2,7 +2,7 @@
 
 **Cyprisme** is licensed under the **MIT License** (Copyright © 2026 MrMybal CyberAlien). See [`LICENSE`](../LICENSE).
 
-meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). CySkalyr and CySokl are installed packages. The CyInsightLib SDK is reused from a parent target or installed package when available; otherwise CMake retrieves the private GitHub repository at revision `fc67532b4e4d4a848820e537b594ccb003ef3895`, even for trace-OFF configuration. A populated cache or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permits offline configuration.
+meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, with checksums recorded in [`third_party/manifest.json`](../third_party/manifest.json). CySkalyr and CySokl are installed packages. The CyInsightLib SDK is reused from a parent target or installed package when available; otherwise CMake retrieves the private GitHub repository at revision `bc844721f2c1be0d037cc506be4f7d0d921329a4`, even for trace-OFF configuration. A populated cache or `FETCHCONTENT_SOURCE_DIR_CYINSIGHTLIB` permits offline configuration.
 
 ## Third-Party Components
 
@@ -13,16 +13,16 @@ meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, w
 
 ## Cyngine Libraries
 
-Cyprisme links two Cyngine libraries, by the same author and under the same **MIT License**. They are not vendored: they are found as installed CMake packages (`find_package(CySkalyr 0.11)`, which finds CySokl in turn).
+Cyprisme links two Cyngine libraries, by the same author and under the same **MIT License**. They are not vendored: they are found as installed CMake packages (`find_package(CySkalyr 0.11.1)`, which finds CySokl in turn).
 
 | Component | Version | License | Used By |
 | --- | --- | --- | --- |
-| CySkalyr | 0.11 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
-| CySokl | 0.3 | MIT | Foundation library of CySkalyr (assertions, hashing, CPU features). |
+| CySkalyr | 0.11.1 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
+| CySokl | 0.3.1 | MIT | Foundation library of CySkalyr (assertions, hashing, CPU features). |
 
 ## Tracing Component
 
-[CyInsightLib 0.1.0](https://github.com/MrMybal/CyInsightLib) uses the
+[CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) uses the
 [MIT license](../third_party/licenses/CyInsightLib.LICENSE.txt). Its shared runtime
 is linked only with `CYPRISME_TRACE=ON`; OFF compiles the macros out and has no
 runtime dependency. Only Cyprisme's implementations are instrumented. Preserve
