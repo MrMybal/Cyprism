@@ -13,11 +13,11 @@ meshoptimizer and cgltf are pinned and vendored offline inside `third_party/`, w
 
 ## Cyngine Libraries
 
-Cyprisme links two Cyngine libraries, by the same author and under the same **MIT License**. They are not vendored: they are found as installed CMake packages (`find_package(CySkalyr 0.11.1)`, which finds CySokl in turn).
+Cyprisme links two Cyngine libraries, by the same author and under the same **MIT License**. They are not vendored: they are found as installed CMake packages (`find_package(CySkalyr 0.12.0)`, which finds CySokl in turn).
 
 | Component | Version | License | Used By |
 | --- | --- | --- | --- |
-| CySkalyr | 0.11.1 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
+| CySkalyr | 0.12.0 | MIT | Every target (`PUBLIC` dependency of `Cyprisme::Runtime`): mathematics, frames, large-world coordinates, batch kernels. |
 | CySokl | 0.3.1 | MIT | Foundation library of CySkalyr (assertions, hashing, CPU features). |
 
 ## Tracing Component

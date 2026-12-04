@@ -152,8 +152,8 @@ Nothing else; no dynamic loading.
 
 | Library | Version | Revision validated | Needed |
 |---|---|---|---|
-| CySkalyr | 0.11.1 or later (`find_package(CySkalyr 0.11.1)`) | `24ba251` (0.11.1) | always (types in the public headers) |
-| CySokl | the one CySkalyr was built against, 0.3.1 | `b9a4545` (0.3.1) | always, through CySkalyr |
+| CySkalyr | 0.12.0 or later within 0.x (`find_package(CySkalyr 0.12.0)`) | `a1414a4` (0.12.0) | always (types in the public headers) |
+| CySokl | the one CySkalyr was built against, 0.3.1 | `a2a6c2d` (0.3.1) | always, through CySkalyr |
 | CyInsightLib | 0.1.1 | `bc84472` (0.1.1) | only when `CYPRISME_TRACE_ENABLED` is 1, as one shared runtime for the whole process |
 
 Cyngine module: `Meshes`, depending on `Foundation` (CySokl), `Math` (CySkalyr) and `Tasks` (the

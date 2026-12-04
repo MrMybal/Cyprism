@@ -12,7 +12,7 @@
     </td>
     <td width="300" align="right" valign="top">
       <p><sub>Library license</sub><br><a href="LICENSE"><strong>MIT</strong></a></p>
-      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.7.0</strong></a><br><strong>Source distribution</strong></p>
+      <p><sub>Version</sub><br><a href="VERSION.md"><strong>0.8.0</strong></a><br><strong>Source distribution</strong></p>
       <p><a href="https://github.com/MrMybal/Cyprism/archive/refs/heads/main.zip"><strong>Download source</strong></a><br><sub>CMake · C++20</sub></p>
     </td>
   </tr>
@@ -24,7 +24,7 @@ A standalone C++20 geometry library for renderer, engine and tool developers.
 Cook triangle meshes into compressed assets, stream meshlet LODs and extract
 geometry for rendering, collision and visibility consumers.
 
-> **0.7.0 · Source distribution**
+> **0.8.0 · Source distribution**
 >
 > Current assets use `.cyprisme` format 2.0 (centimetres, +Z up); files of format 1.x must be
 > re-cooked from their source. Read the [version notes and documented
@@ -70,7 +70,7 @@ presets use Ninja. CI configurations cover Windows, Linux and macOS. An Android
 ARM64 helper is supplied; ARM64EC is unsupported. These configurations do not
 guarantee every compiler or device.
 
-Cyprisme is built on two Cyngine libraries: **CySkalyr 0.11.1** (maths) and
+Cyprisme is built on two Cyngine libraries: **CySkalyr 0.12.0** (maths) and
 **CySokl 0.3.1** (foundation), found as installed CMake packages. Without
 `CMAKE_PREFIX_PATH`, the build uses the install prefixes of sibling `CySkalyr/`
 and `CySokl/` checkouts (`build/install`, `build/install-linux`, their `-shared`
@@ -120,7 +120,7 @@ variants. See [validation instructions](docs/Validation.md).
 ### CMake integration
 
 ```cmake
-find_package(Cyprisme 0.7 CONFIG REQUIRED COMPONENTS Runtime)
+find_package(Cyprisme 0.8 CONFIG REQUIRED COMPONENTS Runtime)
 target_link_libraries(MyApplication PRIVATE Cyprisme::Runtime)
 ```
 
@@ -156,7 +156,7 @@ Retain the full license texts when redistributing components.
 
 | Library · source | License · terms | Use / scope |
 | --- | --- | --- |
-| CySkalyr 0.11.1 | MIT | Mathematics, frames, large-world coordinates and batch kernels (installed package, not vendored). |
+| CySkalyr 0.12.0 | MIT | Mathematics, frames, large-world coordinates and batch kernels (installed package, not vendored). |
 | CySokl 0.3.1 | MIT | Foundation library of CySkalyr (installed package, not vendored). |
 | [CyInsightLib 0.1.1](https://github.com/MrMybal/CyInsightLib) | [MIT](third_party/licenses/CyInsightLib.LICENSE.txt) | Optional shared tracing runtime; not used in OFF builds. |
 | [meshoptimizer 1.3](https://github.com/zeux/meshoptimizer) | [MIT](third_party/licenses/meshoptimizer.LICENSE.md) | Runtime codecs and offline geometry algorithms. |

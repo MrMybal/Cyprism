@@ -1,6 +1,8 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.7.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.8.0**: it requires CySkalyr 0.12.0 (shared library SOVERSION 0.12), still with CySokl 0.3.1. No API change, the format stays 2.0 and every result is the same: CySkalyr 0.12 gives the same bits as 0.11.1.
 
 **What changed in 0.7.0**: the host's task system runs the cook and the page decoding. `ICookJobs` (`<cyprisme/cook/CookJobs.h>`), passed in `CookSettings::jobs` (and `WriteOptions::jobs`), runs every parallel loop of a cook: no thread is created then; without it a cook creates one `CookThreadPool` for its duration. `IPageExecutor` with `AsyncPageLoader::startWorker(executor)` / `startWorkers(executor, n)` decodes pages on the host's executor without any thread. **`stopWorker()` now leaves pending requests queued** (it decoded them all before): `pumpOne()` or a new start finishes them. Same cooked bytes, format 2.0. Build conditions for engines that compile the sources themselves: `docs/BuildManifest.md`.
 
@@ -19,15 +21,15 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.7.0** (`.
 ## 1. Installed Package Location & CMake Integration
 
 - **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`, plus
-  the prefixes of **CySkalyr 0.11.1** and **CySokl 0.3.1**: `CyprismeConfig.cmake` calls
-  `find_dependency(CySkalyr 0.11.1)`. Use the flavour (static or shared) Cyprisme was built with.
+  the prefixes of **CySkalyr 0.12.0** and **CySokl 0.3.1**: `CyprismeConfig.cmake` calls
+  `find_dependency(CySkalyr 0.12.0)`. Use the flavour (static or shared) Cyprisme was built with.
 - **MSVC configurations**: install `Release` (`Cyprisme*.lib`) and `Debug` (`Cyprisme*d.lib`) separately when consumers need both `/MD` and `/MDd`.
 
 ```cmake
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme 0.7 CONFIG REQUIRED)
+find_package(Cyprisme 0.8 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)

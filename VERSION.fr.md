@@ -1,5 +1,15 @@
 # Historique des versions de Cyprisme
 
+## 0.8.0 (pas encore publiée)
+
+Passage à CySkalyr 0.12.0 (format `.cyprisme` 2.0, inchangé). Pas de changement d’API ; les
+octets cuits et les empreintes sont les mêmes.
+
+- **CMake :** `find_package(Cyprisme 0.8)` ; exige CySkalyr 0.12.0 (la 0.7.0 exigeait 0.11.1), dont
+  la bibliothèque partagée a le SOVERSION 0.12, avec CySokl 0.3.1 comme avant. CySkalyr 0.12 donne
+  les mêmes bits que 0.11.1 pour chaque fonction ; ses nouveaux types (`Vec3A`, `Vec3Wide`) ne
+  sont pas encore utilisés.
+
 ## 0.7.0 (pas encore publiée)
 
 Intégration à Cyngine : le système de tâches de l’hôte et les conditions de construction du

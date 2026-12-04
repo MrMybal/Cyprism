@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Cyprisme VERSION 0.7.0 LANGUAGES CXX)
+project(Cyprisme VERSION 0.8.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC needs a separate Cyprisme ABI/dispatch implementation")
@@ -108,7 +108,7 @@ if(CYPRISME_CYSKALYR_PREFIX OR (NOT CySkalyr_DIR AND NOT _cyp_prefix_path_lower 
         endif()
     endforeach()
 endif()
-find_package(CySkalyr 0.11.1 CONFIG REQUIRED)
+find_package(CySkalyr 0.12.0 CONFIG REQUIRED)
 get_target_property(_cyp_cyskalyr_type CySkalyr::CySkalyr TYPE)
 if(CYPRISME_CYSKALYR_SHARED AND NOT _cyp_cyskalyr_type STREQUAL "SHARED_LIBRARY")
     message(FATAL_ERROR "CYPRISME_CYSKALYR_SHARED is ON but ${CySkalyr_DIR} holds a ${_cyp_cyskalyr_type} "
