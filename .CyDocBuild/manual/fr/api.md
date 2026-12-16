@@ -63,6 +63,9 @@ demandées et les pages décodées. L’inspection d’en-tête renvoie les mét
 du répertoire. Le backend d’E/S mémoire asynchrone emprunte au contraire les
 octets fournis ; consulter les [durées de vie du streaming](doc:streaming#ownership).
 
+Un nom de fichier est en UTF-8 sur toutes les plateformes, Windows compris, pour les
+lecteurs, les écrivains, les backends de pages et l’exportateur glTF de débogage.
+
 ## Extraction {#extraction}
 
 Inclure `<cyprisme/runtime/GeometryExtract.h>` :
@@ -109,6 +112,12 @@ ou une erreur ; vérifier sa conversion booléenne avant d’accéder à `value(
 code affichable. Les erreurs courantes incluent `InvalidArgument`, `EmptyInput`,
 `IoError`, `CorruptData`, `ChecksumMismatch` et `UnsupportedVersion` (un fichier
 au format 1.x, à préparer de nouveau).
+
+Un fichier endommagé ou hostile finit en `CorruptData`, même sans contrôle de l’empreinte du
+contenu : aucun compte lu dans un fichier ne dimensionne quoi que ce soit avant d’être comparé
+aux octets qui restent dans sa section, une page ne peut annoncer plus de sommets que ses
+meshlets n’en adressent (256 chacun), et chaque référence de sommet et chaque coin de triangle
+des meshlets est vérifié après le décodage d’une page.
 
 Ces repères couvrent les points d’entrée usuels. Les en-têtes installés font
 référence pour toutes les déclarations publiques et leurs arguments par défaut.

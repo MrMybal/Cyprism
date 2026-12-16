@@ -8,7 +8,7 @@ set_and_check(Cyprisme_SHADERS_DIR "@PACKAGE_CMAKE_INSTALL_DATADIR@/Cyprisme/sha
 include(CMakeFindDependencyMacro)
 # Cyprisme is built on CySkalyr, which finds CySokl itself: both install prefixes must be on
 # CMAKE_PREFIX_PATH, in the flavour (static / shared) Cyprisme was built with.
-find_dependency(CySkalyr 0.12.0 CONFIG)
+find_dependency(CySkalyr 0.12.1 CONFIG)
 set(Cyprisme_TRACE_ENABLED @CYPRISME_TRACE@)
 if(Cyprisme_TRACE_ENABLED)
     find_dependency(CyInsightLib 0.1.1 CONFIG)

@@ -61,6 +61,9 @@ and decoded pages. Header inspection returns directory metadata. The async
 memory I/O backend instead borrows its input bytes; see
 [streaming ownership](doc:streaming#ownership).
 
+A file name is UTF-8 on every platform, Windows included, for the readers, the writers,
+the page backends and the glTF debug exporter.
+
 ## Extraction {#extraction}
 
 Include `<cyprisme/runtime/GeometryExtract.h>`:
@@ -106,6 +109,11 @@ moves a successful value. `statusCodeName` provides a printable code name.
 Common failures include `InvalidArgument`, `EmptyInput`, `IoError`,
 `CorruptData`, `ChecksumMismatch` and `UnsupportedVersion` (a file of format
 1.x, to be cooked again).
+
+A damaged or hostile file ends in `CorruptData`, even with the content hash not checked:
+no count read from a file sizes anything before it is compared with the bytes left in its
+section, a page cannot claim more vertices than its meshlets address (256 each), and every
+meshlet vertex reference and triangle corner is checked after a page is decoded.
 
 This map covers common entry points. Installed headers are the reference for
 complete public declarations and default arguments.

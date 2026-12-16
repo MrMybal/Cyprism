@@ -335,11 +335,70 @@ void testParallelTangentsAreBitIdentical() {
     }
 }
 
+// file names are UTF-8. Under Windows the streams and CreateFileA read them in the code
+// page of the machine, and a file under a name with an accent or a non-Latin letter was not found.
+void testFileNamesAreUtf8() {
+    const auto sphere = cyprisme::testutil::makeUvSphere(16, 20, 150.0f);
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 4u * 1024u;
+    auto cookRes = cyprisme::cookMesh(sphere, settings);
+    CYPRISME_CHECK(cookRes.hasValue());
+    if (!cookRes) return;
+
+    // "cyprisme_été_日本.cyprisme"
+    const std::filesystem::path tmpPath = std::filesystem::temp_directory_path() /
+                                          std::filesystem::path(u8"cyprisme_\u00e9t\u00e9_\u65e5\u672c.cyprisme");
+    const std::u8string u8 = tmpPath.u8string();
+    const std::string name(reinterpret_cast<const char*>(u8.data()), u8.size());
+    std::error_code ec;
+    std::filesystem::remove(tmpPath, ec);
+
+    const auto writeSt = cyprisme::writeCyprismeToFile(cookRes.value().asset, name);
+    CYPRISME_CHECK(writeSt.isOk());
+    // Under the name that was asked for, not under its bytes read in another code page.
+    CYPRISME_CHECK(std::filesystem::exists(tmpPath));
+
+    cyprisme::ReadOptions rootOnly{};
+    rootOnly.loadAllPages = false;
+    rootOnly.loadRootPageOnly = true;
+    auto assetRes = cyprisme::readCyprismeFromFile(name, rootOnly);
+    CYPRISME_CHECK(assetRes.hasValue());
+    if (assetRes) {
+        auto asset = assetRes.takeValue();
+        CYPRISME_CHECK(asset.pageTable.size() >= 2u);
+        const auto pageRes = cyprisme::readCyprismePageFromFile(name, asset, 1u);
+        CYPRISME_CHECK(pageRes.hasValue());
+        CYPRISME_CHECK(pageRes && !pageRes.value().meshlets.empty());
+
+        // Both file backends, one page each, pumped on this thread.
+        auto fileBackend = cyprisme::FilePageIoBackend::create(name);
+        CYPRISME_CHECK(fileBackend.hasValue());
+        if (fileBackend) {
+            cyprisme::PageStreamer streamer;
+            streamer.configure(asset, {16ull * 1024ull * 1024ull, 8u});
+            cyprisme::AsyncPageLoader loader;
+            loader.initialize(fileBackend.value(), asset);
+            CYPRISME_CHECK(loader.enqueue({1u, 10u, false}));
+            CYPRISME_CHECK(loader.pumpOne());
+            CYPRISME_CHECK(loader.applyCompletions(streamer, asset, 1u) == 1u);
+            CYPRISME_CHECK(streamer.isPageResident(1u));
+        }
+        auto mapped = cyprisme::MappedFilePageIoBackend::create(name);
+        CYPRISME_CHECK(mapped.hasValue());
+        if (mapped) {
+            CYPRISME_CHECK(!mapped.value()->mappedBytes().empty());
+        }
+    }
+    std::filesystem::remove(tmpPath, ec);
+}
+
 int main() {
     testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
     testDeterministicParallelBatchCooking();
     testZeroCopyPageDecodeAndStreaming();
+    testFileNamesAreUtf8();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);

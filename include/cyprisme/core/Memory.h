@@ -40,6 +40,11 @@ using MutableByteSpan = std::span<std::uint8_t>;
     const std::size_t paddedSize = alignUp(size, effectiveAlign);
 #if defined(_MSC_VER) || defined(_WIN32)
     return _aligned_malloc(paddedSize, effectiveAlign);
+#elif defined(__ANDROID__) && __ANDROID_API__ < 28
+    // Bionic has aligned_alloc from API 28 only; posix_memalign is in every version and is
+    // freed by std::free like aligned_alloc.
+    void* block = nullptr;
+    return posix_memalign(&block, effectiveAlign, paddedSize) == 0 ? block : nullptr;
 #else
     return std::aligned_alloc(effectiveAlign, paddedSize);
 #endif

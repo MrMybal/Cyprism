@@ -122,11 +122,11 @@ def installed_version(config_version_file: Path) -> tuple[int, ...] | None:
 
 
 def android_needs_own_deps(abi: str = "arm64-v8a", cyngine_root: Path | None = None) -> bool:
-    """True while the sibling CySokl Android prefix is older than the 0.3.1 CySkalyr 0.12.0 requires."""
+    """True while the sibling CySokl Android prefix is older than the 0.4.0 CySkalyr 0.12.1 requires."""
     root = (cyngine_root or ROOT.parent).resolve()
     version = installed_version(root / "CySokl" / "build" / f"install-android-{abi}" / "lib" / "cmake" / "CySokl" /
                                 "CySoklConfigVersion.cmake")
-    return version is None or version[:3] < (0, 3, 1)
+    return version is None or version[:3] < (0, 4, 0)
 
 
 def needs_own_deps(config: str, asan: bool) -> bool:

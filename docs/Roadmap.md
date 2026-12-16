@@ -26,13 +26,20 @@
 
 ## Completed Milestones (v0.4.0) — move to CySkalyr
 
-- [x] **CySkalyr 0.12.0 / CySokl 0.3.1**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
+- [x] **CySkalyr 0.12.1 / CySokl 0.4.0**: linked through `find_package`, static or shared (`CYPRISME_CYSKALYR_SHARED`); every internal computation goes through CySkalyr's exact functions.
 - [x] **Cyngine's frame and unit**: +X forward, +Y right, +Z up, left-handed, centimetres; glTF converted once at import (`cyskalyr::kGltfFrame`).
 - [x] **`.cyprisme` format 2.0**: files of format 1.x are refused with `UnsupportedVersion` (re-cook them from their source).
 - [x] **CySkalyr types in the public API**: `cyskalyr::Vec3`, `Mat4`, `DMat4`, `DVec3`, `Aabb`, `Sphere`, `Frustum`, `NormalCone`; Cyprisme's own `cyprisme/math/` headers are removed.
 - [x] **Refit on CySkalyr's batch kernel** (`boundsOfPointRanges`), with an overload of `refitMeshletBounds` without `CpuBackend`; the former one is deprecated.
 - [x] **Same results everywhere**: the result fingerprints are identical on Windows, Linux (GCC, Clang, ASan) and Android ARM64 (Quest 3).
 - [x] **Seam-welding keys on CySkalyr 0.7's `roundToI64`**: `extractCollisionSource` faster than before the move (x86-64 and ARM64).
+
+## Completed Milestones (v0.8.1)
+
+- [x] **Bounded reading**: counts checked against their section before any sizing, page counts bounded, meshlet indices checked (`CorruptData`).
+- [x] **UTF-8 file names** on Windows (streams through `std::filesystem::path`, `CreateFileW`).
+- [x] **Android below API 28**: `alignedAlloc` through `posix_memalign`.
+- [x] **CySkalyr 0.12.1 / CySokl 0.4.0**: same results.
 
 ## Completed Milestones (v0.8.0)
 

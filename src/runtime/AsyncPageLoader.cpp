@@ -1,10 +1,12 @@
 #include "detail/Trace.h"
 #include "cyprisme/runtime/AsyncPageLoader.h"
 #include "cyprisme/runtime/Reader.h"
+#include "detail/FilePath.h"
 
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <string>
 #include <thread>
 
 #if defined(_WIN32)
@@ -23,6 +25,26 @@
 #endif
 
 namespace cyprisme {
+
+#if defined(_WIN32)
+namespace {
+
+/// The path, which is UTF-8, as the system takes it. CreateFileA reads it in the code page of the
+/// machine: a folder with an accent or any non-Latin name was not found.
+[[nodiscard]] std::wstring widePath(const std::string& utf8) {
+    if (utf8.empty()) {
+        return {};
+    }
+    const int length = MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    std::wstring wide(length > 0 ? static_cast<std::size_t>(length) : 0u, L'\0');
+    if (length > 0) {
+        MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), length);
+    }
+    return wide;
+}
+
+} // namespace
+#endif
 
 Result<std::shared_ptr<MemoryPageIoBackend>> MemoryPageIoBackend::create(ByteSpan fileBytes) {
     auto hdrRes = inspectCyprismeHeader(fileBytes);
@@ -83,7 +105,7 @@ FilePageIoBackend::FilePageIoBackend(std::unique_ptr<Impl> impl, u64 blobBase) n
 FilePageIoBackend::~FilePageIoBackend() = default;
 
 Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string_view filePath) {
-    std::ifstream file(std::string(filePath), std::ios::binary);
+    std::ifstream file(detail::utf8Path(filePath), std::ios::binary); // UTF-8 name: see utf8Path()
     if (!file) {
         return Result<std::shared_ptr<FilePageIoBackend>>::error(StatusCode::IoError,
                                                                  "Failed to open .cyprisme file");
@@ -128,11 +150,11 @@ Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string
             const std::string pathStr(filePath);
 #if defined(_WIN32)
             impl->fileHandle =
-                CreateFileA(pathStr.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                CreateFileW(widePath(pathStr).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_RANDOM_ACCESS, nullptr);
             if (impl->fileHandle == INVALID_HANDLE_VALUE) {
                 return Result<std::shared_ptr<FilePageIoBackend>>::error(
-                    StatusCode::IoError, "CreateFileA failed for .cyprisme page reads");
+                    StatusCode::IoError, "CreateFileW failed for .cyprisme page reads");
             }
 #else
             impl->fd = open(pathStr.c_str(), O_RDONLY | O_CLOEXEC);
@@ -223,11 +245,11 @@ Result<std::shared_ptr<MappedFilePageIoBackend>> MappedFilePageIoBackend::create
 
 #if defined(_WIN32)
     const std::string pathStr(filePath);
-    impl->fileHandle = CreateFileA(pathStr.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+    impl->fileHandle = CreateFileW(widePath(pathStr).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (impl->fileHandle == INVALID_HANDLE_VALUE) {
         return Result<std::shared_ptr<MappedFilePageIoBackend>>::error(
-            StatusCode::IoError, "CreateFileA failed for memory-mapped .cyprisme file");
+            StatusCode::IoError, "CreateFileW failed for memory-mapped .cyprisme file");
     }
     LARGE_INTEGER liSize{};
     if (!GetFileSizeEx(impl->fileHandle, &liSize) || liSize.QuadPart <= 0) {

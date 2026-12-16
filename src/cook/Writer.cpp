@@ -5,6 +5,7 @@
 #include "cyprisme/core/Version.h"
 #include "cyprisme/runtime/Reader.h"
 #include "detail/BinaryCodec.h"
+#include "detail/FilePath.h"
 #include "detail/MeshoptApi.h"
 
 #include <algorithm>
@@ -590,7 +591,7 @@ Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath
     if (!memRes) {
         return memRes.status();
     }
-    std::ofstream file(std::string(filePath), std::ios::binary | std::ios::trunc);
+    std::ofstream file(detail::utf8Path(filePath), std::ios::binary | std::ios::trunc); // UTF-8 name: see utf8Path()
     if (!file) {
         return Status::error(StatusCode::IoError, "Failed to open output .cyprisme file");
     }

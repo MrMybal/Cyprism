@@ -3,6 +3,7 @@
 #include "cyprisme/core/Hash.h"
 #include "cyprisme/core/Version.h"
 #include "detail/BinaryCodec.h"
+#include "detail/FilePath.h"
 #include "detail/MeshoptApi.h"
 
 #include <bit>
@@ -16,6 +17,14 @@ namespace {
 /// True when [offset, offset + size) lies inside [0, limit) without u64 wrap-around.
 [[nodiscard]] constexpr bool rangeFits(u64 offset, u64 size, u64 limit) noexcept {
     return offset <= limit && size <= limit - offset;
+}
+
+/// A count read from the file, before anything is sized by it. Every element takes at
+/// least one byte of its section, so a count above the bytes left belongs to a damaged file. The
+/// arrays were sized first and the bytes checked while reading: twelve bytes of file could ask
+/// for several gigabytes (4 billion elements) before the first read failed.
+[[nodiscard]] bool countFits(const detail::ByteReader& r, u64 count) noexcept {
+    return count <= r.remaining();
 }
 
 /// Parses and validates the optional DagTraversal section against the already-loaded DAG, so the
@@ -129,11 +138,17 @@ namespace {
         return Status::error(StatusCode::CorruptData, "Truncated proxy header");
     }
     const u32 triCount = indexCount / 3u;
+    if (!countFits(r, vertexCount)) {
+        return Status::error(StatusCode::CorruptData, "Count larger than its section");
+    }
     out.positions.resize(vertexCount);
     for (u32 i = 0; i < vertexCount; ++i) {
         if (!r.readVec3(out.positions[i])) {
             return Status::error(StatusCode::CorruptData, "Truncated proxy positions");
         }
+    }
+    if (!countFits(r, indexCount)) {
+        return Status::error(StatusCode::CorruptData, "Count larger than its section");
     }
     out.indices.resize(indexCount);
     for (u32 i = 0; i < indexCount; ++i) {
@@ -141,11 +156,17 @@ namespace {
             return Status::error(StatusCode::CorruptData, "Truncated proxy indices");
         }
     }
+    if (!countFits(r, triCount)) {
+        return Status::error(StatusCode::CorruptData, "Count larger than its section");
+    }
     out.triangleMaterialIds.resize(triCount);
     for (u32 i = 0; i < triCount; ++i) {
         if (!r.readU16(out.triangleMaterialIds[i])) {
             return Status::error(StatusCode::CorruptData, "Truncated proxy triangleMaterialIds");
         }
+    }
+    if (!countFits(r, triCount)) {
+        return Status::error(StatusCode::CorruptData, "Count larger than its section");
     }
     out.triangleFlags.resize(triCount);
     for (u32 i = 0; i < triCount; ++i) {
@@ -157,6 +178,9 @@ namespace {
     }
     out.uv0.clear();
     if (hasUv0 != 0u) {
+        if (!countFits(r, vertexCount)) {
+            return Status::error(StatusCode::CorruptData, "Count larger than its section");
+        }
         out.uv0.resize(vertexCount);
         for (u32 i = 0; i < vertexCount; ++i) {
             if (!r.readVec2(out.uv0[i])) {
@@ -213,6 +237,14 @@ struct ParsedPageBlob {
     if (meshletBytes > r.remaining() ||
         !r.readSpan(static_cast<std::size_t>(meshletBytes), out.meshletBytes)) {
         return Status::error(StatusCode::CorruptData, "Truncated page meshlets");
+    }
+    // The vertex streams are compressed, their decoded size is not in the blob. A
+    // triangle names its vertices by a byte: a meshlet addresses 256 vertices at most, and the
+    // vertices of a page are those its meshlets use. Counts above that are not a page; they
+    // used to size the decode targets (48 GB of positions for a count of 4 billion).
+    const u64 addressable = static_cast<u64>(L.meshletCount) * 256u;
+    if (L.meshletVertexCount > addressable || L.vertexCount > addressable) {
+        return Status::error(StatusCode::CorruptData, "Page counts exceed what its meshlets address");
     }
     if (!r.readSpan(posEncSize, out.positions)) {
         return Status::error(StatusCode::CorruptData, "Truncated position stream");
@@ -365,6 +397,30 @@ template <typename Elem>
         std::memcpy(t.meshletTriangles.data(), parsed.meshletTriangles.data(),
                     L.meshletTriangleByteCount);
     }
+
+    // The indices themselves. The slices of the meshlets are checked above; what they
+    // hold was not: a vertex reference past the vertices of the page, or a triangle corner past
+    // the vertices of its meshlet, sent every consumer (the CPU extraction, the BLAS builds, the
+    // GPU) reading outside the page. One pass over bytes already in the cache.
+    if (!t.meshletVertices.empty()) {
+        for (u32 i = 0; i < L.meshletVertexCount; ++i) {
+            if (t.meshletVertices[i] >= L.vertexCount) {
+                return Status::error(StatusCode::CorruptData, "Meshlet vertex reference out of bounds");
+            }
+        }
+    }
+    if (!t.meshlets.empty() && !t.meshletTriangles.empty()) {
+        for (u32 i = 0; i < L.meshletCount; ++i) {
+            const auto& m = t.meshlets[i];
+            const u8* corners = t.meshletTriangles.data() + m.triangleOffset;
+            const u32 cornerCount = static_cast<u32>(m.triangleCount) * 3u;
+            for (u32 c = 0; c < cornerCount; ++c) {
+                if (corners[c] >= m.vertexCount) {
+                    return Status::error(StatusCode::CorruptData, "Meshlet triangle corner out of bounds");
+                }
+            }
+        }
+    }
     return Status::ok();
 }
 
@@ -436,7 +492,7 @@ template <typename T>
 }
 
 [[nodiscard]] Result<std::vector<u8>> loadFileBytes(std::string_view filePath) {
-    std::ifstream file(std::string(filePath), std::ios::binary | std::ios::ate);
+    std::ifstream file(detail::utf8Path(filePath), std::ios::binary | std::ios::ate); // UTF-8 name: see utf8Path()
     if (!file) {
         return Result<std::vector<u8>>::error(StatusCode::IoError, "Failed to open file");
     }
@@ -566,6 +622,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         }
         asset.quantization.positionMode = static_cast<PositionQuantizationMode>(posMode);
         asset.quantization.uvUseFloat16 = uvFp16;
+        if (!countFits(r, submeshCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+        }
         asset.submeshes.resize(submeshCount);
         for (u32 i = 0; i < submeshCount; ++i) {
             u32 sf = 0;
@@ -591,6 +650,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
             return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                 "Truncated Materials section");
         }
+        if (!countFits(r, matCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+        }
         asset.materials.resize(matCount);
         for (u32 i = 0; i < matCount; ++i) {
             u32 sf = 0;
@@ -612,6 +674,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         if (!r.readU32(pageCount)) {
             return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                 "Truncated StreamingPageTable");
+        }
+        if (!countFits(r, pageCount)) {
+            return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
         }
         asset.pageTable.resize(pageCount);
         for (u32 i = 0; i < pageCount; ++i) {
@@ -638,12 +703,18 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated DagHierarchy header");
             }
+            if (!countFits(r, groupCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.dagGroups.resize(groupCount);
             for (u32 i = 0; i < groupCount; ++i) {
                 if (!r.readGpuClusterGroup(asset.dagGroups[i])) {
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated DagClusterGroup");
                 }
+            }
+            if (!countFits(r, nodeCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
             }
             asset.dagNodes.resize(nodeCount);
             for (u32 i = 0; i < nodeCount; ++i) {
@@ -700,6 +771,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated SkeletalData header");
             }
+            if (!countFits(r, boneCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.skeletal.bones.resize(boneCount);
             for (u32 i = 0; i < boneCount; ++i) {
                 auto& b = asset.skeletal.bones[i];
@@ -708,6 +782,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated SkeletonBone");
                 }
+            }
+            if (!countFits(r, infoCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
             }
             asset.skeletal.meshletSkinInfos.resize(infoCount);
             for (u32 i = 0; i < infoCount; ++i) {
@@ -718,6 +795,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated MeshletSkinInfo");
                 }
+            }
+            if (!countFits(r, boneListCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
             }
             asset.skeletal.meshletBoneIndices.resize(boneListCount);
             for (u32 i = 0; i < boneListCount; ++i) {
@@ -739,6 +819,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated MorphTargets header");
             }
+            if (!countFits(r, targetCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.morphTargets.resize(targetCount);
             for (u32 i = 0; i < targetCount; ++i) {
                 auto& mt = asset.morphTargets[i];
@@ -747,6 +830,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                     !r.readU32(deltaCount)) {
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated MorphTargetData");
+                }
+                if (!countFits(r, deltaCount)) {
+                    return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
                 }
                 mt.deltas.resize(deltaCount);
                 for (u32 d = 0; d < deltaCount; ++d) {
@@ -780,6 +866,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 !r.readU32(asset.rtMetadata.allowDynamicUpdate) || !r.readU32(groupCount)) {
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated RtMetadata header");
+            }
+            if (!countFits(r, groupCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
             }
             asset.rtMetadata.clusterGroups.resize(groupCount);
             for (u32 i = 0; i < groupCount; ++i) {
@@ -828,6 +917,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated UserChunks section");
             }
+            if (!countFits(r, chunkCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.userChunks.resize(chunkCount);
             for (u32 i = 0; i < chunkCount; ++i) {
                 u32 payloadSize = 0;
@@ -858,6 +950,9 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                                                     "Truncated OpacityMicromaps header");
             }
             asset.ommData.stateMode = stateMode;
+            if (!countFits(r, entryCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.ommData.entries.resize(entryCount);
             for (u32 i = 0; i < entryCount; ++i) {
                 if (!r.readU32(asset.ommData.entries[i].subdivisionLevel) ||
@@ -866,12 +961,18 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                                                         "Truncated OmmEntryDesc");
                 }
             }
+            if (!countFits(r, triIndexCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
+            }
             asset.ommData.triangleOmmIndices.resize(triIndexCount);
             for (u32 i = 0; i < triIndexCount; ++i) {
                 if (!r.readI32(asset.ommData.triangleOmmIndices[i])) {
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Truncated triangleOmmIndices");
                 }
+            }
+            if (!countFits(r, submeshCount)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
             }
             asset.ommData.submeshes.resize(submeshCount);
             for (u32 i = 0; i < submeshCount; ++i) {
@@ -961,7 +1062,7 @@ Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath,
                                                  const CyprismeAsset& asset, u32 pageIndex,
                                                  bool skipShadingAttributes) {
     CYI_SCOPE("Cyprisme.Runtime.ReadPageFile");
-    std::ifstream file(std::string(filePath), std::ios::binary);
+    std::ifstream file(detail::utf8Path(filePath), std::ios::binary); // UTF-8 name: see utf8Path()
     if (!file) {
         return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to open file");
     }

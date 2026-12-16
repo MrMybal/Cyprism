@@ -5,6 +5,7 @@
 #include "cyprisme/runtime/Reader.h"
 
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <limits>
 #include <string>
@@ -196,11 +197,96 @@ void testTestMeshesFaceOutward() {
     }
 }
 
+// a file whose hash was made to agree (or is not checked) is still read with care: a
+// count is compared with the bytes of its section before anything is sized by it, and the
+// indices of the meshlets are checked against what they index.
+void testReaderRefusesHostileCounts() {
+    const auto sphere = cyprisme::testutil::makeUvSphere(20, 24, 500.0f);
+    auto cooked = cyprisme::cookMesh(sphere, cyprisme::CookSettings{});
+    CYPRISME_CHECK(cooked.hasValue());
+    auto bytes = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    CYPRISME_CHECK(bytes.hasValue());
+    cyprisme::ReadOptions trusting{};
+    trusting.verifyContentHash = false;
+    auto good = cyprisme::readCyprismeFromMemory(bytes.value(), trusting);
+    CYPRISME_CHECK(good.hasValue());
+    auto header = cyprisme::inspectCyprismeHeader(bytes.value());
+    CYPRISME_CHECK(header.hasValue());
+    if (!good.hasValue() || !header.hasValue()) {
+        return;
+    }
+    const cyprisme::u32 huge = 0xFFFFFFF0u;
+
+    // A count of four billion at the head of a section of a few bytes.
+    cyprisme::u64 pagesOffset = 0;
+    int tried = 0;
+    for (const auto& section : header.value().sections) {
+        if (section.type == cyprisme::SectionType::StreamingPagesBlob) {
+            pagesOffset = section.offset;
+        }
+        if (section.type == cyprisme::SectionType::MaterialsAndSurfaceFlags ||
+            section.type == cyprisme::SectionType::StreamingPageTable) {
+            std::vector<cyprisme::u8> hostile = bytes.value();
+            std::memcpy(hostile.data() + section.offset, &huge, sizeof(huge));
+            auto refused = cyprisme::readCyprismeFromMemory(hostile, trusting);
+            CYPRISME_CHECK(!refused.hasValue());
+            CYPRISME_CHECK(refused.code() == cyprisme::StatusCode::CorruptData);
+            ++tried;
+        }
+    }
+    CYPRISME_CHECK(tried == 2);
+
+    // A page: its header counts, then one corner of one triangle.
+    const cyprisme::CyprismeAsset& asset = good.value();
+    const cyprisme::StreamingPageDesc* desc = asset.findPageDesc(asset.pages[0].pageIndex);
+    CYPRISME_CHECK(desc != nullptr && pagesOffset != 0);
+    if (desc == nullptr) {
+        return;
+    }
+    const std::vector<cyprisme::u8> blob(bytes.value().begin() + static_cast<std::ptrdiff_t>(pagesOffset + desc->blobOffset),
+                                         bytes.value().begin() + static_cast<std::ptrdiff_t>(pagesOffset + desc->blobOffset + desc->compressedSize));
+    cyprisme::StreamingPageDesc unhashed = *desc;
+    unhashed.pageHash64 = 0; // the hash is not what is tested here
+    const auto mode = asset.quantization.positionMode;
+    auto page = cyprisme::decodeCyprismePageBlob(blob, unhashed, mode);
+    CYPRISME_CHECK(page.hasValue());
+    if (!page.hasValue()) {
+        return;
+    }
+    {
+        std::vector<cyprisme::u8> hostile = blob;
+        std::memcpy(hostile.data() + 16, &huge, sizeof(huge)); // vertexCount
+        auto refused = cyprisme::decodeCyprismePageBlob(hostile, unhashed, mode);
+        CYPRISME_CHECK(!refused.hasValue() && refused.code() == cyprisme::StatusCode::CorruptData);
+    }
+    {
+        std::vector<cyprisme::u8> hostile = blob;
+        std::memcpy(hostile.data() + 24, &huge, sizeof(huge)); // meshletVertexCount
+        auto refused = cyprisme::decodeCyprismePageBlob(hostile, unhashed, mode);
+        CYPRISME_CHECK(!refused.hasValue() && refused.code() == cyprisme::StatusCode::CorruptData);
+    }
+    {
+        // The triangle bytes come last: after the header (60 bytes), the meshlets and five streams.
+        cyprisme::u32 sizes[6] = {};
+        std::memcpy(sizes, blob.data() + 36, sizeof(sizes));
+        const std::size_t triangles = 60u + page.value().meshlets.size() * sizeof(cyprisme::gpu::GpuMeshlet) +
+                                      sizes[0] + sizes[1] + sizes[2] + sizes[3] + sizes[4];
+        const auto& meshlet = page.value().meshlets[0];
+        CYPRISME_CHECK(meshlet.triangleCount > 0 && meshlet.vertexCount < 255u);
+        CYPRISME_CHECK(triangles + meshlet.triangleOffset < blob.size());
+        std::vector<cyprisme::u8> hostile = blob;
+        hostile[triangles + meshlet.triangleOffset] = 0xFFu; // a corner past the meshlet's vertices
+        auto refused = cyprisme::decodeCyprismePageBlob(hostile, unhashed, mode);
+        CYPRISME_CHECK(!refused.hasValue() && refused.code() == cyprisme::StatusCode::CorruptData);
+    }
+}
+
 int main() {
     testTestMeshesFaceOutward();
     testCleanerHandlesBadGeometry();
     testCookSerializeReadRoundTripAndDeterminism();
     testAllPositionQuantizationModes();
+    testReaderRefusesHostileCounts();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "MeshletRegression FAILED (%d failures)\n", gFailures);

@@ -18,7 +18,7 @@ package. The permission and warranty terms are defined by that text.
 
 | Component | License | Use |
 | --- | --- | --- |
-| CySkalyr 0.12.0 | MIT | Mathematics, frames, large-world coordinates and batch kernels; installed package. |
+| CySkalyr 0.12.1 | MIT | Mathematics, frames, large-world coordinates and batch kernels; installed package. |
 | CySokl 0.3.1 | MIT | Foundation library of CySkalyr; installed package. |
 | CyInsightLib 0.1.1 | MIT | Tracing SDK; shared runtime only with `CYPRISME_TRACE=ON`. |
 | meshoptimizer 1.3 | MIT | Runtime codecs and offline geometry algorithms. |

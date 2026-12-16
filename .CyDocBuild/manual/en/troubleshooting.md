@@ -16,7 +16,7 @@ directory to `PATH`. The Windows helper also checks standard Visual Studio
 
 If `find_package` cannot locate Cyprisme or CySkalyr, first run
 `cmake --install`, then set the consumer's `CMAKE_PREFIX_PATH` to the
-installation prefixes of Cyprisme, CySkalyr 0.12.0 and CySokl 0.3.1, in the flavour
+installation prefixes of Cyprisme, CySkalyr 0.12.1 and CySokl 0.4.0, in the flavour
 (static or shared) Cyprisme was built with. Match Debug and Release runtime
 libraries on MSVC: Debug and ASan builds need the variants that
 `scripts/build_deps.py` builds. See [package integration](doc:integration#package).

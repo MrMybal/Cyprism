@@ -3,6 +3,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 #include "detail/Trace.h"
+#include "detail/FilePath.h"
 #include "detail/ThirdPartyWarnings.h"
 
 CYPRISME_THIRD_PARTY_BEGIN
@@ -288,7 +289,7 @@ Status exportDebugGlbToFile(const CyprismeAsset& asset, std::string_view filePat
     if (!res) {
         return res.status();
     }
-    std::ofstream file(std::string(filePath), std::ios::binary | std::ios::trunc);
+    std::ofstream file(detail::utf8Path(filePath), std::ios::binary | std::ios::trunc); // UTF-8 name: see utf8Path()
     if (!file) {
         return Status::error(StatusCode::IoError, "Failed to open output .glb file");
     }

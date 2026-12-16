@@ -42,7 +42,7 @@ cmake --install build/default --config Release --prefix build/install
 ```
 
 Configure the consumer with `CMAKE_PREFIX_PATH` set to the absolute
-installation prefixes of Cyprisme, CySkalyr 0.12.0 and CySokl 0.3.1, in the flavour
+installation prefixes of Cyprisme, CySkalyr 0.12.1 and CySokl 0.4.0, in the flavour
 (static or shared) Cyprisme was built with, then:
 
 ```cmake

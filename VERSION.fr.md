@@ -1,5 +1,36 @@
 # Historique des versions de Cyprisme
 
+## 0.8.1 (pas encore publiée)
+
+Corrections du deuxième envoi de Cyngine (format `.cyprisme` 2.0, inchangé). Pas de changement
+d’API ; les octets cuits et les empreintes sont les mêmes. **Changement de comportement** :
+certains fichiers endommagés qui étaient lus sont maintenant refusés.
+
+- **Lecture bornée** (`Reader.cpp`) : vingt tableaux étaient dimensionnés par un compte lu dans
+  le fichier avant que ses octets soient contrôlés ; douze octets pouvaient demander plusieurs
+  gigaoctets. Chaque compte est maintenant comparé d’abord aux octets qui restent dans sa
+  section. Une page ne peut annoncer plus de sommets que ses meshlets n’en adressent (256
+  chacun), et après le décodage d’une page chaque référence de sommet et chaque coin de triangle
+  des meshlets est vérifié : avant, un mauvais index faisait lire hors de la page à tous les
+  consommateurs (extraction CPU, BLAS, GPU). Ces fichiers finissent en `CorruptData`, même avec
+  `verifyContentHash` coupé (`testReaderRefusesHostileCounts` dans
+  `cyprisme_meshlet_regression`).
+- **Noms de fichiers UTF-8 sous Windows** : les flux des lecteurs, de l’écrivain, du backend de
+  pages et de l’exportateur glTF de débogage recevaient le nom en `std::string`, lu dans la page
+  de codes de la machine, et les deux backends de pages passaient par `CreateFileA`. Un dossier
+  accentué ou non latin n’était pas trouvé, ou le fichier était écrit sous un autre nom. Les
+  flux ouvrent maintenant un `std::filesystem::path` construit depuis l’UTF-8
+  (`src/detail/FilePath.h`, nouveau) et les backends passent par `CreateFileW`
+  (`testFileNamesAreUtf8` dans `cyprisme_v03_features_regression`).
+- **Android sous l’API 28** : `alignedAlloc` passe par `posix_memalign` quand
+  `__ANDROID_API__ < 28` (Bionic n’a `aligned_alloc` qu’à partir de l’API 28) ; toujours libéré
+  par `std::free`.
+- **Version** : `libraryVersion()` disait 0.6.1 depuis la 0.7.0 ; les nombres suivent maintenant
+  `versionString()` (vérifié par `cyprisme_contracts`).
+- **Manifeste de construction** : `src/trace` est cité parmi les dossiers d’inclusion privés.
+- **CMake :** `find_package(Cyprisme 0.8)` ; exige CySkalyr 0.12.1 (la 0.8.0 exigeait 0.12.0), qui
+  suit CySokl 0.4.0 : même interface et mêmes résultats, le CySokl partagé a le SOVERSION 0.4.
+
 ## 0.8.0 (pas encore publiée)
 
 Passage à CySkalyr 0.12.0 (format `.cyprisme` 2.0, inchangé). Pas de changement d’API ; les

@@ -1,6 +1,8 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.1** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.8.1**: a damaged or hostile file is refused with `CorruptData` before anything is sized by it (counts compared with the bytes of their section, page counts bounded by what the meshlets address, every meshlet vertex reference and triangle corner checked after decoding); file names are UTF-8 on Windows too; `alignedAlloc` builds for Android below API 28. No API change, the format stays 2.0 and the cooked bytes are the same. It requires CySkalyr 0.12.1, which follows CySokl 0.4.0 (same results; a shared CySokl 0.4.0 has the SOVERSION 0.4).
 
 **What changed in 0.8.0**: it requires CySkalyr 0.12.0 (shared library SOVERSION 0.12), still with CySokl 0.3.1. No API change, the format stays 2.0 and every result is the same: CySkalyr 0.12 gives the same bits as 0.11.1.
 
@@ -21,8 +23,8 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.0** (`.
 ## 1. Installed Package Location & CMake Integration
 
 - **`CMAKE_PREFIX_PATH`**: the installation prefix chosen with `cmake --install ... --prefix <prefix>`, plus
-  the prefixes of **CySkalyr 0.12.0** and **CySokl 0.3.1**: `CyprismeConfig.cmake` calls
-  `find_dependency(CySkalyr 0.12.0)`. Use the flavour (static or shared) Cyprisme was built with.
+  the prefixes of **CySkalyr 0.12.1** and **CySokl 0.4.0**: `CyprismeConfig.cmake` calls
+  `find_dependency(CySkalyr 0.12.1)`. Use the flavour (static or shared) Cyprisme was built with.
 - **MSVC configurations**: install `Release` (`Cyprisme*.lib`) and `Debug` (`Cyprisme*d.lib`) separately when consumers need both `/MD` and `/MDd`.
 
 ```cmake

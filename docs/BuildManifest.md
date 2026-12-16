@@ -7,8 +7,10 @@ this file says the same thing in words and must be kept in step with them.
 ## Sources
 
 C++20 without extensions, position-independent code. Public include directory: `include/`.
-Private include directories: `src`, `third_party/meshoptimizer/src`, and for the glTF module
-`third_party/cgltf`. No file is C, no file is generated.
+Private include directories: `src`, `src/trace` (`src/detail/Trace.h` includes
+`"CyprismeInsight.h"`; the CMake adds it through `cmake/Trace.cmake`, trace on or off),
+`third_party/meshoptimizer/src`, and for the glTF module `third_party/cgltf`. No file is C, no
+file is generated.
 
 ### Compiled with the options of the module
 
@@ -152,8 +154,8 @@ Nothing else; no dynamic loading.
 
 | Library | Version | Revision validated | Needed |
 |---|---|---|---|
-| CySkalyr | 0.12.0 or later within 0.x (`find_package(CySkalyr 0.12.0)`) | `a1414a4` (0.12.0) | always (types in the public headers) |
-| CySokl | the one CySkalyr was built against, 0.3.1 | `a2a6c2d` (0.3.1) | always, through CySkalyr |
+| CySkalyr | 0.12.1 or later within 0.x (`find_package(CySkalyr 0.12.1)`) | `87ec6dd` (0.12.1) | always (types in the public headers) |
+| CySokl | the one CySkalyr was built against, 0.4.0 or later within 0.x | `19bd887` (0.4.0) | always, through CySkalyr |
 | CyInsightLib | 0.1.1 | `bc84472` (0.1.1) | only when `CYPRISME_TRACE_ENABLED` is 1, as one shared runtime for the whole process |
 
 Cyngine module: `Meshes`, depending on `Foundation` (CySokl), `Math` (CySkalyr) and `Tasks` (the

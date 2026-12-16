@@ -1,5 +1,32 @@
 # Cyprisme Version History
 
+## 0.8.1 (not yet released)
+
+Fixes from Cyngine's second handoff (`.cyprisme` format 2.0, unchanged). No API change; the cooked
+bytes and the result fingerprints are the same. **Behaviour change**: some damaged files that
+used to be read are now refused.
+
+- **Bounded reading** (`Reader.cpp`): twenty arrays were sized by a count read from the file
+  before its bytes were checked, so twelve bytes could ask for several gigabytes. Each count is
+  now compared with the bytes left in its section first. A page cannot claim more vertices than
+  its meshlets address (256 each), and after a page is decoded every meshlet vertex reference
+  and every triangle corner is checked: before, a bad index sent every consumer (CPU extraction,
+  BLAS builds, GPU) reading outside the page. Such files now end in `CorruptData`, even when
+  `verifyContentHash` is off (`testReaderRefusesHostileCounts` in `cyprisme_meshlet_regression`).
+- **UTF-8 file names on Windows**: the streams of the readers, the writer, the page backend and
+  the glTF debug exporter took the name as a `std::string`, read in the machine's code page, and
+  the two page backends used `CreateFileA`. A folder with an accent or a non-Latin name was not
+  found, or the file was written under another name. The streams now open a
+  `std::filesystem::path` built from UTF-8 (`src/detail/FilePath.h`, new) and the backends use
+  `CreateFileW` (`testFileNamesAreUtf8` in `cyprisme_v03_features_regression`).
+- **Android below API 28**: `alignedAlloc` uses `posix_memalign` when `__ANDROID_API__ < 28`
+  (Bionic has `aligned_alloc` from API 28 only); still freed by `std::free`.
+- **Version**: `libraryVersion()` said 0.6.1 since 0.7.0; the numbers now match `versionString()`
+  (checked by `cyprisme_contracts`).
+- **Build manifest**: `src/trace` is named among the private include directories.
+- **CMake**: `find_package(Cyprisme 0.8)`; requires CySkalyr 0.12.1 (0.8.0 required 0.12.0), which
+  follows CySokl 0.4.0: same interface and results, the shared CySokl has the SOVERSION 0.4.
+
 ## 0.8.0 (not yet released)
 
 Move to CySkalyr 0.12.0 (`.cyprisme` format 2.0, unchanged). No API change; the cooked bytes and
