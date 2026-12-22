@@ -55,6 +55,12 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   bone 0: it now follows the joint above its node (a sword in a hand), else a bone that never moves,
   `cyprisme_static`, added at the end of the skeleton. **Results change** for such files: import and
   cook them again. New internal file `src/cook/VertexFrames.cpp` (add it to a hand-made build).
+- **B9, glTF with several skeletons**: `mergedMesh` kept the first skeleton only, and the vertices of
+  the other skins kept their bone numbers, which then named other bones. Its skeleton now has the bones
+  of every skin, and the vertices are renumbered. A bone is a joint and its inverse bind matrix: when
+  two skins bind a joint in two ways, two bones have its name (animate both). A file with one skin gives
+  the same bones as before. **Results change** for the others: import and cook them again. A vertex
+  bound to a joint that its skin does not have is now an error (`CorruptData`).
 
 ## 0.8.1 (not yet released)
 

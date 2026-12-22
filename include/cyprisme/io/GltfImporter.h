@@ -29,7 +29,8 @@ struct GltfImportedMesh {
 };
 
 struct GltfImportResult {
-    /// Combined mesh when `mergeMeshes == true`. Normals and tangents that only some primitives have are
+    /// Combined mesh when `mergeMeshes == true`. Its skeleton has the bones of every skin: one for each
+    /// joint, or for each inverse bind matrix given to that joint (these share its name). Normals and tangents that only some primitives have are
     /// generated for the others. In an animated file, a mesh without a skin is bound to the joint above
     /// its node, else to a bone that never moves ("cyprisme_static"), added at the end of the skeleton.
     RawMesh mergedMesh;

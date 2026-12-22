@@ -846,6 +846,43 @@ void testStaticPartsOfAnAnimatedScene() {
     CYPRISME_CHECK(cooked.hasValue() && cooked.value().asset.skeletal.bones.size() == 3u);
 }
 
+// B9 (audit of 2026-12-22): the merged mesh kept the first skeleton; the vertices of the others kept their
+// bone numbers, which then named other bones.
+void testSeveralSkeletons() {
+    AnimatedScene scene(true);
+    const auto res = cyprisme::importGltfFromMemory(scene.glb());
+    CYPRISME_CHECK(res.hasValue());
+    if (!res) return;
+    const auto& mesh = res.value().mergedMesh;
+    CYPRISME_CHECK(scene.error(mesh) < 0.01);
+    scene.move();
+    CYPRISME_CHECK(scene.error(mesh) < 0.01);
+    // root, hand (shared), tail, the root bound otherwise, the bone that never moves.
+    CYPRISME_CHECK(mesh.skeleton.size() == 5u);
+    CYPRISME_CHECK(res.value().meshes[1].mesh.skeleton.size() == 3u);
+    const auto cooked = cyprisme::cookMesh(mesh);
+    CYPRISME_CHECK(cooked.hasValue() && cooked.value().asset.skeletal.bones.size() == 5u);
+}
+
+/// A vertex that names a joint its skin does not have.
+void testJointOutOfTheSkin() {
+    for (const float weight : {1.0f, 0.0f}) {
+        GlbData d;
+        const std::string attributes =
+            attribute("POSITION", d.floats({0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", 3)) + "," +
+            attribute("JOINTS_0", d.shorts({0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, "VEC4", 4)) + "," +
+            attribute("WEIGHTS_0", d.floats({1.0f - weight, weight, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4));
+        const auto res = cyprisme::importGltfFromMemory(
+            d.glb("\"nodes\":[{\"mesh\":0,\"skin\":0},{\"name\":\"joint\"}],\"skins\":[{\"joints\":[1]}],"
+                  "\"meshes\":[{\"primitives\":[{\"attributes\":{" + attributes + "}}]}]"));
+        if (weight > 0.0f) {
+            CYPRISME_CHECK(!res && res.status().code == cyprisme::StatusCode::CorruptData);
+        } else {
+            CYPRISME_CHECK(res.hasValue() && res.value().mergedMesh.skinBoneIndices[0][1] == 0u);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -860,6 +897,8 @@ int main() {
     testPartWithoutNormals();
     testPartWithoutTangents();
     testStaticPartsOfAnAnimatedScene();
+    testSeveralSkeletons();
+    testJointOutOfTheSkin();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "GltfRegression FAILED (%d failures)\n", gFailures);

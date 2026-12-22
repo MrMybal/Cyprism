@@ -61,6 +61,13 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   os qui ne bouge jamais, `cyprisme_static`, ajouté à la fin du squelette. **Les résultats changent**
   pour ces fichiers : à réimporter et recuire. Nouveau fichier interne `src/cook/VertexFrames.cpp` (à
   ajouter à une compilation faite à la main).
+- **B9, glTF à plusieurs squelettes** : `mergedMesh` ne gardait que le premier squelette, et les
+  sommets des autres gardaient leurs numéros d’os, qui désignaient alors d’autres os. Son squelette a
+  maintenant les os de toutes les « skins », et les sommets sont renumérotés. Un os est une
+  articulation et sa matrice de liaison inverse : quand deux « skins » lient une articulation de deux
+  façons, deux os portent son nom (à animer tous les deux). Un fichier à une seule « skin » donne les
+  mêmes os qu’avant. **Les résultats changent** pour les autres : à réimporter et recuire. Un sommet
+  lié à une articulation que sa « skin » n’a pas est maintenant une erreur (`CorruptData`).
 
 ## 0.8.1 (pas encore publiée)
 

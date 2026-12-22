@@ -20,6 +20,7 @@ CYPRISME_THIRD_PARTY_END
 #include <cstring>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -430,11 +431,13 @@ struct DecodedPrimitive {
 /// inverse-transpose, tangents by the linear part (w flipped for mirror transforms so the
 /// bitangent keeps following the UV v axis), morph deltas by the linear part only, and triangle
 /// winding is reversed when the transform mirrors (det < 0). `xf` is never null here.
+/// `bones`: the bone of each joint of its skin, or null when they are the same.
 /// `rigidBone`: the only bone of the part (its own skin is not used), or kInvalidId.
 /// Normals and tangents that only some parts have are completed at the end, from `parts`
 /// (`cookdetail::completePartFrames`).
 void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf, RawMesh& dst,
-                            std::vector<cookdetail::MeshPart>& parts, u32 rigidBone = kInvalidId) {
+                            std::vector<cookdetail::MeshPart>& parts,
+                            const std::vector<u32>* bones = nullptr, u32 rigidBone = kInvalidId) {
     if (!d.valid) {
         return;
     }
@@ -506,9 +509,9 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
         if (hasSkin) {
             const cgltf_uint* j = d.joints.data() + i * 4u;
             const float* w = d.weights.data() + i * 4u;
-            dst.skinBoneIndices[baseVertex + i] = {
-                static_cast<u16>(j[0]), static_cast<u16>(j[1]), static_cast<u16>(j[2]),
-                static_cast<u16>(j[3])};
+            for (std::size_t k = 0; k < 4u; ++k) {
+                dst.skinBoneIndices[baseVertex + i][k] = static_cast<u16>(bones ? (*bones)[j[k]] : j[k]);
+            }
             dst.skinBoneWeights[baseVertex + i] = {w[0], w[1], w[2], w[3]};
         }
     }
@@ -628,19 +631,67 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
     }
 }
 
-/// The skeleton of the merged mesh, and how a part without a skin is bound to it.
+/// Every joint number is one of the `count` of the skin. A number without a weight may be anything in
+/// practice: it becomes 0.
+[[nodiscard]] bool checkJoints(DecodedPrimitive& d, std::size_t count) noexcept {
+    for (std::size_t i = 0; i < d.joints.size(); ++i) {
+        if (d.joints[i] >= count) {
+            if (d.weights[i] != 0.0f) {
+                return false;
+            }
+            d.joints[i] = 0u;
+        }
+    }
+    return true;
+}
+
+/// The skeleton of the merged mesh: the bones of every skin, and how a part without a skin is bound to it.
 class MergedSkeleton {
 public:
     std::vector<SkeletonBone> bones;
 
+    /// Adds the bones of `skin` that are not there yet: a bone is a joint and its inverse bind matrix
+    /// (two skins may bind the same joint in two ways). The first skin keeps its numbers.
     void addSkin(const cgltf_skin* skin, const std::vector<SkeletonBone>& skinBones) {
-        if (!bones.empty()) {
+        if (skinBones.empty() || skins_.contains(skin)) {
             return;
         }
-        bones = skinBones;
+        std::vector<u32>& map = skins_[skin];
+        const std::size_t firstNew = bones.size();
         for (std::size_t j = 0; j < skinBones.size(); ++j) {
-            joints_.push_back(skin->joints[j]);
+            const cgltf_node* joint = skin->joints[j];
+            std::size_t b = 0;
+            while (b < firstNew && !(joints_[b] == joint && bones[b].inverseBindMatrix == skinBones[j].inverseBindMatrix)) {
+                ++b;
+            }
+            if (b == firstNew) {
+                b = bones.size();
+                bones.push_back(skinBones[j]);
+                bones.back().parentIndex = -1;
+                joints_.push_back(joint);
+            }
+            map.push_back(static_cast<u32>(b));
         }
+        // Parents: in this skin first; a bone whose parent was not in its own skin may have it here.
+        for (std::size_t j = 0; j < skinBones.size(); ++j) {
+            if (const i32 parent = skinBones[j].parentIndex; parent >= 0 && bones[map[j]].parentIndex < 0) {
+                bones[map[j]].parentIndex = static_cast<i32>(map[static_cast<std::size_t>(parent)]);
+            }
+        }
+        for (std::size_t b = 0; b < bones.size(); ++b) {
+            if (bones[b].parentIndex < 0 && joints_[b]->parent) {
+                const auto it = std::find(joints_.begin(), joints_.end(), joints_[b]->parent);
+                if (it != joints_.end()) {
+                    bones[b].parentIndex = static_cast<i32>(it - joints_.begin());
+                }
+            }
+        }
+    }
+
+    /// The bone of each joint of `skin`. Null: the same numbers.
+    [[nodiscard]] const std::vector<u32>* bonesOf(const cgltf_skin* skin) const {
+        const auto it = skins_.find(skin);
+        return it != skins_.end() ? &it->second : nullptr;
     }
 
     struct RigidBinding {
@@ -678,6 +729,7 @@ public:
 
 private:
     std::vector<const cgltf_node*> joints_; ///< Of each bone, but the fixed one.
+    std::unordered_map<const cgltf_skin*, std::vector<u32>> skins_;
     u32 fixedBone_ = kInvalidId;
 };
 
@@ -700,6 +752,10 @@ private:
         }
     }
     const bool isAnimated = !skeleton.bones.empty();
+    if (skeleton.bones.size() > 0xFFFFu) { // one more may be needed; vertices hold 16-bit numbers
+        return Result<GltfImportResult>::error(StatusCode::OutOfBounds,
+                                               "The skins of the glTF file have more than 65535 bones");
+    }
 
     std::vector<cookdetail::MeshPart> mergedParts;
     std::vector<cookdetail::MeshPart> parts;
@@ -737,9 +793,13 @@ private:
 
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
             // Decode accessors once; derive both the local and the merged (transformed) copy.
-            const DecodedPrimitive decoded = decodePrimitive(data, node.mesh->primitives[p]);
+            DecodedPrimitive decoded = decodePrimitive(data, node.mesh->primitives[p]);
             if (decoded.error) {
                 return Result<GltfImportResult>::error(StatusCode::CorruptData, decoded.error);
+            }
+            if (node.skin && !checkJoints(decoded, node.skin->joints_count)) {
+                return Result<GltfImportResult>::error(StatusCode::CorruptData,
+                                                       "glTF vertex bound to a joint its skin does not have");
             }
             appendDecodedPrimitive(decoded, &toCyngine, entry.mesh, parts);
             if (options.mergeMeshes) {
@@ -747,7 +807,8 @@ private:
                 if (isAnimated && bone == kInvalidId && (node.skin == nullptr || !decoded.hasSkin)) {
                     bone = skeleton.fixedBone();
                 }
-                appendDecodedPrimitive(decoded, xformPtr, result.mergedMesh, mergedParts, bone);
+                appendDecodedPrimitive(decoded, xformPtr, result.mergedMesh, mergedParts,
+                                       skeleton.bonesOf(node.skin), bone);
             }
         }
         cookdetail::completePartFrames(entry.mesh, parts);
