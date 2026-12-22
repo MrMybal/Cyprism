@@ -48,6 +48,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   `Opaque`, glass and foliage without a texture included, and rays skipped their transparency. Only
   the slices of an opaque material stay `Opaque`; the others are `UnknownOpaque` (-4), so their
   any-hit shader runs. **Results change**: cook the micromaps again for such meshes.
+- **B8, glTF parts without normals**: merged with a part that has normals, a part without got "up" at
+  every vertex, and nothing corrected it afterwards; the same for tangents. They are now generated for
+  each incomplete part, in the merged mesh and in the mesh of each node. As glTF asks, the tangents of
+  a part without normals are ignored. A mesh without a skin merged with an animated one was hung on
+  bone 0: it now follows the joint above its node (a sword in a hand), else a bone that never moves,
+  `cyprisme_static`, added at the end of the skeleton. **Results change** for such files: import and
+  cook them again. New internal file `src/cook/VertexFrames.cpp` (add it to a hand-made build).
 
 ## 0.8.1 (not yet released)
 

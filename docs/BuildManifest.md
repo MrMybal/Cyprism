@@ -24,11 +24,12 @@ Cyprisme::Runtime   src/core/Cpu.cpp  src/core/Hash.cpp  src/quantize/Quantize.c
 Cyprisme::Cook      src/cook/BatchCooker.cpp  src/cook/CookJobs.cpp  src/cook/Cooker.cpp
                     src/cook/DagBuilder.cpp  src/cook/MeshCleaner.cpp  src/cook/MeshletBuilder.cpp
                     src/cook/OmmBuilder.cpp  src/cook/ProxyBuilder.cpp  src/cook/RtPreparer.cpp
-                    src/cook/SkeletalCooker.cpp  src/cook/Writer.cpp
+                    src/cook/SkeletalCooker.cpp  src/cook/VertexFrames.cpp  src/cook/Writer.cpp
 Cyprisme::Gltf      src/io/GltfDebugExporter.cpp  src/io/GltfImporter.cpp     (optional)
 ```
 
-`src/simd/SimdDispatch.h` and the headers of `src/detail/` are included, not compiled.
+`src/simd/SimdDispatch.h`, `src/cook/VertexFrames.h` and the headers of `src/detail/` are included, not
+compiled.
 `src/trace/CyprismeInsight.h` is the trace header (see Definitions).
 
 ### Kernel files: each with options of its own

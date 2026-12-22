@@ -11,6 +11,7 @@ CYPRISME_THIRD_PARTY_BEGIN
 CYPRISME_THIRD_PARTY_END
 
 #include "cyprisme/io/GltfImporter.h"
+#include "cook/VertexFrames.h"
 #include "detail/Directions.h"
 #include <cyskalyr/CySkalyr.h>
 
@@ -293,6 +294,9 @@ struct DecodedPrimitive {
     if (!posAcc || posAcc->count == 0) {
         return d;
     }
+    if (!normAcc) {
+        tanAcc = nullptr; // glTF 2.0 (3.7.2.1): without normals, the tangents are ignored
+    }
 
     d.valid = true;
     d.vCount = static_cast<std::size_t>(posAcc->count);
@@ -426,7 +430,11 @@ struct DecodedPrimitive {
 /// inverse-transpose, tangents by the linear part (w flipped for mirror transforms so the
 /// bitangent keeps following the UV v axis), morph deltas by the linear part only, and triangle
 /// winding is reversed when the transform mirrors (det < 0). `xf` is never null here.
-void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf, RawMesh& dst) {
+/// `rigidBone`: the only bone of the part (its own skin is not used), or kInvalidId.
+/// Normals and tangents that only some parts have are completed at the end, from `parts`
+/// (`cookdetail::completePartFrames`).
+void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf, RawMesh& dst,
+                            std::vector<cookdetail::MeshPart>& parts, u32 rigidBone = kInvalidId) {
     if (!d.valid) {
         return;
     }
@@ -438,6 +446,8 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
     const bool hasUv0 = !d.uv0.empty();
     const bool hasUv1 = !d.uv1.empty();
     const bool hasCol = !d.colors.empty();
+    const bool isRigid = rigidBone != kInvalidId;
+    const bool hasSkin = d.hasSkin && !isRigid;
 
     // Backfill optional streams if prior primitives didn't have them
     auto ensureStream = [&](auto& vec, const auto& defaultVal, bool present) {
@@ -452,8 +462,9 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
     ensureStream(dst.uv0, cyskalyr::Vec2{0.0f, 0.0f}, hasUv0);
     ensureStream(dst.uv1, cyskalyr::Vec2{0.0f, 0.0f}, hasUv1);
     ensureStream(dst.colors, cyskalyr::Vec4{1.0f, 1.0f, 1.0f, 1.0f}, hasCol);
-    ensureStream(dst.skinBoneIndices, std::array<u16, 4>{0, 0, 0, 0}, d.hasSkin);
-    ensureStream(dst.skinBoneWeights, std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}, d.hasSkin);
+    ensureStream(dst.skinBoneIndices,
+                 std::array<u16, 4>{isRigid ? static_cast<u16>(rigidBone) : u16{0}, 0, 0, 0}, hasSkin || isRigid);
+    ensureStream(dst.skinBoneWeights, std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}, hasSkin || isRigid);
 
     for (std::size_t i = 0; i < vCount; ++i) {
         const float* p = d.positions.data() + i * 3u;
@@ -492,7 +503,7 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
             const float* c = d.colors.data() + i * 4u;
             dst.colors[baseVertex + i] = {c[0], c[1], c[2], c[3]};
         }
-        if (d.hasSkin) {
+        if (hasSkin) {
             const cgltf_uint* j = d.joints.data() + i * 4u;
             const float* w = d.weights.data() + i * 4u;
             dst.skinBoneIndices[baseVertex + i] = {
@@ -566,6 +577,7 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
         }
     }
     const u32 idxCount = static_cast<u32>(dst.indices.size()) - firstIdx;
+    parts.push_back({baseVertex, static_cast<u32>(vCount), firstIdx, idxCount, hasNorm, hasTan});
     if (idxCount >= 3u) {
         RawSubmesh sm{};
         sm.materialIndex = d.materialIndex;
@@ -616,6 +628,59 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
     }
 }
 
+/// The skeleton of the merged mesh, and how a part without a skin is bound to it.
+class MergedSkeleton {
+public:
+    std::vector<SkeletonBone> bones;
+
+    void addSkin(const cgltf_skin* skin, const std::vector<SkeletonBone>& skinBones) {
+        if (!bones.empty()) {
+            return;
+        }
+        bones = skinBones;
+        for (std::size_t j = 0; j < skinBones.size(); ++j) {
+            joints_.push_back(skin->joints[j]);
+        }
+    }
+
+    struct RigidBinding {
+        u32 bone = kInvalidId;
+        sk::DMat4 world{}; ///< Places the part in bind space (Cyngine's frame).
+    };
+    /// A part that is not skinned, in an animated mesh: it follows the joint above its node (a sword in
+    /// a hand), or a bone that never moves, added to the skeleton. `world`: of the node, in Cyngine's frame.
+    [[nodiscard]] RigidBinding bindRigid(const cgltf_node& node, const sk::DMat4& world) {
+        for (const cgltf_node* n = &node; n != nullptr; n = n->parent) {
+            const auto it = std::find(joints_.begin(), joints_.end(), n);
+            if (it == joints_.end()) {
+                continue;
+            }
+            // The bone moves bind space by (joint now) * inverseBind: cancel both for the pose of the file.
+            const auto bone = static_cast<std::size_t>(it - joints_.begin());
+            const auto fromBind = sk::tryInverse(sk::DMat4(bones[bone].inverseBindMatrix));
+            const auto fromJoint = sk::tryInverse(sk::matrixFromFrame(sk::kGltfFrame, worldMatrix(n)));
+            if (fromBind && fromJoint) {
+                return {static_cast<u32>(bone), fromBind.value() * fromJoint.value() * world};
+            }
+            break;
+        }
+        return {fixedBone(), world};
+    }
+    [[nodiscard]] u32 fixedBone() {
+        if (fixedBone_ == kInvalidId) {
+            fixedBone_ = static_cast<u32>(bones.size());
+            SkeletonBone bone{};
+            bone.name = "cyprisme_static";
+            bones.push_back(std::move(bone));
+        }
+        return fixedBone_;
+    }
+
+private:
+    std::vector<const cgltf_node*> joints_; ///< Of each bone, but the fixed one.
+    u32 fixedBone_ = kInvalidId;
+};
+
 [[nodiscard]] Result<GltfImportResult> convertCgltfData(const cgltf_data* data,
                                                         const GltfImportOptions& options) {
     GltfImportResult result{};
@@ -625,6 +690,19 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
     const sk::DMat4 fromGltf = cyngineFromGltf();
     const BakedTransform toCyngine = makeBakedTransform(fromGltf);
 
+    // The whole skeleton first: the parts that are not skinned are bound to it.
+    MergedSkeleton skeleton;
+    for (cgltf_size n = 0; n < data->nodes_count; ++n) {
+        if (const cgltf_node& node = data->nodes[n]; node.mesh && node.skin) {
+            std::vector<SkeletonBone> bones;
+            extractSkin(node.skin, bones);
+            skeleton.addSkin(node.skin, bones);
+        }
+    }
+    const bool isAnimated = !skeleton.bones.empty();
+
+    std::vector<cookdetail::MeshPart> mergedParts;
+    std::vector<cookdetail::MeshPart> parts;
     bool foundMeshNode = false;
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
         const cgltf_node& node = data->nodes[n];
@@ -632,11 +710,12 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
             continue;
         }
         foundMeshNode = true;
+        parts.clear();
         const sk::DMat4 worldXform = worldMatrix(&node);
         // glTF 2.0 (3.7.3.3): the transform of a node that instantiates a skinned mesh is ignored;
         // only the joint hierarchy places the vertices. Keep skinned meshes in bind space.
         const BakedTransform baked = makeBakedTransform(fromGltf * worldXform);
-        const BakedTransform* xformPtr =
+        const BakedTransform* xformPtr = // of the merged mesh
             (options.applyNodeTransforms && node.skin == nullptr) ? &baked : &toCyngine;
 
         GltfImportedMesh entry{};
@@ -647,9 +726,13 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
         entry.mesh.materials = materials;
         if (node.skin) {
             extractSkin(node.skin, entry.mesh.skeleton);
-            if (result.mergedMesh.skeleton.empty()) {
-                result.mergedMesh.skeleton = entry.mesh.skeleton;
-            }
+        }
+        MergedSkeleton::RigidBinding rigid{};
+        BakedTransform rigidXform{};
+        if (isAnimated && node.skin == nullptr && options.applyNodeTransforms) {
+            rigid = skeleton.bindRigid(node, entry.worldTransform);
+            rigidXform = makeBakedTransform(rigid.world * fromGltf);
+            xformPtr = &rigidXform;
         }
 
         for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p) {
@@ -658,11 +741,16 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
             if (decoded.error) {
                 return Result<GltfImportResult>::error(StatusCode::CorruptData, decoded.error);
             }
-            appendDecodedPrimitive(decoded, &toCyngine, entry.mesh);
+            appendDecodedPrimitive(decoded, &toCyngine, entry.mesh, parts);
             if (options.mergeMeshes) {
-                appendDecodedPrimitive(decoded, xformPtr, result.mergedMesh);
+                u32 bone = rigid.bone;
+                if (isAnimated && bone == kInvalidId && (node.skin == nullptr || !decoded.hasSkin)) {
+                    bone = skeleton.fixedBone();
+                }
+                appendDecodedPrimitive(decoded, xformPtr, result.mergedMesh, mergedParts, bone);
             }
         }
+        cookdetail::completePartFrames(entry.mesh, parts);
         result.meshes.push_back(std::move(entry));
     }
 
@@ -673,20 +761,24 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
             GltfImportedMesh entry{};
             entry.name = mesh.name ? std::string(mesh.name) : ("mesh_" + std::to_string(m));
             entry.mesh.materials = materials;
+            parts.clear();
             for (cgltf_size p = 0; p < mesh.primitives_count; ++p) {
                 const DecodedPrimitive decoded = decodePrimitive(data, mesh.primitives[p]);
                 if (decoded.error) {
                     return Result<GltfImportResult>::error(StatusCode::CorruptData,
                                                            decoded.error);
                 }
-                appendDecodedPrimitive(decoded, &toCyngine, entry.mesh);
+                appendDecodedPrimitive(decoded, &toCyngine, entry.mesh, parts);
                 if (options.mergeMeshes) {
-                    appendDecodedPrimitive(decoded, &toCyngine, result.mergedMesh);
+                    appendDecodedPrimitive(decoded, &toCyngine, result.mergedMesh, mergedParts);
                 }
             }
+            cookdetail::completePartFrames(entry.mesh, parts);
             result.meshes.push_back(std::move(entry));
         }
     }
+    cookdetail::completePartFrames(result.mergedMesh, mergedParts);
+    result.mergedMesh.skeleton = std::move(skeleton.bones);
 
     if (result.meshes.empty()) {
         return Result<GltfImportResult>::error(StatusCode::EmptyInput,

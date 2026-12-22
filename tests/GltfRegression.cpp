@@ -9,6 +9,8 @@
 #include <cyskalyr/conventions/CoordinateSystems.h>
 #include <cyskalyr/linear/Mat4.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -485,6 +487,365 @@ void testDebugGlbOfOneLevel() {
     }
 }
 
+// --- Scenes of several parts -------------------------------------------------------------------
+
+/// Binary data of a small glTF scene: each stream has its accessor and its buffer view.
+struct GlbData {
+    std::vector<u8> bin;
+    std::string views;
+    std::string accessors;
+    int count = 0;
+
+    int add(const void* data, std::size_t bytes, int componentType, const char* type, std::size_t elements,
+            const std::string& bounds = {}) {
+        while ((bin.size() % 4u) != 0u) bin.push_back(0u);
+        const std::string separator = count == 0 ? "" : ",";
+        views += separator + "{\"buffer\":0,\"byteOffset\":" + std::to_string(bin.size()) +
+                 ",\"byteLength\":" + std::to_string(bytes) + "}";
+        accessors += separator + "{\"bufferView\":" + std::to_string(count) + ",\"componentType\":" +
+                     std::to_string(componentType) + ",\"count\":" + std::to_string(elements) +
+                     ",\"type\":\"" + type + "\"" + bounds + "}";
+        const auto* b = static_cast<const u8*>(data);
+        bin.insert(bin.end(), b, b + bytes);
+        return count++;
+    }
+    int floats(const std::vector<float>& v, const char* type, std::size_t components) {
+        std::string bounds;
+        if (components == 3u) {
+            bounds = ",\"min\":[-1000,-1000,-1000],\"max\":[1000,1000,1000]";
+        }
+        return add(v.data(), v.size() * sizeof(float), 5126, type, v.size() / components, bounds);
+    }
+    int shorts(const std::vector<u16>& v, const char* type, std::size_t components) {
+        return add(v.data(), v.size() * sizeof(u16), 5123, type, v.size() / components);
+    }
+    /// `body`: scenes, nodes, meshes, skins.
+    std::vector<u8> glb(const std::string& body) const {
+        return packGlb("{\"asset\":{\"version\":\"2.0\"}," + body + ",\"buffers\":[{\"byteLength\":" +
+                           std::to_string(bin.size()) + "}],\"bufferViews\":[" + views +
+                           "],\"accessors\":[" + accessors + "]}",
+                       bin);
+    }
+};
+
+/// The corners of a parallelogram o, o + u, o + u + v, o + v; its face looks along cross(u, v).
+std::vector<float> quad(const cyskalyr::Vec3& o, const cyskalyr::Vec3& u, const cyskalyr::Vec3& v) {
+    std::vector<float> out;
+    for (const cyskalyr::Vec3& p : {o, o + u, o + u + v, o + v}) {
+        out.insert(out.end(), {p.x, p.y, p.z});
+    }
+    return out;
+}
+
+std::string attribute(const char* name, int accessor) {
+    return std::string("\"") + name + "\":" + std::to_string(accessor);
+}
+
+/// Every vertex normal of `m` is the normal of its flat face.
+bool normalsFollowFaces(const cyprisme::RawMesh& m) {
+    if (m.normals.size() != m.positions.size() || m.indices.empty()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < m.indices.size(); ++i) {
+        if (!(cyskalyr::dot(faceNormal(m, i / 3u), m.normals[m.indices[i]]) > 0.999f)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// B8 (audit of 2026-12-22): merged with a part that has normals, a part without got "up" everywhere,
+// and the cleaner, which generates normals only when the whole stream is missing, left them.
+void testPartWithoutNormals() {
+    for (int variant = 0; variant < 8; ++variant) {
+        const bool wallFirst = (variant & 1) != 0;
+        const bool twoNodes = (variant & 2) != 0;
+        const bool mirrored = (variant & 4) != 0;
+        GlbData d;
+        const int indices = d.shorts({0, 1, 2, 0, 2, 3}, "SCALAR", 1);
+        const std::string tail = "},\"indices\":" + std::to_string(indices) + "}";
+        const std::string floor =
+            "{\"attributes\":{" +
+            attribute("POSITION", d.floats(quad({0, 0, 0}, {0, 0, 1}, {1, 0, 0}), "VEC3", 3)) + "," +
+            attribute("NORMAL", d.floats({0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0}, "VEC3", 3)) + tail;
+        const std::string wall =
+            "{\"attributes\":{" +
+            attribute("POSITION", d.floats(quad({3, 0, 0}, {1, 0, 0}, {0, 1, 0}), "VEC3", 3)) + tail;
+        const std::string& first = wallFirst ? wall : floor;
+        const std::string& second = wallFirst ? floor : wall;
+        const std::string placement =
+            mirrored ? "\"scale\":[-2,1,1],\"rotation\":[0,0.6,0,0.8]" : "\"translation\":[1,2,3]";
+        const auto glb = d.glb(
+            twoNodes ? "\"nodes\":[{\"mesh\":0," + placement + "},{\"mesh\":1," + placement +
+                           "}],\"meshes\":[{\"primitives\":[" + first + "]},{\"primitives\":[" + second + "]}]"
+                     : "\"nodes\":[{\"mesh\":0," + placement + "}],\"meshes\":[{\"primitives\":[" + first +
+                           "," + second + "]}]");
+        const auto res = cyprisme::importGltfFromMemory(glb);
+        CYPRISME_CHECK(res.hasValue());
+        if (!res) continue;
+        const auto& merged = res.value().mergedMesh;
+        CYPRISME_CHECK(merged.positions.size() == 8u && merged.submeshes.size() == 2u);
+        CYPRISME_CHECK(normalsFollowFaces(merged));
+        if (!twoNodes) {
+            CYPRISME_CHECK(normalsFollowFaces(res.value().meshes[0].mesh));
+        }
+        const auto cleaned = cyprisme::cleanMesh(merged);
+        CYPRISME_CHECK(cleaned.hasValue() && normalsFollowFaces(cleaned.value().mesh));
+    }
+}
+
+// B8, tangents: the same as if the part had been imported alone, and always perpendicular to the normal.
+void testPartWithoutTangents() {
+    // A quad on the plane z = 0 of glTF whose right half mirrors the texture of its left half.
+    const std::vector<float> positions{0, 0, 0, 1, 0, 0, 2, 0, 0, 2, 1, 0, 1, 1, 0, 0, 1, 0};
+    const std::vector<float> uvs{0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 0, 0};
+    std::vector<float> normals;
+    for (int i = 0; i < 6; ++i) normals.insert(normals.end(), {0.0f, 0.0f, 1.0f});
+    const std::vector<u16> indices{0, 1, 4, 0, 4, 5, 1, 2, 3, 1, 3, 4};
+
+    const auto import = [&](bool withOther) {
+        GlbData d;
+        const std::string tail = "},\"indices\":" + std::to_string(d.shorts(indices, "SCALAR", 1)) + "}";
+        const std::string pos = attribute("POSITION", d.floats(positions, "VEC3", 3));
+        const std::string nrm = attribute("NORMAL", d.floats(normals, "VEC3", 3));
+        std::string primitives = "{\"attributes\":{" + pos + "," + nrm + "," +
+                                 attribute("TEXCOORD_0", d.floats(uvs, "VEC2", 2)) + tail;
+        if (withOther) {
+            std::vector<float> own;
+            for (int i = 0; i < 6; ++i) own.insert(own.end(), {0.0f, 1.0f, 0.0f, 1.0f});
+            // With tangents; then without tangents nor texture coordinates, facing glTF +X, where the
+            // default (1, 0, 0) of Cyngine's frame is no tangent.
+            primitives += ",{\"attributes\":{" + pos + "," + nrm + "," +
+                          attribute("TANGENT", d.floats(own, "VEC4", 4)) + tail;
+            primitives += ",{\"attributes\":{" + pos + "," + nrm + tail;
+        }
+        return cyprisme::importGltfFromMemory(
+            d.glb("\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[" + primitives + "]}]"));
+    };
+    const auto alone = import(false);
+    const auto merged = import(true);
+    CYPRISME_CHECK(alone.hasValue() && merged.hasValue());
+    if (!alone || !merged) return;
+    const auto expectedMesh = cyprisme::cleanMesh(alone.value().mergedMesh);
+    CYPRISME_CHECK(expectedMesh.hasValue());
+    const auto& expected = expectedMesh.value().mesh;
+    for (const cyprisme::RawMesh* m : {&merged.value().mergedMesh, &merged.value().meshes[0].mesh}) {
+        CYPRISME_CHECK(m->tangents.size() == m->positions.size());
+        CYPRISME_CHECK(m->submeshes.size() == 3u);
+        for (std::size_t i = 0; i < m->indices.size() && i < m->tangents.size() * 6u; ++i) {
+            const cyskalyr::Vec4 t = m->tangents[m->indices[i]];
+            CYPRISME_CHECK(nearF(cyskalyr::dot(cyskalyr::Vec3{t.x, t.y, t.z}, m->normals[m->indices[i]]), 0.0f));
+            CYPRISME_CHECK(nearF(t.x * t.x + t.y * t.y + t.z * t.z, 1.0f));
+        }
+        // First part, triangle by triangle: the corners of the mesh cleaned alone.
+        const auto corner = [](const cyprisme::RawMesh& mesh, std::size_t i) {
+            const cyskalyr::Vec3 p = mesh.positions[mesh.indices[i]];
+            const cyskalyr::Vec4 t = mesh.tangents[mesh.indices[i]];
+            return std::array<float, 7>{p.x, p.y, p.z, t.x, t.y, t.z, t.w};
+        };
+        CYPRISME_CHECK(expected.indices.size() == 12u);
+        for (std::size_t tri = 0; tri < 4u; ++tri) {
+            bool found = false;
+            for (std::size_t other = 0; other < 4u && !found; ++other) {
+                std::size_t same = 0;
+                for (std::size_t a = 0; a < 3u; ++a) {
+                    for (std::size_t b = 0; b < 3u; ++b) {
+                        const auto x = corner(*m, tri * 3u + a);
+                        const auto y = corner(expected, other * 3u + b);
+                        bool equal = true;
+                        for (std::size_t k = 0; k < 7u; ++k) equal = equal && nearF(x[k], y[k]);
+                        same += equal ? 1u : 0u;
+                    }
+                }
+                found = same == 3u;
+            }
+            CYPRISME_CHECK(found);
+        }
+    }
+    // glTF 2.0 (3.7.2.1): without normals, the tangents of the file are ignored.
+    GlbData d;
+    const std::string tail = "},\"indices\":" + std::to_string(d.shorts(indices, "SCALAR", 1)) + "}";
+    std::vector<float> wrong;
+    for (int i = 0; i < 6; ++i) wrong.insert(wrong.end(), {0.0f, 0.0f, 1.0f, 1.0f});
+    const auto ignored = cyprisme::importGltfFromMemory(
+        d.glb("\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{" +
+              attribute("POSITION", d.floats(positions, "VEC3", 3)) + "," +
+              attribute("TANGENT", d.floats(wrong, "VEC4", 4)) + tail + "]}]"));
+    CYPRISME_CHECK(ignored.hasValue() && ignored.value().mergedMesh.tangents.empty());
+}
+
+using cyskalyr::DMat4;
+
+/// A character with a floor beside it and a sword in its hand. With `cape`, a second skinned mesh whose
+/// skeleton shares the hand (other order) and the root (other bind matrix), and has a bone of its own.
+struct AnimatedScene {
+    enum Node { Body, Cape, Floor, Root, Hand, Sword, Tail, NodeCount };
+    static constexpr const char* kNames[NodeCount] = {"body", "cape", "floor", "root", "hand", "sword", "tail"};
+    static constexpr int kParents[NodeCount] = {-1, -1, -1, -1, Root, Hand, Root};
+    cyskalyr::DVec3 translations[NodeCount] = {{9, 9, 9}, {-9, 9, 9}, {0, -1, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0.5, 0}, {0, 0, -1}};
+    cyskalyr::DQuat rotations[NodeCount] = {};
+    std::vector<float> meshes[NodeCount];
+    std::vector<int> capeJoints{Tail, Hand, Root};
+    DMat4 bodyBind[2]; ///< Inverse bind matrices of root, hand.
+    DMat4 capeBind[3]; ///< Of tail, hand, root.
+    bool cape = false;
+
+    explicit AnimatedScene(bool withCape) : cape(withCape) {
+        rotations[Hand] = {0.6, 0.0, 0.0, 0.8};
+        rotations[Sword] = {0.0, 0.6, 0.0, 0.8};
+        meshes[Body] = quad({1, 0, 0}, {1, 0, 0}, {0, 2, 0});
+        meshes[Cape] = quad({1, 0, -1}, {1, 0, 0}, {0, 1, 0});
+        meshes[Floor] = quad({0, 0, 0}, {0, 0, 1}, {1, 0, 0});
+        meshes[Sword] = quad({0, 0, 0}, {0.25f, 0, 0}, {0, 1, 0});
+        // The pose of the nodes in the file is not the bind pose of the hand.
+        bodyBind[0] = cyskalyr::inverse(world(Root));
+        bodyBind[1] = cyskalyr::inverse(world(Hand)) * DMat4::fromTranslation({0.0, 0.25, 0.5});
+        capeBind[0] = cyskalyr::inverse(world(Tail));
+        capeBind[1] = bodyBind[1];
+        capeBind[2] = bodyBind[0] * DMat4::fromTranslation({0.5, 0.0, 0.0});
+    }
+    [[nodiscard]] DMat4 local(int node) const {
+        return DMat4::fromTRS(translations[node], rotations[node], {1.0, 1.0, 1.0});
+    }
+    [[nodiscard]] DMat4 world(int node) const {
+        return kParents[node] < 0 ? local(node) : world(kParents[node]) * local(node);
+    }
+
+    [[nodiscard]] std::vector<u8> glb() const {
+        GlbData d;
+        const int indices = d.shorts({0, 1, 2, 0, 2, 3}, "SCALAR", 1);
+        // Corners bound to one joint each, or to two.
+        const int joints = d.shorts({0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4);
+        const int capeSlots = d.shorts({0, 0, 0, 0, 2, 1, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0}, "VEC4", 4);
+        const int weights = d.floats({1, 0, 0, 0, 0.5f, 0.5f, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4);
+        const auto matrices = [&d](const DMat4* m, std::size_t count) {
+            std::vector<float> v;
+            for (std::size_t i = 0; i < count; ++i) {
+                for (int c = 0; c < 4; ++c) {
+                    for (int r = 0; r < 4; ++r) v.push_back(static_cast<float>(m[i].at(r, c)));
+                }
+            }
+            return std::to_string(d.floats(v, "MAT4", 16));
+        };
+        std::string nodes;
+        std::string meshList;
+        int meshCount = 0;
+        for (int n = 0; n < NodeCount; ++n) {
+            const auto& t = translations[n];
+            const auto& q = rotations[n];
+            nodes += std::string(n == 0 ? "" : ",") + "{\"name\":\"" + kNames[n] + "\",\"translation\":[" +
+                     std::to_string(t.x) + "," + std::to_string(t.y) + "," + std::to_string(t.z) +
+                     "],\"rotation\":[" + std::to_string(q.x) + "," + std::to_string(q.y) + "," +
+                     std::to_string(q.z) + "," + std::to_string(q.w) + "]";
+            std::string children;
+            for (int c = 0; c < NodeCount; ++c) {
+                if (kParents[c] == n) children += (children.empty() ? "" : ",") + std::to_string(c);
+            }
+            if (!children.empty()) nodes += ",\"children\":[" + children + "]";
+            if (!meshes[n].empty() && (n != Cape || cape)) {
+                const bool skinned = n == Body || n == Cape;
+                nodes += ",\"mesh\":" + std::to_string(meshCount);
+                if (skinned) nodes += std::string(",\"skin\":") + (n == Body ? "0" : "1");
+                meshList += std::string(meshCount == 0 ? "" : ",") + "{\"primitives\":[{\"attributes\":{" +
+                            attribute("POSITION", d.floats(meshes[n], "VEC3", 3)) +
+                            (skinned ? "," + attribute("JOINTS_0", n == Body ? joints : capeSlots) + "," +
+                                           attribute("WEIGHTS_0", weights)
+                                     : std::string()) +
+                            "},\"indices\":" + std::to_string(indices) + "}]}";
+                ++meshCount;
+            }
+            nodes += "}";
+        }
+        std::string skins = "{\"joints\":[3,4],\"inverseBindMatrices\":" + matrices(bodyBind, 2) + "}";
+        if (cape) {
+            skins += ",{\"joints\":[6,4,3],\"inverseBindMatrices\":" + matrices(capeBind, 3) + "}";
+        }
+        return d.glb("\"nodes\":[" + nodes + "],\"meshes\":[" + meshList + "],\"skins\":[" + skins + "]");
+    }
+
+    /// Where the glTF puts corner `c` of the mesh of `node`, in Cyngine's frame.
+    [[nodiscard]] cyskalyr::DVec3 corner(int node, std::size_t c) const {
+        const float* p = meshes[node].data() + c * 3u;
+        const cyskalyr::DVec3 v{p[0], p[1], p[2]};
+        const auto skin = [&](int joint, const DMat4& bind) { return cyskalyr::transformPoint(world(joint) * bind, v); };
+        cyskalyr::DVec3 r{};
+        if (node == Body) {
+            const cyskalyr::DVec3 root = skin(Root, bodyBind[0]);
+            const cyskalyr::DVec3 hand = skin(Hand, bodyBind[1]);
+            r = c == 0u ? root : c == 1u ? (root + hand) * 0.5 : hand;
+        } else if (node == Cape) {
+            const cyskalyr::DVec3 tail = skin(Tail, capeBind[0]);
+            const cyskalyr::DVec3 hand = skin(Hand, capeBind[1]);
+            const cyskalyr::DVec3 root = skin(Root, capeBind[2]);
+            r = c == 0u ? tail : c == 1u ? (root + hand) * 0.5 : c == 2u ? hand : root;
+        } else {
+            r = cyskalyr::transformPoint(world(node), v);
+        }
+        return cyskalyr::pointFromFrame(cyskalyr::kGltfFrame, r);
+    }
+
+    /// The largest distance (cm) between the merged mesh skinned with the pose of this scene and the glTF.
+    /// `mesh` was imported from the scene in its first pose; bones are found by their name.
+    [[nodiscard]] double error(const cyprisme::RawMesh& mesh) const {
+        const auto bones = mesh.skeleton.size();
+        const auto boneWorld = [&](auto&& self, std::size_t b) -> DMat4 {
+            DMat4 m(mesh.skeleton[b].bindLocalMatrix);
+            for (int n = 0; n < NodeCount; ++n) {
+                if (mesh.skeleton[b].name == kNames[n]) {
+                    m = cyskalyr::matrixFromFrame(cyskalyr::kGltfFrame, local(n));
+                }
+            }
+            const auto parent = mesh.skeleton[b].parentIndex;
+            return parent < 0 ? m : self(self, static_cast<std::size_t>(parent)) * m;
+        };
+        double worst = 0.0;
+        std::size_t vertex = 0;
+        for (int n = 0; n < NodeCount; ++n) {
+            if (meshes[n].empty() || (n == Cape && !cape)) {
+                continue;
+            }
+            for (std::size_t c = 0; c < 4u; ++c, ++vertex) {
+                if (vertex >= mesh.positions.size() || vertex >= mesh.skinBoneIndices.size()) return 1e9;
+                cyskalyr::DVec3 p{};
+                for (std::size_t k = 0; k < 4u; ++k) {
+                    const float w = mesh.skinBoneWeights[vertex][k];
+                    const std::size_t b = mesh.skinBoneIndices[vertex][k];
+                    if (w == 0.0f) continue;
+                    if (b >= bones) return 1e9;
+                    p = p + cyskalyr::transformPoint(boneWorld(boneWorld, b) * DMat4(mesh.skeleton[b].inverseBindMatrix),
+                                                     cyskalyr::DVec3(mesh.positions[vertex])) * static_cast<double>(w);
+                }
+                worst = std::max(worst, cyskalyr::length(p - corner(n, c)));
+            }
+        }
+        return vertex == mesh.positions.size() ? worst : 1e9;
+    }
+    void move() {
+        rotations[Root] = {0.0, 0.6, 0.0, 0.8};
+        rotations[Hand] = {0.0, 0.0, 0.6, 0.8};
+        rotations[Tail] = {0.8, 0.0, 0.0, 0.6};
+        translations[Root] = {1.0, 0.5, -2.0};
+    }
+};
+
+// B8: a static part merged with an animated one was hung on bone 0. The floor stays, the sword follows
+// the hand that holds it.
+void testStaticPartsOfAnAnimatedScene() {
+    AnimatedScene scene(false);
+    const auto res = cyprisme::importGltfFromMemory(scene.glb());
+    CYPRISME_CHECK(res.hasValue());
+    if (!res) return;
+    const auto& mesh = res.value().mergedMesh;
+    CYPRISME_CHECK(scene.error(mesh) < 0.01);
+    scene.move();
+    CYPRISME_CHECK(scene.error(mesh) < 0.01);
+    // root, hand, and one bone that never moves; the skeleton of the skinned mesh itself has no such bone.
+    CYPRISME_CHECK(mesh.skeleton.size() == 3u);
+    CYPRISME_CHECK(res.value().meshes[0].mesh.skeleton.size() == 2u);
+    const auto cooked = cyprisme::cookMesh(mesh);
+    CYPRISME_CHECK(cooked.hasValue() && cooked.value().asset.skeletal.bones.size() == 3u);
+}
+
 } // namespace
 
 int main() {
@@ -496,6 +857,9 @@ int main() {
     testMalformedFilesAreRejected();
     testDebugGlbRoundTrip();
     testDebugGlbOfOneLevel();
+    testPartWithoutNormals();
+    testPartWithoutTangents();
+    testStaticPartsOfAnAnimatedScene();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "GltfRegression FAILED (%d failures)\n", gFailures);

@@ -52,6 +52,15 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   Seules les tranches d’un matériau opaque restent `Opaque` ; les autres sont `UnknownOpaque` (-4),
   et leur shader any-hit est appelé. **Les résultats changent** : micromaps à recuire pour ces
   maillages.
+- **B8, parties glTF sans normales** : fusionnée avec une partie qui a des normales, une partie qui
+  n’en a pas recevait « vers le haut » à chaque sommet, et rien ne le corrigeait ensuite ; de même pour
+  les tangentes. Elles sont maintenant générées pour chaque partie incomplète, dans le maillage
+  fusionné et dans celui de chaque nœud. Comme le demande glTF, les tangentes d’une partie sans
+  normales sont ignorées. Un maillage sans squelette fusionné avec un maillage animé était accroché à
+  l’os 0 : il suit maintenant l’articulation au-dessus de son nœud (une épée dans une main), sinon un
+  os qui ne bouge jamais, `cyprisme_static`, ajouté à la fin du squelette. **Les résultats changent**
+  pour ces fichiers : à réimporter et recuire. Nouveau fichier interne `src/cook/VertexFrames.cpp` (à
+  ajouter à une compilation faite à la main).
 
 ## 0.8.1 (pas encore publiée)
 

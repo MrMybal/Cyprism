@@ -29,7 +29,9 @@ struct GltfImportedMesh {
 };
 
 struct GltfImportResult {
-    /// Combined mesh when `mergeMeshes == true`.
+    /// Combined mesh when `mergeMeshes == true`. Normals and tangents that only some primitives have are
+    /// generated for the others. In an animated file, a mesh without a skin is bound to the joint above
+    /// its node, else to a bone that never moves ("cyprisme_static"), added at the end of the skeleton.
     RawMesh mergedMesh;
     /// Per-node mesh instances with double-precision hierarchy transforms.
     std::vector<GltfImportedMesh> meshes;

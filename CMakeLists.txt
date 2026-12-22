@@ -316,6 +316,7 @@ add_library(CyprismeCook STATIC
     src/cook/ProxyBuilder.cpp
     src/cook/RtPreparer.cpp
     src/cook/SkeletalCooker.cpp
+    src/cook/VertexFrames.cpp
     src/cook/Writer.cpp
     ${CYPRISME_MESHOPT_COOK_SOURCES}
 )
