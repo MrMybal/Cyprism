@@ -20,6 +20,14 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   manquantes d’un objet sans DAG. **Hôtes GPU** : `DagTraversalResources` a un tampon de plus,
   `openableGroupBits` (le dernier), à envoyer avec `residentPageBits` ; `isDagNodeInResidentCut` est
   le prédicat à plat de la même coupe.
+- **B3, pages visibles retirées** (`PageStreamer`) : le chargeur n’entendait parler que des pages
+  absentes ; une page dessinée à chaque image paraissait donc vieille et partait la première
+  (caméra mobile, budget = besoin + 10 % : 82 retraits sur 99 touchaient des pages à l’écran).
+  `DagSelectionScratch::usedPages` (nouveau) donne les pages utiles présentes en mémoire, et
+  `planFrame` ne les retire jamais. **Changement d’API** :
+  `planFrame(asset, requestedPages, usedPages, frameIndex)` ; passer `scratch.usedPages`. **Hôtes
+  GPU** : `requestedPageBits` devient `neededPageBits`, qui marque aussi les pages utiles présentes
+  en mémoire : à relire pour obtenir `usedPages`. `requestedPageSeen` devient `neededPageSeen`.
 
 ## 0.8.1 (pas encore publiée)
 

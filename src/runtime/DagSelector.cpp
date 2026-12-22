@@ -148,28 +148,28 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     const bool useMask = (view.residentPageMask != nullptr && view.residentPageMaskSize > 0u);
     if (useMask) {
         // Sized every call (allocation-free once reserved) so page requests are never dropped.
-        scratch.requestedPageSeen.assign(asset.pageTable.size(), 0u);
+        scratch.neededPageSeen.assign(asset.pageTable.size(), 0u);
     }
-    const auto recordPageRequest = [&](u32 pageIdx) noexcept {
-        if (pageIdx < scratch.requestedPageSeen.size() && scratch.requestedPageSeen[pageIdx] == 0u) {
-            scratch.requestedPageSeen[pageIdx] = 1u;
-            scratch.requestedPages.push_back(pageIdx);
-        }
-    };
     const auto isResident = [&](u32 pageIdx) noexcept -> bool {
         if (!useMask) {
             return true;
         }
         return pageIdx < view.residentPageMaskSize && view.residentPageMask[pageIdx] != 0u;
     };
+    // The view needs this page: requested when it is missing, used when it is there. The array is
+    // empty without a mask.
+    const auto needPage = [&](u32 pageIdx) noexcept {
+        if (pageIdx < scratch.neededPageSeen.size() && scratch.neededPageSeen[pageIdx] == 0u) {
+            scratch.neededPageSeen[pageIdx] = 1u;
+            (isResident(pageIdx) ? scratch.usedPages : scratch.requestedPages).push_back(pageIdx);
+        }
+    };
 
     // Non-DAG fallback: select all resident LOD0 meshlets. Nothing coarser can stand for a missing
     // page: it is requested.
     if (asset.dagNodes.empty()) {
         for (const auto& desc : asset.pageTable) {
-            if (!isResident(desc.pageIndex)) {
-                recordPageRequest(desc.pageIndex);
-            }
+            needPage(desc.pageIndex);
         }
         for (const auto& page : asset.pages) {
             if (view.residentPageMask && page.pageIndex < view.residentPageMaskSize &&
@@ -278,9 +278,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
             if (!isRoot && !parentErrorTooHigh(node)) {
                 continue; // finer than the view needs
             }
-            if (!isResident(node.pageIndex)) {
-                recordPageRequest(node.pageIndex);
-            }
+            needPage(node.pageIndex);
             if (!isRoot && !isOpenable(node.groupIndex)) {
                 continue; // a coarser cluster stands for it
             }
@@ -314,9 +312,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     // `drawable`: the group that contains the node is opened, or the node is a root.
     const auto visitNode = [&](u32 ni, bool drawable) noexcept {
         const auto& node = nodes[ni];
-        if (!isResident(node.pageIndex)) {
-            recordPageRequest(node.pageIndex);
-        }
+        needPage(node.pageIndex);
         const u32 g = createdBy[ni];
         if (g < groupCount && !selfErrorAcceptable(node)) {
             if (stamps[g] != epoch) {

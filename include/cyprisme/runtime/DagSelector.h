@@ -48,8 +48,12 @@ struct SelectedClusterRef {
 /// Preallocatable scratch buffers enabling ZERO dynamic allocations during `selectDagCut`.
 struct DagSelectionScratch {
     std::vector<SelectedClusterRef> selectedClusters;
+    /// With a residency mask, the pages the view needs (the ideal cut and the clusters above it, each
+    /// page once): `requestedPages` are the missing ones, `usedPages` those in memory. Both go to
+    /// `PageStreamer::planFrame`; a page in neither list may be evicted.
     std::vector<u32> requestedPages;
-    std::vector<u8> requestedPageSeen;
+    std::vector<u32> usedPages;
+    std::vector<u8> neededPageSeen;
     /// Dense `pageIndex -> resident page` table rebuilt per call (O(pages), replaces linear lookups).
     std::vector<const MeshletPageData*> pageLookup;
     /// Top-down traversal state: pending groups and per-group visit stamps (never cleared, so
@@ -67,7 +71,8 @@ struct DagSelectionScratch {
     void reserveForAsset(const CyprismeAsset& asset) {
         selectedClusters.reserve(asset.dagNodes.size());
         requestedPages.reserve(asset.pageTable.size());
-        requestedPageSeen.reserve(asset.pageTable.size());
+        usedPages.reserve(asset.pageTable.size());
+        neededPageSeen.reserve(asset.pageTable.size());
         pageLookup.reserve(asset.pageTable.size());
         groupStack.reserve(asset.dagGroups.size());
         groupVisitStamp.reserve(asset.dagGroups.size());
@@ -78,7 +83,8 @@ struct DagSelectionScratch {
     void clear() noexcept {
         selectedClusters.clear();
         requestedPages.clear();
-        requestedPageSeen.clear();
+        usedPages.clear();
+        neededPageSeen.clear();
         pageLookup.clear();
         groupStack.clear();
     }
@@ -104,7 +110,7 @@ void computeOpenableGroups(const CyprismeAsset& asset, std::span<const u8> resid
 /// With a residency mask, the finest cut whose pages are all in memory is taken, never finer than
 /// the view needs: no hole while a page is missing. `requestedPages` receives every missing page
 /// the view needs: those of the ideal cut and those of the clusters above it, without which the
-/// ideal cut cannot be reached.
+/// ideal cut cannot be reached; `usedPages` those it needs and that are in memory.
 /// With `asset.dagTraversal` the cost is proportional to the visited part of the
 /// DAG (groups too coarse for the view and their children), not to the total node count.
 /// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand

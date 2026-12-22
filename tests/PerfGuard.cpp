@@ -139,7 +139,7 @@ void guardPlanFrame(const cyprisme::CyprismeAsset& asset) {
     double worst = 0.0;
     for (cyprisme::u64 frame = 1; frame <= 20; ++frame) {
         const auto a = Clock::now();
-        auto plan = ps.planFrame(tableOnly, req, frame);
+        auto plan = ps.planFrame(tableOnly, req, {}, frame);
         worst = std::max(worst, std::chrono::duration<double, std::milli>(Clock::now() - a).count());
         for (auto e : plan.pagesToEvict) ps.markPageEvicted(e);
         for (auto l : plan.pagesToLoad) ps.markPageLoaded(l, 0, frame);

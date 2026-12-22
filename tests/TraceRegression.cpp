@@ -84,7 +84,8 @@ int main() {
             cyprisme::PageStreamer streamer;
             streamer.configure(read.value(), {});
             loader.applyCompletions(streamer, read.value(), 42);
-            (void)streamer.planFrame(read.value(), {0}, 42);
+            const cyprisme::u32 rootPage = 0;
+            (void)streamer.planFrame(read.value(), {}, {&rootPage, 1}, 42);
             require(!cyprisme::cookMesh({}, settings), "empty input unexpectedly accepted");
         }
         session.Stop();

@@ -26,7 +26,9 @@
 //                        residency (both are uploaded when pages arrive or leave); ignored when
 //                        residencyEnabled == 0. A group that is too coarse but not openable keeps
 //                        its coarse clusters on screen, and the pages it lacks are requested.
-//   requestedPageBits  = 1 bit per page, cleared by the host every frame (deduplicates requests).
+//   neededPageBits     = 1 bit per page, cleared by the host every frame. Afterwards: the pages the
+//                        view needs, in memory or not. Those in memory are the `usedPages` that
+//                        `PageStreamer::planFrame` must not evict; the others are in requestedPages.
 
 #include "CyprismeCulling.slang"
 
@@ -72,7 +74,7 @@ struct DagTraversalResources {
     RWStructuredBuffer<uint> counters;    // [queue0, queue1, selected, requested]
     RWStructuredBuffer<uint> indirectArgs; // DispatchIndirect (x, y, z) for TraverseGroups
     RWStructuredBuffer<cyprisme::gpu::GpuSelectedCluster> selected;
-    RWStructuredBuffer<uint> requestedPageBits;
+    RWStructuredBuffer<uint> neededPageBits;
     RWStructuredBuffer<uint> requestedPages;
     StructuredBuffer<uint> openableGroupBits;
 };
@@ -146,9 +148,14 @@ bool isGroupOpenable(uint g) {
     return (gDag.openableGroupBits[g >> 5u] & (1u << (g & 31u))) != 0u;
 }
 
-void requestPage(uint pageIndex) {
-    uint previous = cypAtomicOr(gDag.requestedPageBits, pageIndex >> 5u, 1u << (pageIndex & 31u));
-    if ((previous & (1u << (pageIndex & 31u))) == 0u) {
+/// The view needs this page: its bit is set, and it is requested once if it is not `resident`.
+void needPage(uint pageIndex, bool resident) {
+    uint bit = 1u << (pageIndex & 31u);
+    if (gDagConstants.residencyEnabled == 0u || (gDag.neededPageBits[pageIndex >> 5u] & bit) != 0u) {
+        return; // already recorded: no atomic for the other clusters of the page
+    }
+    uint previous = cypAtomicOr(gDag.neededPageBits, pageIndex >> 5u, bit);
+    if (!resident && (previous & bit) == 0u) {
         uint slot = cypAtomicAdd(gDag.counters, kCounterRequested, 1u);
         if (slot < gDagConstants.requestedCapacity) {
             gDag.requestedPages[slot] = pageIndex;
@@ -172,15 +179,13 @@ void openGroup(uint g, uint outQueue) {
 }
 
 /// Cut predicate for one node, reached from the group that contains it (or a root node): the view
-/// needs it, so its page is requested if it is missing. Too coarse -> its creating group is visited,
+/// needs it, and its page with it. Too coarse -> its creating group is visited,
 /// and stands for it when it can be opened. Else it is emitted, if the group it was reached from is
 /// opened (`drawable`). Same cut as `isDagNodeInResidentCut` on every node.
 void visitDagNode(uint ni, bool drawable, uint outQueue) {
     GpuDagNode node = gDag.nodes[ni];
     bool resident = isPageResident(node.pageIndex);
-    if (!resident) {
-        requestPage(node.pageIndex);
-    }
+    needPage(node.pageIndex, resident);
     uint below = gDag.nodeCreatedByGroup[ni];
     float selfErr = computeProjectedErrorPixelsGpu(node.boundingSphere, node.error,
                                                    gDagConstants.view);

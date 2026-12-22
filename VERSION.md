@@ -19,6 +19,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   to reach it), and the missing pages of an asset without a DAG. **GPU hosts**:
   `DagTraversalResources` has one more buffer, `openableGroupBits` (last), to upload with
   `residentPageBits`; `isDagNodeInResidentCut` is the flat predicate for the same cut.
+- **B3, visible pages evicted** (`PageStreamer`): the streamer only heard of the missing pages, so a
+  page drawn at every frame looked old and left first (moving camera, budget = need + 10 %: 82 of 99
+  evictions hit pages on screen). `DagSelectionScratch::usedPages` (new) lists the needed pages that
+  are in memory, and `planFrame` never evicts them. **API change**:
+  `planFrame(asset, requestedPages, usedPages, frameIndex)`; pass `scratch.usedPages`. **GPU
+  hosts**: `requestedPageBits` becomes `neededPageBits`, which also marks the needed pages that are
+  in memory: read it back for `usedPages`. `requestedPageSeen` becomes `neededPageSeen`.
 
 ## 0.8.1 (not yet released)
 

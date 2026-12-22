@@ -5,6 +5,7 @@
 #include "cyprisme/core/Types.h"
 #include "cyprisme/runtime/Asset.h"
 
+#include <span>
 #include <vector>
 
 namespace cyprisme {
@@ -23,15 +24,20 @@ struct StreamPlan {
     u64 budgetBytes = 0;
 };
 
-/// Deterministic LRU page residency planner with permanently pinned Root Page 0.
+/// Deterministic LRU page residency planner with permanently pinned Root Page 0. A page the view
+/// uses this frame is never evicted.
 class PageStreamer {
 public:
     explicit PageStreamer(const PageStreamerConfig& config = {}) noexcept;
 
     void configure(const CyprismeAsset& asset, const PageStreamerConfig& config);
 
-    [[nodiscard]] StreamPlan planFrame(const CyprismeAsset& asset,
-                                       const std::vector<u32>& requestedPages, u64 frameIndex);
+    /// Evictions and loads of one frame, from the two lists `selectDagCut` fills for the view (their
+    /// concatenation, for an asset drawn by several views): `requestedPages`, needed and missing, and
+    /// `usedPages`, needed and in memory. Without the second, a page drawn at every frame would look
+    /// as old as one that left the screen, and would be evicted as soon as the budget is short.
+    [[nodiscard]] StreamPlan planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
+                                       std::span<const u32> usedPages, u64 frameIndex);
 
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;

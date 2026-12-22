@@ -228,7 +228,7 @@ void testZeroCopyPageDecodeAndStreaming() {
         std::vector<cyprisme::u32> all;
         for (const auto& d : asset.pageTable) all.push_back(d.pageIndex);
         for (cyprisme::u64 frame = 1; frame <= 6; ++frame) {
-            const auto plan = ps.planFrame(empty, all, frame);
+            const auto plan = ps.planFrame(empty, all, {}, frame);
             for (auto e : plan.pagesToEvict) ps.markPageEvicted(e);
             for (auto l : plan.pagesToLoad) ps.markPageLoaded(l, 0u, frame);
             CYPRISME_CHECK(ps.residentBytes() <= pc.budgetBytes + largest);
@@ -243,7 +243,7 @@ void testZeroCopyPageDecodeAndStreaming() {
         tiny.budgetBytes = largest / 2u;
         cyprisme::PageStreamer ps2;
         ps2.configure(empty, tiny);
-        const auto plan = ps2.planFrame(empty, {largestIdx}, 1u);
+        const auto plan = ps2.planFrame(empty, {&largestIdx, 1u}, {}, 1u);
         CYPRISME_CHECK(plan.pagesToEvict.empty());
         for (auto l : plan.pagesToLoad) {
             CYPRISME_CHECK(l != largestIdx); // only pinned root pages may load

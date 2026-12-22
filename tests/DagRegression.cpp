@@ -252,7 +252,7 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
     cyprisme::selectDagCut(streamAsset, closeView, scratch);
     CYPRISME_CHECK(!scratch.requestedPages.empty());
 
-    const auto plan1 = streamer.planFrame(streamAsset, scratch.requestedPages, 1u);
+    const auto plan1 = streamer.planFrame(streamAsset, scratch.requestedPages, scratch.usedPages, 1u);
     CYPRISME_CHECK(!plan1.pagesToLoad.empty());
     const auto applySt = streamer.applyPlanFromMemory(bin1.value(), streamAsset, plan1, 1u);
     CYPRISME_CHECK(applySt.isOk());
@@ -353,6 +353,31 @@ void testMissingPagesLeaveNoHole() {
             }
         }
 
+        // Every needed page is in one of the two lists, once.
+        {
+            const std::vector<cyprisme::u8> none(pageCount, 0u);
+            view.residentPageMask = none.data();
+            view.residentPageMaskSize = static_cast<cyprisme::u32>(pageCount);
+            cyprisme::selectDagCut(asset, view, scratch);
+            CYPRISME_CHECK(scratch.usedPages.empty());
+            std::vector<cyprisme::u32> needed = scratch.requestedPages;
+            std::vector<cyprisme::u8> mask(pageCount, 1u);
+            for (std::size_t p = 1; p < pageCount; p += 2) {
+                mask[p] = 0u;
+            }
+            view.residentPageMask = mask.data();
+            cyprisme::selectDagCut(asset, view, scratch);
+            std::vector<cyprisme::u32> both = scratch.requestedPages;
+            both.insert(both.end(), scratch.usedPages.begin(), scratch.usedPages.end());
+            CYPRISME_CHECK(std::all_of(scratch.usedPages.begin(), scratch.usedPages.end(),
+                                       [&](cyprisme::u32 p) { return mask[p] != 0u; }));
+            CYPRISME_CHECK(std::none_of(scratch.requestedPages.begin(), scratch.requestedPages.end(),
+                                        [&](cyprisme::u32 p) { return mask[p] != 0u; }));
+            std::sort(needed.begin(), needed.end());
+            std::sort(both.begin(), both.end());
+            CYPRISME_CHECK(both == needed);
+        }
+
         // Loading one requested page at a time: never a hole, and the cut ends as the full one.
         std::vector<cyprisme::u8> mask(pageCount, 0u);
         mask[0] = 1u;
@@ -388,6 +413,97 @@ void testMissingPagesLeaveNoHole() {
     cyprisme::selectDagCut(asset, far, scratch);
     CYPRISME_CHECK(scratch.selectedClusters.empty());
     CYPRISME_CHECK(scratch.requestedPages.size() == 1u && scratch.requestedPages[0] == 0u);
+}
+
+// B3 (audit of 2026-12-22): the streamer only knew the pages that were missing, so a page drawn at
+// every frame looked old and was evicted first. A page the view uses is never evicted, and a budget
+// a little above the need is enough to stay at full quality.
+void testStreamerKeepsVisiblePages() {
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 12u * 1024u;
+    auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeGrid(128, 128, 20000.0f, 20000.0f), settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    auto bytes = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    CYPRISME_CHECK(bytes.hasValue());
+    cyprisme::ReadOptions rootOnly{};
+    rootOnly.loadAllPages = false;
+    rootOnly.loadRootPageOnly = true;
+    auto read = cyprisme::readCyprismeFromMemory(bytes.value(), rootOnly);
+    CYPRISME_CHECK(read.hasValue());
+    if (!read) {
+        return;
+    }
+    cyprisme::CyprismeAsset& asset = read.value();
+    const std::size_t pageCount = asset.pageTable.size();
+
+    constexpr cyprisme::u32 kFrames = 120u;
+    const auto viewAt = [](cyprisme::u32 frame) {
+        cyprisme::DagViewParams view{};
+        view.cameraLocalPos = {-9000.0f + 150.0f * static_cast<float>(frame), 0.0f, 300.0f};
+        view.projectionScale = 900.0f;
+        view.maxErrorPixels = 16.0f; // coarse, so that a small mesh does not need all of its pages
+        return view;
+    };
+    // The pages each frame needs: those requested when none is in memory.
+    cyprisme::DagSelectionScratch scratch;
+    scratch.reserveForAsset(asset);
+    std::vector<std::vector<cyprisme::u8>> needed(kFrames, std::vector<cyprisme::u8>(pageCount, 0u));
+    const std::vector<cyprisme::u8> none(pageCount, 0u);
+    cyprisme::u64 worstNeed = 0;
+    for (cyprisme::u32 f = 0; f < kFrames; ++f) {
+        cyprisme::DagViewParams view = viewAt(f);
+        view.residentPageMask = none.data();
+        view.residentPageMaskSize = static_cast<cyprisme::u32>(pageCount);
+        cyprisme::selectDagCut(asset, view, scratch);
+        cyprisme::u64 need = 0;
+        for (const cyprisme::u32 p : scratch.requestedPages) {
+            needed[f][p] = 1u;
+            need += asset.pageTable[p].uncompressedSize;
+        }
+        worstNeed = std::max(worstNeed, need);
+    }
+    cyprisme::u64 total = 0;
+    for (const auto& desc : asset.pageTable) {
+        total += desc.uncompressedSize;
+    }
+
+    cyprisme::PageStreamerConfig config{};
+    config.budgetBytes = worstNeed + worstNeed / 10u;
+    config.maxLoadsPerFrame = 1000u;
+    CYPRISME_CHECK(config.budgetBytes < total); // else nothing has to leave
+    cyprisme::PageStreamer streamer;
+    streamer.configure(asset, config);
+    std::size_t evictions = 0;
+    std::size_t visibleEvictions = 0;
+    std::size_t degradedFrames = 0;
+    for (cyprisme::u32 f = 0; f < kFrames; ++f) {
+        cyprisme::DagViewParams view = viewAt(f);
+        view.residentPageMask = streamer.residencyMask().data();
+        view.residentPageMaskSize = static_cast<cyprisme::u32>(pageCount);
+        cyprisme::selectDagCut(asset, view, scratch);
+        const auto plan = streamer.planFrame(asset, scratch.requestedPages, scratch.usedPages, f + 1u);
+        for (const cyprisme::u32 p : plan.pagesToEvict) {
+            ++evictions;
+            visibleEvictions += needed[f][p];
+        }
+        CYPRISME_CHECK(streamer.applyPlanFromMemory(bytes.value(), asset, plan, f + 1u).isOk());
+        CYPRISME_CHECK(streamer.residentBytes() <= config.budgetBytes);
+        bool complete = true;
+        for (std::size_t p = 0; p < pageCount; ++p) {
+            complete = complete && (needed[f][p] == 0u || streamer.isPageResident(static_cast<cyprisme::u32>(p)));
+        }
+        degradedFrames += complete ? 0u : 1u;
+    }
+    std::printf("[INFO] Streaming: %zu pages, budget %llu of %llu bytes, %zu evictions, %zu visible, %zu/%u degraded frames\n",
+                pageCount, static_cast<unsigned long long>(config.budgetBytes),
+                static_cast<unsigned long long>(total), evictions, visibleEvictions, degradedFrames, kFrames);
+    CYPRISME_CHECK(evictions > 0u);
+    CYPRISME_CHECK(visibleEvictions == 0u);
+    CYPRISME_CHECK(degradedFrames == 0u);
 }
 
 // Without a DAG there is nothing coarser to draw, but a missing page is requested.
@@ -539,6 +655,7 @@ int main() {
     testHierarchicalTraversalMatchesFlat();
     testMissingPagesLeaveNoHole();
     testMissingPagesWithoutDagAreRequested();
+    testStreamerKeepsVisiblePages();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

@@ -81,8 +81,10 @@ that leaves a hole.** A host that evaluates every node instead uses `isDagNodeIn
    `cyprismeDagTraverseGroups` as `DispatchIndirect(indirectArgs)`, with `parity = pass & 1`.
 
 UAV barrier between dispatches. Outputs: `selected` (page, local meshlet, node, LOD) for the
-per-meshlet frustum/cone pass (`isMeshletBoundsVisible`) and `requestedPages` (deduplicated by
-`requestedPageBits`). `groupVisitStamp` is zero-initialized once; `frameStamp` must be non-zero
+per-meshlet frustum/cone pass (`isMeshletBoundsVisible`), `requestedPages` (needed and missing, each
+page once) and `neededPageBits` (1 bit per page the view needs, in memory or not). Read both back:
+the needed pages that are resident are the `usedPages` of `PageStreamer::planFrame`, without which it
+evicts pages that are on screen. `groupVisitStamp` is zero-initialized once; `frameStamp` must be non-zero
 and change every traversal.
 
 ### GPU refit with normal cones (`CyprismeRefit.slang`)
@@ -196,8 +198,9 @@ class PageStreamer {
 public:
     explicit PageStreamer(const PageStreamerConfig& config = {}) noexcept;
     void configure(const CyprismeAsset& asset, const PageStreamerConfig& config);
-    StreamPlan planFrame(const CyprismeAsset& asset,
-                         const std::vector<u32>& requestedPages, u64 frameIndex);
+    // DagSelectionScratch::requestedPages and ::usedPages: a used page is never evicted.
+    StreamPlan planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
+                         std::span<const u32> usedPages, u64 frameIndex);
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;
     bool isPageResident(u32 pageIndex) const noexcept;

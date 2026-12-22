@@ -46,8 +46,8 @@ void PageStreamer::configure(const CyprismeAsset& asset, const PageStreamerConfi
     candidates_.clear();
 }
 
-StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset,
-                                   const std::vector<u32>& requestedPages, u64 frameIndex) {
+StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
+                                   std::span<const u32> usedPages, u64 frameIndex) {
     CYI_SCOPE("Cyprisme.Streaming.PlanFrame");
     CYI_VALUE_SET(trace::requestedPages, requestedPages.size());
     CYI_VALUE_SET(trace::residentBytes, residentBytes_);
@@ -59,9 +59,14 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset,
         mark_.assign(pageCount, 0u);
     }
 
-    // Touch requested and pinned pages so LRU stays fresh.
+    // Touch used, requested and pinned pages so LRU stays fresh.
     for (u32 pi : pinnedList_) {
         lastUsedFrame_[pi] = frameIndex;
+    }
+    for (u32 pi : usedPages) {
+        if (pi < pageCount) {
+            lastUsedFrame_[pi] = frameIndex;
+        }
     }
 
     // Missing pages: non-resident pinned pages first (descending index, as before), then the
