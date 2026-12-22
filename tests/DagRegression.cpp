@@ -269,6 +269,148 @@ void testClusterDagInvariantsZeroCrackAndStreaming() {
                 static_cast<unsigned long long>(farTris), observedLods.size());
 }
 
+/// Area (cm^2) of the triangles a cut draws, the pages of `mask` alone being in memory.
+double drawnArea(const cyprisme::CyprismeAsset& asset, const std::vector<cyprisme::SelectedClusterRef>& cut,
+                 const std::vector<cyprisme::u8>& mask) {
+    double area = 0.0;
+    for (const auto& ref : cut) {
+        const auto* page = asset.findResidentPage(ref.pageIndex);
+        CYPRISME_CHECK(page != nullptr && mask[ref.pageIndex] != 0u);
+        if (page == nullptr || mask[ref.pageIndex] == 0u) {
+            continue;
+        }
+        const auto& m = page->meshlets[ref.localMeshletIndex];
+        for (cyprisme::u32 t = 0; t < m.triangleCount; ++t) {
+            cyskalyr::DVec3 p[3];
+            for (cyprisme::u32 k = 0; k < 3u; ++k) {
+                const cyprisme::u8 l = page->meshletTriangles[m.triangleOffset + t * 3u + k];
+                p[k] = cyskalyr::DVec3{asset.decodePosition(*page, page->meshletVertices[m.vertexOffset + l])};
+            }
+            area += 0.5 * cyskalyr::length(cyskalyr::cross(p[1] - p[0], p[2] - p[0]));
+        }
+    }
+    return area;
+}
+
+// B2 (audit of 2026-12-22): while a page was missing, nothing was drawn in its place. Whatever is in
+// memory, the root page at least, the whole surface is drawn, without a crack, and what it lacks for
+// the view is requested, until the cut is that of the asset entirely loaded.
+void testMissingPagesLeaveNoHole() {
+    const auto torus = cyprisme::testutil::makeTorus(160, 80, 300.0f, 80.0f);
+    cyprisme::CookSettings settings{};
+    settings.positionQuantization = cyprisme::PositionQuantizationMode::Unorm21;
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 16u * 1024u;
+    auto cooked = cyprisme::cookMesh(torus, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    // Read back from a file: with a content hash, the selection keeps the openable groups between calls.
+    auto bytes = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    CYPRISME_CHECK(bytes.hasValue());
+    auto loaded = cyprisme::readCyprismeFromMemory(bytes.value());
+    CYPRISME_CHECK(loaded.hasValue());
+    if (!loaded) {
+        return;
+    }
+    const auto& asset = loaded.value();
+    CYPRISME_CHECK(asset.contentHash64 != 0u);
+    cyprisme::CyprismeAsset noTraversal = asset; // a file without the optional DagTraversal section
+    noTraversal.dagTraversal = {};
+    const std::size_t pageCount = asset.pageTable.size();
+    CYPRISME_CHECK(pageCount > 8u);
+
+    cyprisme::DagSelectionScratch scratch;
+    cyprisme::DagSelectionScratch full;
+    scratch.reserveForAsset(asset);
+    const std::vector<cyprisme::u8> all(pageCount, 1u);
+
+    cyprisme::u32 random = 0x2026u;
+    const auto next = [&random] { return random = random * 1664525u + 1013904223u, random >> 16; };
+    for (const float distance : {100000.0f, 8000.0f, 2000.0f, 600.0f, 400.0f}) {
+        cyprisme::DagViewParams view{};
+        view.cameraLocalPos = {0.0f, distance, 0.2f * distance};
+        view.projectionScale = 900.0f;
+        view.maxErrorPixels = 1.0f;
+        cyprisme::selectDagCut(asset, view, full);
+        const double whole = drawnArea(asset, full.selectedClusters, all);
+
+        // Pages in memory: the root page alone, then random sets.
+        for (cyprisme::u32 trial = 0; trial < 8u; ++trial) {
+            std::vector<cyprisme::u8> mask(pageCount, 0u);
+            mask[0] = 1u;
+            for (std::size_t p = 1; p < pageCount && trial != 0u; ++p) {
+                mask[p] = next() % 8u < trial ? 1u : 0u;
+            }
+            view.residentPageMask = mask.data();
+            view.residentPageMaskSize = static_cast<cyprisme::u32>(mask.size());
+            for (int path = 0; path < 3; ++path) { // top-down, flat, flat without DagTraversal
+                view.forceFlatTraversal = path == 1;
+                cyprisme::selectDagCut(path == 2 ? noTraversal : asset, view, scratch);
+                CYPRISME_CHECK(drawnArea(asset, scratch.selectedClusters, mask) > 0.85 * whole);
+                CYPRISME_CHECK(countOpenEdgesInCut(asset, scratch.selectedClusters) == 0u);
+            }
+        }
+
+        // Loading one requested page at a time: never a hole, and the cut ends as the full one.
+        std::vector<cyprisme::u8> mask(pageCount, 0u);
+        mask[0] = 1u;
+        view.forceFlatTraversal = false;
+        view.residentPageMask = mask.data();
+        view.residentPageMaskSize = static_cast<cyprisme::u32>(mask.size());
+        std::size_t steps = 0;
+        for (; steps <= pageCount; ++steps) {
+            cyprisme::selectDagCut(asset, view, scratch);
+            CYPRISME_CHECK(countOpenEdgesInCut(asset, scratch.selectedClusters) == 0u);
+            CYPRISME_CHECK(drawnArea(asset, scratch.selectedClusters, mask) > 0.85 * whole);
+            if (scratch.requestedPages.empty()) {
+                break;
+            }
+            CYPRISME_CHECK(mask[scratch.requestedPages.front()] == 0u);
+            mask[scratch.requestedPages.front()] = 1u;
+        }
+        CYPRISME_CHECK(steps <= pageCount);
+        std::vector<cyprisme::u32> a, b;
+        for (const auto& r : scratch.selectedClusters) a.push_back(r.dagNodeIndex);
+        for (const auto& r : full.selectedClusters) b.push_back(r.dagNodeIndex);
+        std::sort(a.begin(), a.end());
+        std::sort(b.begin(), b.end());
+        CYPRISME_CHECK(a == b);
+    }
+
+    // Without the root page there is nothing to draw, but it is asked for.
+    std::vector<cyprisme::u8> none(pageCount, 0u);
+    cyprisme::DagViewParams far{};
+    far.cameraLocalPos = {0.0f, 1.0e6f, 0.0f};
+    far.residentPageMask = none.data();
+    far.residentPageMaskSize = static_cast<cyprisme::u32>(none.size());
+    cyprisme::selectDagCut(asset, far, scratch);
+    CYPRISME_CHECK(scratch.selectedClusters.empty());
+    CYPRISME_CHECK(scratch.requestedPages.size() == 1u && scratch.requestedPages[0] == 0u);
+}
+
+// Without a DAG there is nothing coarser to draw, but a missing page is requested.
+void testMissingPagesWithoutDagAreRequested() {
+    cyprisme::CookSettings settings{};
+    settings.targetPageSizeBytes = 16u * 1024u;
+    auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeGrid(96, 96), settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    const auto& asset = cooked.value().asset;
+    CYPRISME_CHECK(asset.dagNodes.empty());
+    std::vector<cyprisme::u8> mask(asset.pageTable.size(), 0u);
+    cyprisme::DagViewParams view{};
+    view.residentPageMask = mask.data();
+    view.residentPageMaskSize = static_cast<cyprisme::u32>(mask.size());
+    cyprisme::DagSelectionScratch scratch;
+    cyprisme::selectDagCut(asset, view, scratch);
+    CYPRISME_CHECK(scratch.selectedClusters.empty());
+    CYPRISME_CHECK(scratch.requestedPages.size() == asset.pageTable.size());
+}
+
 } // namespace
 
 // Top-down traversal must select exactly the clusters of the flat (all-nodes) evaluation; with
@@ -395,6 +537,8 @@ void testHierarchicalTraversalMatchesFlat() {
 int main() {
     testClusterDagInvariantsZeroCrackAndStreaming();
     testHierarchicalTraversalMatchesFlat();
+    testMissingPagesLeaveNoHole();
+    testMissingPagesWithoutDagAreRequested();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

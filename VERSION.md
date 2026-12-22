@@ -10,6 +10,15 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   (`CleanSettings::degenerateRelativeEpsilon`, new, `1e-12`), and `degenerateAreaEpsilon` goes from
   `1e-4` to `0` (no absolute threshold unless asked for). Generated normals have no threshold in cm
   either. **Results change** for meshes that had such triangles: cook them again.
+- **B2, holes while a page is missing** (`selectDagCut`, `CyprismeDagTraversal.slang`): a cluster
+  whose page was not in memory was skipped with nothing in its place; with the root page alone, up
+  to the whole object was missing. A group is now opened only if the pages of all its children, and
+  of the groups above it, are resident; otherwise its coarse clusters stay drawn. No hole, no crack,
+  whatever pages are in memory (`computeOpenableGroups`, new). **Behaviour change**:
+  `requestedPages` also lists the missing pages of the coarser levels above the cut (they are needed
+  to reach it), and the missing pages of an asset without a DAG. **GPU hosts**:
+  `DagTraversalResources` has one more buffer, `openableGroupBits` (last), to upload with
+  `residentPageBits`; `isDagNodeInResidentCut` is the flat predicate for the same cut.
 
 ## 0.8.1 (not yet released)
 

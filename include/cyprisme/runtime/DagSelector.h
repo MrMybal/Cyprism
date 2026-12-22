@@ -8,6 +8,7 @@
 #include <cyskalyr/linear/Vec3.h>
 #include "cyprisme/runtime/Asset.h"
 
+#include <span>
 #include <vector>
 
 namespace cyprisme {
@@ -28,7 +29,8 @@ struct DagViewParams {
     /// Optional backface normal-cone culling.
     bool enableConeCull = false;
     /// Optional residency bitmask indexed by `pageIndex` (1 = resident, 0 = not resident).
-    /// If empty, all pages are assumed resident.
+    /// If empty, all pages are assumed resident. Where a page is missing, the coarser clusters it
+    /// refines are drawn in its place: with the root page alone, the whole surface is drawn.
     const u8* residentPageMask = nullptr;
     u32 residentPageMaskSize = 0;
     /// Debug/validation: evaluate every DAG node instead of the top-down traversal. The traversal
@@ -55,6 +57,12 @@ struct DagSelectionScratch {
     std::vector<u32> groupStack;
     std::vector<u32> groupVisitStamp;
     u32 visitEpoch = 0;
+    /// The groups that can be opened with the pages in memory (`computeOpenableGroups`), and the
+    /// asset and the residency they were computed for: computed again only when one changes.
+    std::vector<u32> openableGroupBits;
+    std::vector<u8> openableForMask;
+    const void* openableForNodes = nullptr;
+    u64 openableForContentHash = 0;
 
     void reserveForAsset(const CyprismeAsset& asset) {
         selectedClusters.reserve(asset.dagNodes.size());
@@ -63,6 +71,8 @@ struct DagSelectionScratch {
         pageLookup.reserve(asset.pageTable.size());
         groupStack.reserve(asset.dagGroups.size());
         groupVisitStamp.reserve(asset.dagGroups.size());
+        openableGroupBits.reserve((asset.dagGroups.size() + 31u) / 32u);
+        openableForMask.reserve(asset.pageTable.size());
     }
 
     void clear() noexcept {
@@ -78,7 +88,23 @@ struct DagSelectionScratch {
 [[nodiscard]] float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometricError,
                                                 const DagViewParams& view) noexcept;
 
+/// Which groups of the DAG can be opened (replaced by their finer children) with the pages in
+/// memory: bit `g & 31` of `outBits[g >> 5]`. A group can be opened when the pages of all its
+/// children are resident and when every group above it can be opened too. The cut that opens a group
+/// only if it is too coarse for the view AND openable has neither hole nor crack, and every cluster
+/// of it is resident.
+/// It depends on the residency only, not on the view: a host that selects on the GPU
+/// (`CyprismeDagTraversal.slang`) calls it when pages arrive or leave and uploads the bits.
+/// `residentPageMask`: one byte per page (0 = missing), as in `DagViewParams`. No allocation once
+/// `outBits` has its size, except for an asset without `dagTraversal`.
+void computeOpenableGroups(const CyprismeAsset& asset, std::span<const u8> residentPageMask,
+                           std::vector<u32>& outBits);
+
 /// Selects a mathematically crack-free cut of the Cluster DAG for the given view.
+/// With a residency mask, the finest cut whose pages are all in memory is taken, never finer than
+/// the view needs: no hole while a page is missing. `requestedPages` receives every missing page
+/// the view needs: those of the ideal cut and those of the clusters above it, without which the
+/// ideal cut cannot be reached.
 /// With `asset.dagTraversal` the cost is proportional to the visited part of the
 /// DAG (groups too coarse for the view and their children), not to the total node count.
 /// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand

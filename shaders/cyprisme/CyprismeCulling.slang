@@ -64,5 +64,22 @@ bool isDagNodeInCut(GpuDagNode node, GpuDagViewParams view) {
     return (selfErr <= view.maxErrorPixels) && (parentErr > view.maxErrorPixels);
 }
 
+/// The same cut when some pages are missing: a coarser cluster is drawn in place of those that are
+/// not in memory, so the surface has neither hole nor crack.
+/// `aboveOpenable`: the group that contains the node (`groupIndex`) can be opened, or the node is a
+/// root. `belowOpenable`: the group that created it (`nodeCreatedByGroup`) exists and can be opened.
+/// Both come from `cyprisme::computeOpenableGroups`. The page of a node drawn this way is resident,
+/// except for a root node when the root page is not.
+/// Do not test the residency of the node alone: a node of the ideal cut that is not resident would
+/// be skipped with nothing in its place.
+bool isDagNodeInResidentCut(GpuDagNode node, bool aboveOpenable, bool belowOpenable,
+                            GpuDagViewParams view) {
+    float selfErr = computeProjectedErrorPixelsGpu(node.boundingSphere, node.error, view);
+    float parentErr =
+        computeProjectedErrorPixelsGpu(node.parentBoundingSphere, node.parentError, view);
+    return aboveOpenable && (parentErr > view.maxErrorPixels) &&
+           !(belowOpenable && !(selfErr <= view.maxErrorPixels));
+}
+
 } // namespace gpu
 } // namespace cyprisme

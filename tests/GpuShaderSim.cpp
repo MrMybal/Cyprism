@@ -1,6 +1,7 @@
 // Runs the reference Slang shaders on the CPU: slangc compiles them with `-target cpp` at build time
 // (the exact GPU source), and this test checks them against the C++ runtime:
 // - CyprismeDagTraversal.slang, dispatch by dispatch, against `selectDagCut`;
+// - the flat predicates of CyprismeCulling.slang (tests/shaders/CyprismeCutSim.slang), likewise;
 // - CyprismeRefit.slang (bounds + normal cone, via tests/shaders/CyprismeRefitSim.slang) against
 //   `refitMeshletBounds(..., recomputeNormalCones = true)`.
 // Built only when slangc is available (CYPRISME_SLANGC).
@@ -20,6 +21,9 @@ namespace kGroups {
 }
 namespace kRefit {
 #include "cyprismeRefitSim.cpp"
+}
+namespace kCut {
+#include "cyprismeCutSim.cpp"
 }
 
 #include "TestMeshes.h"
@@ -66,6 +70,8 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     std::vector<u32> resident((pageCount + 31) / 32, 0u);
     for (u32 p = 0; p < pageCount; ++p)
         if (!mask || (*mask)[p]) resident[p >> 5] |= 1u << (p & 31);
+    std::vector<u32> openable;
+    computeOpenableGroups(a, mask ? std::span<const u8>(*mask) : std::span<const u8>(), openable);
     const u32 qcap = std::max(groupCount, 1u);
     std::vector<u32> queues(2 * qcap), counters(4), args(3);
     std::vector<K::cyprisme_gpu_GpuSelectedCluster_0> sel(nodeCount);
@@ -84,6 +90,7 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     res.selected_0 = {sel.data(), sel.size()};
     res.requestedPageBits_0 = {reqBits.data(), reqBits.size()};
     res.requestedPages_0 = {req.data(), req.size()};
+    res.openableGroupBits_0 = {openable.data(), openable.size()};
 
     K::cyprisme_gpu_GpuDagTraversalConstants_0 c{};
     c.view_0.cameraLocalPos_0 = Vector<float, 3>{v.cameraLocalPos.x, v.cameraLocalPos.y, v.cameraLocalPos.z};
@@ -147,6 +154,35 @@ static std::vector<u32> cpuSel(const CyprismeAsset& a, DagViewParams v, const st
         std::sort(requested->begin(), requested->end());
     }
     return r;
+}
+
+/// The nodes the flat predicate keeps: `isDagNodeInResidentCut` with a mask (minus the root clusters
+/// of a missing page), `isDagNodeInCut` without.
+static std::vector<u32> gpuFlatCut(const CyprismeAsset& a, const DagViewParams& v, const std::vector<u8>* mask) {
+    std::vector<gpu::GpuDagNode> nodes = a.dagNodes;
+    std::vector<u32> createdBy = a.dagTraversal.nodeCreatedByGroup, openable;
+    computeOpenableGroups(a, mask ? std::span<const u8>(*mask) : std::span<const u8>(), openable);
+    std::vector<u32> ideal(nodes.size()), resident(nodes.size());
+    kCut::CutSimResources_0 r{};
+    r.nodes_0 = {reinterpret_cast<kCut::cyprisme_gpu_GpuDagNode_0*>(nodes.data()), nodes.size()};
+    r.nodeCreatedByGroup_0 = {createdBy.data(), createdBy.size()};
+    r.openableGroupBits_0 = {openable.data(), openable.size()};
+    r.inIdealCut_0 = {ideal.data(), ideal.size()};
+    r.inResidentCut_0 = {resident.data(), resident.size()};
+    kCut::CutSimConstants_0 c{};
+    c.view_0.cameraLocalPos_0 = Vector<float, 3>{v.cameraLocalPos.x, v.cameraLocalPos.y, v.cameraLocalPos.z};
+    c.view_0.projectionScale_0 = v.projectionScale;
+    c.view_0.maxErrorPixels_0 = v.maxErrorPixels;
+    c.view_0.nearDistance_0 = v.nearDistance;
+    c.groupCount_0 = (u32)a.dagGroups.size();
+    kCut::GlobalParams_0 gp{&r, &c};
+    ComputeVaryingInput vi{};
+    vi.endGroupID = {static_cast<uint32_t>((nodes.size() + 63u) / 64u), 1, 1};
+    kCut::cyprismeCutSim(&vi, nullptr, &gp);
+    std::vector<u32> out;
+    for (u32 n = 0; n < (u32)nodes.size(); ++n)
+        if (mask ? resident[n] != 0u && (*mask)[nodes[n].pageIndex] : ideal[n] != 0u) out.push_back(n);
+    return out;
 }
 
 static void testRefitShader() {
@@ -221,9 +257,15 @@ int main() {
         auto bin = writeCyprismeToMemory(ck.value().asset);
         const auto a = readCyprismeFromMemory(bin.value()).takeValue();
         std::vector<u32> stamps(a.dagGroups.size(), 0u);
-        std::vector<u8> mask(a.pageTable.size(), 1u);
-        for (std::size_t i = 1; i < mask.size(); i += 3) mask[i] = 0u;
+        // Residency: two pages out of three, the root page alone, the coarse half of the DAG.
+        std::vector<std::vector<u8>> masks(3, std::vector<u8>(a.pageTable.size(), 1u));
+        for (std::size_t i = 1; i < a.pageTable.size(); ++i) {
+            masks[0][i] = i % 3 != 1 ? 1u : 0u;
+            masks[1][i] = 0u;
+            masks[2][i] = i < a.pageTable.size() / 2 ? 1u : 0u;
+        }
         const cyskalyr::Vec3 cams[] = {{0, 250.0f, 0}, {300, 120.0f, 40.0f}, {0, 1500, 300}, {0, 6000, 800}, {0, 60000, 1000}, {-100, 30.0f, 20.0f}};
+        for (const auto& mask : masks)
         for (const auto& cam : cams)
             for (int variant = 0; variant < 8; ++variant) {
                 DagViewParams v{};
@@ -245,6 +287,7 @@ int main() {
                     const auto c = cpuSel(a, v, useMask ? &mask : nullptr, &creq);
                     CHECK(g.selected == c);
                     CHECK(g.requested == creq);
+                    CHECK(gpuFlatCut(a, v, useMask ? &mask : nullptr) == c);
                 } else {
                     // GPU leaves per-meshlet culling to the draw pass: CPU(frustum) subset of GPU
                     // subset of CPU(no frustum); GPU filtered by meshlet spheres == CPU(frustum).

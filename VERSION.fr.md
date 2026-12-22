@@ -10,6 +10,16 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   (`CleanSettings::degenerateRelativeEpsilon`, nouveau, `1e-12`) et `degenerateAreaEpsilon` passe de
   `1e-4` à `0` (pas de seuil absolu sauf demande). Les normales générées n’ont plus de seuil en cm
   non plus. **Les résultats changent** pour les maillages qui avaient de tels triangles : à recuire.
+- **B2, trous quand une page manque** (`selectDagCut`, `CyprismeDagTraversal.slang`) : un cluster
+  dont la page n’était pas en mémoire était sauté sans rien à sa place ; avec la page racine seule,
+  jusqu’à l’objet entier manquait. Un groupe ne s’ouvre maintenant que si les pages de tous ses
+  enfants, et des groupes au-dessus de lui, sont résidentes ; sinon ses clusters grossiers restent
+  dessinés. Ni trou ni fissure, quelles que soient les pages en mémoire (`computeOpenableGroups`,
+  nouveau). **Changement de comportement** : `requestedPages` contient aussi les pages manquantes
+  des niveaux plus grossiers au-dessus de la coupe (il les faut pour l’atteindre) et les pages
+  manquantes d’un objet sans DAG. **Hôtes GPU** : `DagTraversalResources` a un tampon de plus,
+  `openableGroupBits` (le dernier), à envoyer avec `residentPageBits` ; `isDagNodeInResidentCut` est
+  le prédicat à plat de la même coupe.
 
 ## 0.8.1 (pas encore publiée)
 

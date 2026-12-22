@@ -22,6 +22,10 @@
 //   groupVisitStamp    = uint[groupCount], zero-initialized once; `frameStamp` must be non-zero
 //                        and change every traversal (wraparound: clear the buffer).
 //   residentPageBits   = 1 bit per page (bit set = resident); ignored when residencyEnabled == 0.
+//   openableGroupBits  = 1 bit per group, from `cyprisme::computeOpenableGroups` for the same
+//                        residency (both are uploaded when pages arrive or leave); ignored when
+//                        residencyEnabled == 0. A group that is too coarse but not openable keeps
+//                        its coarse clusters on screen, and the pages it lacks are requested.
 //   requestedPageBits  = 1 bit per page, cleared by the host every frame (deduplicates requests).
 
 #include "CyprismeCulling.slang"
@@ -70,6 +74,7 @@ struct DagTraversalResources {
     RWStructuredBuffer<cyprisme::gpu::GpuSelectedCluster> selected;
     RWStructuredBuffer<uint> requestedPageBits;
     RWStructuredBuffer<uint> requestedPages;
+    StructuredBuffer<uint> openableGroupBits;
 };
 
 ParameterBlock<DagTraversalResources> gDag;
@@ -133,6 +138,14 @@ bool isPageResident(uint pageIndex) {
     return (gDag.residentPageBits[pageIndex >> 5u] & (1u << (pageIndex & 31u))) != 0u;
 }
 
+/// Group `g` can be opened with the pages in memory: neither hole nor crack.
+bool isGroupOpenable(uint g) {
+    if (gDagConstants.residencyEnabled == 0u) {
+        return true;
+    }
+    return (gDag.openableGroupBits[g >> 5u] & (1u << (g & 31u))) != 0u;
+}
+
 void requestPage(uint pageIndex) {
     uint previous = cypAtomicOr(gDag.requestedPageBits, pageIndex >> 5u, 1u << (pageIndex & 31u));
     if ((previous & (1u << (pageIndex & 31u))) == 0u) {
@@ -158,23 +171,26 @@ void openGroup(uint g, uint outQueue) {
     }
 }
 
-/// Cut predicate for one node: too coarse -> refine through its creating group; in the cut ->
-/// emit (resident) or request its page. Identical tests to `isDagNodeInCut`.
-void visitDagNode(uint ni, uint outQueue) {
+/// Cut predicate for one node, reached from the group that contains it (or a root node): the view
+/// needs it, so its page is requested if it is missing. Too coarse -> its creating group is visited,
+/// and stands for it when it can be opened. Else it is emitted, if the group it was reached from is
+/// opened (`drawable`). Same cut as `isDagNodeInResidentCut` on every node.
+void visitDagNode(uint ni, bool drawable, uint outQueue) {
     GpuDagNode node = gDag.nodes[ni];
+    bool resident = isPageResident(node.pageIndex);
+    if (!resident) {
+        requestPage(node.pageIndex);
+    }
+    uint below = gDag.nodeCreatedByGroup[ni];
     float selfErr = computeProjectedErrorPixelsGpu(node.boundingSphere, node.error,
                                                    gDagConstants.view);
-    if (!(selfErr <= gDagConstants.view.maxErrorPixels)) {
-        openGroup(gDag.nodeCreatedByGroup[ni], outQueue);
-        return;
+    if (below < gDagConstants.groupCount && !(selfErr <= gDagConstants.view.maxErrorPixels)) {
+        openGroup(below, outQueue);
+        if (isGroupOpenable(below)) {
+            return;
+        }
     }
-    float parentErr = computeProjectedErrorPixelsGpu(node.parentBoundingSphere, node.parentError,
-                                                     gDagConstants.view);
-    if (!(parentErr > gDagConstants.view.maxErrorPixels)) {
-        return;
-    }
-    if (!isPageResident(node.pageIndex)) {
-        requestPage(node.pageIndex);
+    if (!drawable || !resident) {
         return;
     }
     uint slot = cypAtomicAdd(gDag.counters, kCounterSelected, 1u);
@@ -214,7 +230,7 @@ void cyprismeDagTraversalBegin() {
 void cyprismeDagTraverseRoots(uint3 tid: SV_DispatchThreadID) {
     uint ni = gDagConstants.rootNodeStart + tid.x;
     if (ni < gDagConstants.nodeCount) {
-        visitDagNode(ni, kCounterQueue0);
+        visitDagNode(ni, true, kCounterQueue0);
     }
 }
 
@@ -233,7 +249,8 @@ void cyprismeDagPrepareNextPass() {
     gDag.indirectArgs[2] = 1u;
 }
 
-/// One thread per opened group: subtree frustum cull, then visit its children.
+/// One thread per visited group: subtree frustum cull, then visit its children (drawn only when the
+/// group can be opened, visited anyway for their page requests).
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void cyprismeDagTraverseGroups(uint3 tid: SV_DispatchThreadID) {
@@ -250,7 +267,8 @@ void cyprismeDagTraverseGroups(uint3 tid: SV_DispatchThreadID) {
     GpuClusterGroup grp = gDag.groups[g];
     uint begin = min(grp.clusterStart, gDagConstants.rootNodeStart);
     uint end = begin + min(grp.clusterCount, gDagConstants.rootNodeStart - begin);
+    bool drawable = isGroupOpenable(g);
     for (uint ni = begin; ni < end; ++ni) {
-        visitDagNode(ni, outQueue);
+        visitDagNode(ni, drawable, outQueue);
     }
 }

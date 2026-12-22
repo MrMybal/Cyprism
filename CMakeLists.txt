@@ -513,13 +513,15 @@ if(CYPRISME_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeRefit.slang"
             "${CMAKE_CURRENT_SOURCE_DIR}/shaders/cyprisme/CyprismeShared.slang"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/CyprismeRefitSim.slang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/shaders/CyprismeCutSim.slang"
             "${CMAKE_CURRENT_SOURCE_DIR}/include/cyprisme/shared/GpuMeshlet.h")
         foreach(_spec IN ITEMS
                 "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraversalBegin"
                 "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraverseRoots"
                 "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagPrepareNextPass"
                 "shaders/cyprisme/CyprismeDagTraversal.slang|cyprismeDagTraverseGroups"
-                "tests/shaders/CyprismeRefitSim.slang|cyprismeRefitSim")
+                "tests/shaders/CyprismeRefitSim.slang|cyprismeRefitSim"
+                "tests/shaders/CyprismeCutSim.slang|cyprismeCutSim")
             string(REPLACE "|" ";" _spec_list "${_spec}")
             list(GET _spec_list 0 _src)
             list(GET _spec_list 1 _entry)

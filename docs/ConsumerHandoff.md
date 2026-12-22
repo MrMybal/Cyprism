@@ -69,7 +69,12 @@ Example Slang compiler flags in **Cyveyl**:
 Top-down DAG traversal on the GPU, same selection as `selectDagCut` (verified by the
 `cyprisme_gpu_shader_sim` test, which runs this exact shader source compiled to C++). Upload
 `dagNodes`, `dagGroups`, `dagTraversal.nodeCreatedByGroup` and `dagTraversal.groupCullSpheres`
-(`cyskalyr::Sphere`, 16 bytes: `float4` with the centre in xyz and the radius in w) verbatim, then record per view:
+(`cyskalyr::Sphere`, 16 bytes: `float4` with the centre in xyz and the radius in w) verbatim. When
+pages arrive or leave, upload `residentPageBits` and `openableGroupBits`
+(`computeOpenableGroups(asset, streamer.residencyMask(), bits)`): where a page is missing, the coarser
+clusters are drawn in its place. **Never skip a node of the ideal cut because its page is missing:
+that leaves a hole.** A host that evaluates every node instead uses `isDagNodeInResidentCut`
+(`CyprismeCulling.slang`) with the same bits. Then record per view:
 
 1. `cyprismeDagTraversalBegin` (1 group), then `cyprismeDagTraverseRoots` (`ceil(rootCount / 64)`);
 2. for `pass = 0 .. maxLodLevel`: `cyprismeDagPrepareNextPass` (1 group) then
@@ -183,6 +188,9 @@ float computeProjectedErrorPixels(const cyskalyr::Sphere& sphere, float geometri
                                   const DagViewParams& view) noexcept;
 void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
                   DagSelectionScratch& scratch) noexcept;
+// Groups the pages in memory let open (1 bit per group), for a selection on the GPU.
+void computeOpenableGroups(const CyprismeAsset& asset, std::span<const u8> residentPageMask,
+                           std::vector<u32>& outBits);
 
 class PageStreamer {
 public:
