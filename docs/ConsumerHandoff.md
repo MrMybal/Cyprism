@@ -1,6 +1,12 @@
 # Cyprisme Consumer Handoff (`Cyveyl` & `Cyphys`)
 
-Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.1** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+Ready-to-consume CMake package reference for integrating **Cyprisme v0.9.0** (`.cyprisme` format 2.0) into **Cyveyl** (Vulkan 1.3+ / Slang renderer) and **Cyphys** (3D physics & visibility traces).
+
+**What changed in 0.9.0** (audit of 2026-12-22, details in `VERSION.md`): the format stays 2.0, but **meshes cooked before keep the defects of the cooker** (small triangles removed, mirrored UV seams, opacity micromaps with a cutoff other than 0.5, glTF files with incomplete parts or several skins, generated normals): cook them again.
+- **Streaming, to adapt**: `PageStreamer::planFrame` takes `scratch.usedPages`, and `scratch.pagePriorities` (optional); `requestedPages` also lists the pages of the coarser levels above the cut. A page is in `pagesToLoad` once: say what became of it with `markPageLoaded`, `markPageFailed` or `markPageLoadCancelled` (`AsyncPageLoader::applyCompletions` does the first two).
+- **GPU selection, to adapt**: `DagTraversalResources` has `openableGroupBits` (new, last) and `neededPagePriorities` (one `uint` per page, in place of `requestedPageBits`). A host with its own flat predicate must use `isDagNodeInResidentCut`: skipping a node whose page is missing leaves a hole.
+- **Sources compiled by hand**: `src/cook/VertexFrames.cpp` is new (`docs/BuildManifest.md`).
+- `writeCyprismeToMemory` refuses an asset read in part (`InvalidArgument`); a file read in part is not checked with its content hash, only its pages are.
 
 **What changed in 0.8.1**: a damaged or hostile file is refused with `CorruptData` before anything is sized by it (counts compared with the bytes of their section, page counts bounded by what the meshlets address, every meshlet vertex reference and triangle corner checked after decoding); file names are UTF-8 on Windows too; `alignedAlloc` builds for Android below API 28. No API change, the format stays 2.0 and the cooked bytes are the same. It requires CySkalyr 0.12.1, which follows CySokl 0.4.0 (same results; a shared CySokl 0.4.0 has the SOVERSION 0.4).
 
@@ -31,7 +37,7 @@ Ready-to-consume CMake package reference for integrating **Cyprisme v0.8.1** (`.
 # Configure consumer with:
 #   cmake -S . -B build -DCMAKE_PREFIX_PATH="<prefix>;<CySkalyr prefix>;<CySokl prefix>"
 
-find_package(Cyprisme 0.8 CONFIG REQUIRED)
+find_package(Cyprisme 0.9 CONFIG REQUIRED)
 
 # Runtime-only consumers (Cyveyl runtime, Cyphys runtime, dedicated server):
 target_link_libraries(MyRuntimeTarget PRIVATE Cyprisme::Runtime)

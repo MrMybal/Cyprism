@@ -5,7 +5,7 @@ description: Transformer les entrées RawMesh en fichiers compressés détermini
 section: Manuel
 parent: overview
 order: 30
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Préparer les entrées {#input}
@@ -21,6 +21,10 @@ Le préparateur nettoie les entrées invalides et dégénérées, construit les
 meshlets et peut construire le DAG de clusters, les proxies et les métadonnées
 de ray tracing. Les positions utilisent UNORM16 par défaut ; choisir UNORM21
 pour davantage de précision ou Float32 si nécessaire.
+
+Un maillage sans normales en reçoit : une arête plus vive que
+`CleanSettings::normalCreaseAngleRadians` (60 degrés par défaut) reste vive, et ses
+sommets sont séparés. Pi garde toutes les arêtes lisses.
 
 ## Préparer et écrire {#write}
 
@@ -47,7 +51,9 @@ Lier `Cyprisme::Cook`. Vérifier chaque `Result<T>` avant d’appeler `value()` 
 consulter `status().message` et `code()` en cas d’échec. Utiliser
 `writeCyprismeToMemory` si le consommateur gère le stockage. Des entrées et
 réglages identiques produisent une sortie sérialisée identique dans le périmètre
-du pipeline déterministe pris en charge.
+du pipeline déterministe pris en charge. Un fichier est remplacé en entier : si
+l’écriture échoue ou est interrompue, le précédent reste. Un asset lu en partie est
+refusé, car son fichier perdrait le reste.
 
 ## Configurer la sortie {#settings}
 

@@ -34,6 +34,14 @@
 - [x] **Same results everywhere**: the result fingerprints are identical on Windows, Linux (GCC, Clang, ASan) and Android ARM64 (Quest 3).
 - [x] **Seam-welding keys on CySkalyr 0.7's `roundToI64`**: `extractCollisionSource` faster than before the move (x86-64 and ARM64).
 
+## Completed Milestones (v0.9.0) — corrections of the audit of 2026-12-22
+
+- [x] **Always something on screen**: coarser clusters in place of the missing pages, pages in use kept, requests by visible error, pages being read counted in the budget, unreadable pages reported and retried later.
+- [x] **Cooker**: triangles kept whatever the size of the object, tangents of mirrored UV seams, opacity micromaps with any cutoff, crease angle of the generated normals.
+- [x] **glTF**: parts without normals, tangents or skin next to parts that have some, several skins in one file, file names with accents.
+- [x] **Files**: one checked header for every reader, partial reads that read a part, files replaced whole, no writing of an asset read in part.
+- [x] **Tests on the visible result** at every level of detail, with few pages in memory.
+
 ## Completed Milestones (v0.8.1)
 
 - [x] **Bounded reading**: counts checked against their section before any sizing, page counts bounded, meshlet indices checked (`CorruptData`).

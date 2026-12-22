@@ -56,7 +56,7 @@ void testVersionAndTypes() {
     CYPRISME_CHECK(v.minor == CYPRISME_VERSION_MINOR);
     CYPRISME_CHECK(v.patch == CYPRISME_VERSION_PATCH);
     CYPRISME_CHECK(v.formatMajor == 2);
-    CYPRISME_CHECK(std::strcmp(cyprisme::versionString(), "0.8.1") == 0);
+    CYPRISME_CHECK(std::strcmp(cyprisme::versionString(), "0.9.0") == 0);
     // The numbers and the string say the same version (the numbers stayed at 0.6.1 until 0.8.1).
     const std::string fromNumbers = std::to_string(v.major) + "." + std::to_string(v.minor) + "." +
                                     std::to_string(v.patch);

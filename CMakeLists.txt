@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Cyprisme VERSION 0.8.1 LANGUAGES CXX)
+project(Cyprisme VERSION 0.9.0 LANGUAGES CXX)
 
 if(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64EC" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64EC")
     message(FATAL_ERROR "ARM64EC needs a separate Cyprisme ABI/dispatch implementation")

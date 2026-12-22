@@ -5,7 +5,7 @@ description: Sélectionner la géométrie résidente et intégrer le chargement 
 section: Manuel
 parent: overview
 order: 40
-sourceRevision: 3
+sourceRevision: 4
 ---
 
 ## Lire un fichier {#read}
@@ -25,6 +25,8 @@ La lecture par défaut vérifie le hash du contenu et charge toutes les pages.
 Utiliser `ReadOptions::loadRootPageOnly = true` pour le streaming,
 `skipShadingAttributes` pour ne lire que les positions ou `loadProxiesOnly`
 pour un serveur qui utilise uniquement les proxies et certaines métadonnées.
+`readCyprismeFromFile` ne lit alors que les sections et les pages demandées : les
+pages sont vérifiées avec leur propre empreinte, pas le fichier entier.
 `inspectCyprismeHeader` lit l’en-tête et le répertoire depuis la mémoire sans
 décoder la géométrie.
 
@@ -36,8 +38,17 @@ selon la vue, l’erreur projetée et les pages résidentes.
 en centimètres : la calculer depuis des positions monde f64 avec
 `cyskalyr::toCameraRelative`. Réutiliser le stockage
 `DagSelectionScratch` au lieu de l’allouer à chaque image.
-`PageStreamer::planFrame` produit un plan de chargement et d’éviction pour les
-pages demandées selon le budget mémoire. La page racine 0 reste épinglée.
+
+Là où une page manque, les clusters plus grossiers qu’elle affine sont dessinés à
+sa place : avec la seule page racine 0, qui reste épinglée, toute la surface est à
+l’écran. La sélection remplit trois listes pour `PageStreamer::planFrame`, qui
+produit un plan de chargement et d’éviction selon le budget mémoire :
+
+- `requestedPages` : utiles et absentes ;
+- `usedPages` : utiles et en mémoire, à ne pas retirer ;
+- `pagePriorities` : l’erreur, en pixels, qui reste à l’écran sans chaque page. Avec
+  elle, les plus grandes erreurs se chargent d’abord, et une vue qui demande plus
+  que le budget garde ce qui compte le plus.
 
 Pour un chargement synchrone depuis la mémoire,
 `PageStreamer::applyPlanFromMemory` applique le plan. L’exemple
@@ -51,7 +62,9 @@ des pages pour plusieurs positions successives de caméra.
 3. Confier le décodage à l’`IPageExecutor` de l’hôte avec `startWorker(executor)` ou
    `startWorkers(executor, n)`, lancer les threads du chargeur avec `startWorker()` ou
    `startWorkers(n)`, ou appeler `pumpOne()` pour avancer de façon synchrone.
-4. Ajouter des `PageLoadRequest` pour les identifiants demandés. Les priorités les plus hautes passent d’abord.
+4. Ajouter une `PageLoadRequest` pour chaque page de `StreamPlan::pagesToLoad`, avec sa
+   valeur de `loadPriorities`. Les priorités les plus hautes passent d’abord. Chaque
+   page est prévue une fois et compte dans le budget dès cet instant.
 5. Appeler `applyCompletions(streamer, asset, frameIndex)` côté application.
 6. Appliquer les évictions prévues au stockage et à la résidence de l’application, puis arrêter le worker avant destruction.
 
@@ -63,7 +76,14 @@ les threads du chargeur. Les demandes en attente restent dans la file :
 
 Les demandes en attente et en cours sont dédupliquées. `cancelPending` retire
 celles qui n’ont pas commencé. Employer `pollCompletions` si l’hôte doit
-traiter lui-même le statut de chaque résultat.
+traiter lui-même le statut de chaque résultat : il appelle alors `markPageLoaded` ou
+`markPageFailed` sur le `PageStreamer`. `StreamPlan::pagesToCancel` donne les pages en
+route dont la vue n’a plus besoin ; appeler `markPageLoadCancelled` pour celles que
+`cancelPending` a retirées.
+
+Une page illisible est réessayée après 32 images, puis 64, jusqu’à 4096.
+`PageStreamer::failedPages()` donne la page, la raison et le nombre d’essais, pour que
+l’hôte le signale.
 
 ## Respecter la durée de vie des données {#ownership}
 

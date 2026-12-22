@@ -124,6 +124,9 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   `markPageFailed` or `markPageLoadCancelled` (new), or for `PageStreamerConfig::loadTimeoutFrames`
   (new, 600). `StreamPlan::pagesToCancel` (new) lists the pages on their way that the view no longer
   needs.
+- **CMake**: `find_package(Cyprisme 0.9)`; CySkalyr 0.12.1 and CySokl 0.4.0, as before. The format stays
+  2.0. **Meshes to cook again** for B1, B4 (opacity micromaps above LOD 0), B5 to B9 and B15: files that
+  exist keep these defects. Sources compiled by hand: `src/cook/VertexFrames.cpp` is new.
 
 ## 0.8.1 (not yet released)
 

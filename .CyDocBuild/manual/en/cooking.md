@@ -5,7 +5,7 @@ description: Turn RawMesh inputs into deterministic compressed assets.
 section: Manual
 parent: overview
 order: 30
-revision: 3
+revision: 4
 ---
 
 ## Prepare input {#input}
@@ -20,6 +20,10 @@ collision or visibility geometry.
 The cooker cleans invalid and degenerate input, builds meshlets and optionally
 builds a cluster DAG, proxies and ray tracing metadata. Position quantization
 defaults to UNORM16; choose UNORM21 for greater precision or Float32 when needed.
+
+A mesh without normals gets some: an edge sharper than
+`CleanSettings::normalCreaseAngleRadians` (60 degrees by default) stays sharp, and
+its vertices are split. Pi keeps every edge smooth.
 
 ## Cook and write {#write}
 
@@ -45,7 +49,9 @@ int main() {
 Link `Cyprisme::Cook`. Check every `Result<T>` before calling `value()`; inspect
 `status().message` and `code()` on failure. Use `writeCyprismeToMemory` when a
 consumer owns storage. Identical input and settings produce identical serialized
-output within the supported deterministic pipeline.
+output within the supported deterministic pipeline. A file is replaced whole: when
+the writing fails or is stopped, the previous one stays. An asset read in part is
+refused, for its file would lose the rest.
 
 ## Configure output {#settings}
 
