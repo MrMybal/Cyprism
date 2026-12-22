@@ -27,6 +27,17 @@ struct StreamPlan {
     u64 budgetBytes = 0;
 };
 
+/// A page that could not be read or decoded.
+struct PageFailure {
+    u32 pageIndex = 0;
+    /// Attempts that failed since the page was last loaded.
+    u32 attempts = 0;
+    /// Not planned again before this frame.
+    u64 nextAttemptFrame = 0;
+    /// Why the last one failed.
+    Status status = Status::ok();
+};
+
 /// Deterministic LRU page residency planner with permanently pinned Root Page 0. A page the view
 /// uses this frame is only evicted for a page that matters clearly more on screen.
 class PageStreamer {
@@ -53,6 +64,16 @@ public:
 
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;
+    /// The page could not be loaded. It is planned again after 32 frames, then 64, 128... up to 4096: a
+    /// damaged page does not keep the disk busy, and one whose disk comes back ends up loaded.
+    /// `AsyncPageLoader::applyCompletions` and `applyPlanFromMemory` call it.
+    void markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex);
+
+    /// The pages whose last load failed, for the host to report. Coarser clusters are drawn in their
+    /// place. A page leaves the list once loaded.
+    [[nodiscard]] const std::vector<PageFailure>& failedPages() const noexcept {
+        return failures_;
+    }
 
     [[nodiscard]] bool isPageResident(u32 pageIndex) const noexcept;
     [[nodiscard]] const std::vector<u8>& residencyMask() const noexcept {
@@ -66,6 +87,8 @@ public:
     }
 
     /// Synchronous helper: executes evictions and decodes newly scheduled pages from memory buffer.
+    /// A page that cannot be decoded does not stop the others (see `markPageFailed`): the first error is
+    /// returned once they are loaded.
     [[nodiscard]] Status applyPlanFromMemory(ByteSpan fileBytes, CyprismeAsset& asset,
                                              const StreamPlan& plan, u64 frameIndex,
                                              bool skipShadingAttributes = false);
@@ -84,6 +107,8 @@ private:
     std::vector<u8> mark_;
     std::vector<u32> missing_;
     std::vector<u32> candidates_;
+
+    std::vector<PageFailure> failures_; ///< few: looked up one by one
 };
 
 } // namespace cyprisme

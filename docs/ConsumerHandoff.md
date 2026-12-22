@@ -208,6 +208,9 @@ public:
                          std::span<const float> pagePriorities = {});
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;
+    // Called by AsyncPageLoader::applyCompletions: tried again after 32 frames, then 64... up to 4096.
+    void markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex);
+    const std::vector<PageFailure>& failedPages() const noexcept; // for the host to report
     bool isPageResident(u32 pageIndex) const noexcept;
     const std::vector<u8>& residencyMask() const noexcept;
     u64 residentBytes() const noexcept;

@@ -635,6 +635,7 @@ u32 AsyncPageLoader::applyCompletions(PageStreamer& streamer, CyprismeAsset& ass
 
     for (auto& comp : done) {
         if (!comp.status.isOk()) {
+            streamer.markPageFailed(comp.pageIndex, comp.status, frameIndex);
             continue;
         }
         const StreamingPageDesc* desc = asset.findPageDesc(comp.pageIndex);

@@ -99,6 +99,12 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   a camera turning with a budget of 0, 3 and 20 pages. Surface, cracks, distance to the shape against
   the error the library states, texture coordinates, tangent frames, materials. Fails in 3,488 places
   on 0.8.1.
+- **B13, unreadable page** (`PageStreamer`, `AsyncPageLoader`): its failure was dropped, and it was read
+  again at every frame (600 times in 600 frames). It is now tried again after 32 frames, then 64, up to
+  4096, and `PageStreamer::failedPages()` (new) gives the host the page, the reason and the number of
+  attempts. `applyCompletions` does it; a host that handles completions itself calls `markPageFailed`
+  (new). **Behaviour change**: `applyPlanFromMemory` loads the other pages of the plan before it returns
+  the error.
 
 ## 0.8.1 (not yet released)
 

@@ -200,6 +200,7 @@ public:
     void pollCompletions(std::vector<PageLoadCompletion>& outCompletions);
 
     /// Drains completed pages, installs them into `asset.pages`, and updates `PageStreamer` residency.
+    /// Those that failed go to `PageStreamer::failedPages`, with the reason, and are tried again later.
     /// Returns the number of pages installed.
     u32 applyCompletions(PageStreamer& streamer, CyprismeAsset& asset, u64 frameIndex);
 

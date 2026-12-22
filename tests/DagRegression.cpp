@@ -2,6 +2,7 @@
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
+#include "cyprisme/runtime/AsyncPageLoader.h"
 #include "cyprisme/runtime/DagSelector.h"
 #include "cyprisme/runtime/PageStreamer.h"
 #include "cyprisme/runtime/Reader.h"
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -686,6 +688,99 @@ void testShortBudgetGoesToTheVisibleError() {
     CYPRISME_CHECK(grid.visibleError(last) <= fresh.visibleError(last) * cyprisme::PageStreamer::kSwapMargin * 1.001f);
 }
 
+/// The bytes of a file in memory, of which some pages cannot be read.
+class FailingBackend final : public cyprisme::IPageIoBackend {
+public:
+    FailingBackend(const StreamedGrid& grid, cyprisme::u32 failingPage) : bytes_(grid.bytes) {
+        const auto head = cyprisme::inspectCyprismeHeader(grid.bytes);
+        for (const auto& s : head.value().sections) {
+            base_ = s.type == cyprisme::SectionType::StreamingPagesBlob ? s.offset : base_;
+        }
+        failingOffset_ = base_ + grid.asset.pageTable[failingPage].blobOffset;
+    }
+    [[nodiscard]] cyprisme::Status readRange(cyprisme::u64 offset, std::size_t size,
+                                             cyprisme::MutableByteSpan out) const override {
+        if (broken && offset == failingOffset_) {
+            ++failures;
+            return cyprisme::Status::error(cyprisme::StatusCode::IoError, "The disk was removed");
+        }
+        std::copy_n(bytes_.begin() + static_cast<std::ptrdiff_t>(offset), size, out.begin());
+        return cyprisme::Status::ok();
+    }
+    [[nodiscard]] cyprisme::u64 pagesBlobBaseOffset() const noexcept override { return base_; }
+
+    bool broken = true;
+    mutable std::size_t failures = 0;
+
+private:
+    std::vector<cyprisme::u8> bytes_;
+    cyprisme::u64 base_ = 0;
+    cyprisme::u64 failingOffset_ = 0;
+};
+
+// B13 (audit of 2026-12-22): a page that cannot be read was asked for again at every frame, for ever,
+// and nobody was told.
+void testUnreadablePageIsNotRetriedForEver() {
+    cyprisme::DagViewParams view{};
+    view.cameraLocalPos = {-9000.0f, 2000.0f, 300.0f};
+    view.projectionScale = 900.0f;
+    view.maxErrorPixels = 8.0f;
+
+    // From a file.
+    StreamedGrid grid;
+    grid.streamer.configure(grid.asset, {1ull << 40u, 8u});
+    grid.select(view);
+    const cyprisme::u32 failing = grid.scratch.requestedPages[1];
+    const auto backend = std::make_shared<FailingBackend>(grid, failing);
+    cyprisme::AsyncPageLoader loader;
+    loader.initialize(backend, grid.asset);
+    const auto run = [&](cyprisme::u32 frames) {
+        for (cyprisme::u32 i = 0; i < frames; ++i) {
+            grid.select(view);
+            const auto plan = grid.streamer.planFrame(grid.asset, grid.scratch.requestedPages, grid.scratch.usedPages,
+                                                      ++grid.frame, grid.scratch.pagePriorities);
+            for (const cyprisme::u32 p : plan.pagesToLoad) {
+                (void)loader.enqueue({p, 0u, false});
+            }
+            while (loader.pumpOne()) {
+            }
+            (void)loader.applyCompletions(grid.streamer, grid.asset, grid.frame);
+        }
+    };
+    run(600u);
+    std::printf("[INFO] Unreadable page: read %zu times in 600 frames\n", backend->failures);
+    CYPRISME_CHECK(backend->failures >= 2u && backend->failures <= 8u);
+    CYPRISME_CHECK(!grid.streamer.isPageResident(failing));
+    CYPRISME_CHECK(grid.streamer.failedPages().size() == 1u);
+    for (const auto& failure : grid.streamer.failedPages()) {
+        CYPRISME_CHECK(failure.pageIndex == failing && failure.attempts == backend->failures);
+        CYPRISME_CHECK(failure.status.code == cyprisme::StatusCode::IoError && !failure.status.message.empty());
+    }
+    grid.select(view); // the rest is there, and the surface is whole
+    CYPRISME_CHECK(!grid.scratch.selectedClusters.empty() && grid.scratch.requestedPages.size() == 1u);
+    backend->broken = false; // the disk is back
+    run(1000u);
+    grid.select(view);
+    CYPRISME_CHECK(grid.streamer.isPageResident(failing) && grid.scratch.requestedPages.empty());
+    CYPRISME_CHECK(grid.streamer.failedPages().empty());
+
+    // From memory: the pages after the damaged one are loaded all the same.
+    StreamedGrid damaged;
+    damaged.streamer.configure(damaged.asset, {1ull << 40u, 8u});
+    damaged.select(view);
+    const auto plan = damaged.streamer.planFrame(damaged.asset, damaged.scratch.requestedPages, damaged.scratch.usedPages,
+                                                 ++damaged.frame, damaged.scratch.pagePriorities);
+    CYPRISME_CHECK(plan.pagesToLoad.size() == 8u);
+    const auto& desc = damaged.asset.pageTable[plan.pagesToLoad[0]];
+    const cyprisme::u64 blob = FailingBackend(damaged, 0u).pagesBlobBaseOffset();
+    damaged.bytes[static_cast<std::size_t>(blob + desc.blobOffset) + desc.compressedSize / 2u] ^= 0x40u;
+    const auto status = damaged.streamer.applyPlanFromMemory(damaged.bytes, damaged.asset, plan, damaged.frame);
+    CYPRISME_CHECK(status.code == cyprisme::StatusCode::ChecksumMismatch);
+    CYPRISME_CHECK(damaged.asset.pages.size() == 1u + 7u);
+    CYPRISME_CHECK(damaged.streamer.failedPages().size() == 1u &&
+                   damaged.streamer.failedPages()[0].pageIndex == plan.pagesToLoad[0]);
+}
+
 // Without a DAG there is nothing coarser to draw, but a missing page is requested.
 void testMissingPagesWithoutDagAreRequested() {
     cyprisme::CookSettings settings{};
@@ -838,6 +933,7 @@ int main() {
     testStreamerKeepsVisiblePages();
     testLargestVisibleErrorIsLoadedFirst();
     testShortBudgetGoesToTheVisibleError();
+    testUnreadablePageIsNotRetriedForEver();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

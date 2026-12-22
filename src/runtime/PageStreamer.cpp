@@ -46,6 +46,7 @@ void PageStreamer::configure(const CyprismeAsset& asset, const PageStreamerConfi
     mark_.assign(pageCount, 0u);
     missing_.clear();
     candidates_.clear();
+    failures_.clear();
 }
 
 StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
@@ -80,6 +81,13 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
         return pi < pagePriorities.size() && pagePriorities[pi] > 0.0f ? pagePriorities[pi] : 0.0f;
     };
 
+    // Pages that failed a short while ago are not missing for now.
+    const auto waits = [&](u32 pi) {
+        return std::any_of(failures_.begin(), failures_.end(), [&](const PageFailure& f) {
+            return f.pageIndex == pi && frameIndex < f.nextAttemptFrame;
+        });
+    };
+
     // Missing pages: non-resident pinned pages first (descending index, as before), then the
     // requested pages, by priority or in request order. Deduplicated with a reusable bitmap (O(requests)).
     missing_.clear();
@@ -88,7 +96,7 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
             continue;
         }
         lastUsedFrame_[pi] = frameIndex;
-        if (resident_[pi] == 0u && mark_[pi] == 0u) {
+        if (resident_[pi] == 0u && mark_[pi] == 0u && !waits(pi)) {
             mark_[pi] = 1u;
             missing_.push_back(pi);
         }
@@ -96,7 +104,7 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
     std::size_t pinnedFront = 0;
     for (auto it = pinnedList_.rbegin(); it != pinnedList_.rend(); ++it) {
         const u32 pi = *it;
-        if (resident_[pi] == 0u && mark_[pi] == 0u) {
+        if (resident_[pi] == 0u && mark_[pi] == 0u && !waits(pi)) {
             mark_[pi] = 1u;
             missing_.push_back(pi);
             ++pinnedFront;
@@ -221,6 +229,21 @@ void PageStreamer::markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) n
         residentBytes_ += pageSizes_[pageIndex];
     }
     lastUsedFrame_[pageIndex] = frameIndex;
+    std::erase_if(failures_, [pageIndex](const PageFailure& f) { return f.pageIndex == pageIndex; });
+}
+
+void PageStreamer::markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex) {
+    if (pageIndex >= resident_.size() || resident_[pageIndex] != 0u) {
+        return;
+    }
+    auto it = std::find_if(failures_.begin(), failures_.end(),
+                           [pageIndex](const PageFailure& f) { return f.pageIndex == pageIndex; });
+    if (it == failures_.end()) {
+        it = failures_.insert(it, PageFailure{pageIndex});
+    }
+    it->nextAttemptFrame = frameIndex + (32ull << std::min(it->attempts, 7u));
+    ++it->attempts;
+    it->status = status;
 }
 
 void PageStreamer::markPageEvicted(u32 pageIndex) noexcept {
@@ -271,6 +294,7 @@ Status PageStreamer::applyPlanFromMemory(ByteSpan fileBytes, CyprismeAsset& asse
         }
     }
 
+    Status result = Status::ok();
     for (u32 loadIdx : plan.pagesToLoad) {
         if (asset.findResidentPage(loadIdx) != nullptr) {
             markPageLoaded(loadIdx, 0u, frameIndex);
@@ -279,14 +303,18 @@ Status PageStreamer::applyPlanFromMemory(ByteSpan fileBytes, CyprismeAsset& asse
         auto pageRes =
             readCyprismePageFromMemory(fileBytes, asset, loadIdx, skipShadingAttributes);
         if (!pageRes) {
-            return pageRes.status();
+            markPageFailed(loadIdx, pageRes.status(), frameIndex);
+            if (result) {
+                result = pageRes.status();
+            }
+            continue;
         }
         const StreamingPageDesc* desc = asset.findPageDesc(loadIdx);
         const u64 sz = desc ? desc->uncompressedSize : 0u;
         asset.pages.push_back(pageRes.takeValue());
         markPageLoaded(loadIdx, sz, frameIndex);
     }
-    return Status::ok();
+    return result;
 }
 
 } // namespace cyprisme

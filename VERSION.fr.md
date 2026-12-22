@@ -112,6 +112,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   quelques triangles), caméra qui tourne avec un budget de 0, 3 et 20 pages. Surface, fissures,
   distance à la forme face à l’erreur annoncée par la librairie, coordonnées de texture, repères
   tangents, matériaux. Échoue à 3 488 endroits sur la version 0.8.1.
+- **B13, page illisible** (`PageStreamer`, `AsyncPageLoader`) : son échec était ignoré, et elle était
+  relue à chaque image (600 fois en 600 images). Elle est maintenant réessayée après 32 images, puis
+  64, jusqu’à 4096, et `PageStreamer::failedPages()` (nouveau) donne à l’hôte la page, la raison et le
+  nombre d’essais. `applyCompletions` s’en charge ; un hôte qui traite lui-même les arrivées appelle
+  `markPageFailed` (nouveau). **Changement de comportement** : `applyPlanFromMemory` charge les autres
+  pages du plan avant de rendre l’erreur.
 
 ## 0.8.1 (pas encore publiée)
 
