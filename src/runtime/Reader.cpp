@@ -3,9 +3,12 @@
 #include "cyprisme/core/Hash.h"
 #include "cyprisme/core/Version.h"
 #include "detail/BinaryCodec.h"
+#include "detail/FileHead.h"
 #include "detail/FilePath.h"
 #include "detail/MeshoptApi.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <fstream>
@@ -13,6 +16,8 @@
 
 namespace cyprisme {
 namespace {
+
+inline constexpr std::size_t kDirectoryEntrySize = 24;
 
 /// True when [offset, offset + size) lies inside [0, limit) without u64 wrap-around.
 [[nodiscard]] constexpr bool rangeFits(u64 offset, u64 size, u64 limit) noexcept {
@@ -510,30 +515,29 @@ template <typename T>
     return bytes;
 }
 
-} // namespace
+/// Where the section directory of a file is.
+struct DirectoryRange {
+    u64 offset = 0;
+    std::size_t size = 0;
+};
 
-Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
-    if (bytes.size() < kCyprismeHeaderSize) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
-                                             "Buffer smaller than 64-byte Cyprisme header");
+/// Checks the 64-byte header of a file of `available` bytes. The directory is inside the file.
+[[nodiscard]] Status parseHeader(ByteSpan head, u64 available, FileHeaderInfo& info, DirectoryRange& directory) {
+    if (head.size() < kCyprismeHeaderSize || available < kCyprismeHeaderSize) {
+        return Status::error(StatusCode::CorruptData, "Buffer smaller than 64-byte Cyprisme header");
     }
-    if (std::memcmp(bytes.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Invalid Cyprisme magic");
-    }
-
-    detail::ByteReader r(bytes);
-    if (!r.skip(8)) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Header skip failed");
+    if (std::memcmp(head.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
+        return Status::error(StatusCode::CorruptData, "Invalid Cyprisme magic");
     }
 
-    FileHeaderInfo info{};
+    detail::ByteReader r(head);
     u32 rawFlags = 0;
     u32 sectionCount = 0;
     u32 dirOffset = 0;
-    if (!r.readU16(info.formatMajor) || !r.readU16(info.formatMinor) || !r.readU32(rawFlags) ||
+    if (!r.skip(8) || !r.readU16(info.formatMajor) || !r.readU16(info.formatMinor) || !r.readU32(rawFlags) ||
         !r.readU64(info.contentHash64) || !r.readU32(sectionCount) || !r.readU32(dirOffset) ||
         !r.readU64(info.totalFileSize)) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData, "Truncated Cyprisme header");
+        return Status::error(StatusCode::CorruptData, "Truncated Cyprisme header");
     }
 
     if (info.formatMajor != CYPRISME_FORMAT_VERSION_MAJOR) {
@@ -544,36 +548,88 @@ Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
             message += ": format 1.x stores metres with +Y up; re-cook the asset from its source "
                        "(format 2.0 is centimetres, +Z up)";
         }
-        return Result<FileHeaderInfo>::error(StatusCode::UnsupportedVersion, std::move(message));
+        return Status::error(StatusCode::UnsupportedVersion, std::move(message));
     }
-    if (info.totalFileSize < kCyprismeHeaderSize || info.totalFileSize > bytes.size()) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
-                                             "Buffer smaller than declared totalFileSize");
+    if (info.totalFileSize < kCyprismeHeaderSize || info.totalFileSize > available) {
+        return Status::error(StatusCode::CorruptData, "Buffer smaller than declared totalFileSize");
     }
 
     info.meshFlags = static_cast<MeshFlags>(rawFlags);
-    const u64 dirBytes = static_cast<u64>(sectionCount) * 24ull;
-    if (static_cast<u64>(dirOffset) + dirBytes > bytes.size()) {
-        return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
-                                             "Section directory out of bounds");
+    const u64 dirBytes = static_cast<u64>(sectionCount) * kDirectoryEntrySize;
+    if (!rangeFits(dirOffset, dirBytes, available)) {
+        return Status::error(StatusCode::CorruptData, "Section directory out of bounds");
     }
+    directory = {dirOffset, static_cast<std::size_t>(dirBytes)};
+    return Status::ok();
+}
 
-    detail::ByteReader dr(bytes.subspan(dirOffset, static_cast<std::size_t>(dirBytes)));
-    info.sections.resize(sectionCount);
-    for (u32 i = 0; i < sectionCount; ++i) {
+/// Reads the section directory: every section is inside the file.
+[[nodiscard]] Status parseDirectory(ByteSpan directory, FileHeaderInfo& info) {
+    detail::ByteReader dr(directory);
+    info.sections.resize(directory.size() / kDirectoryEntrySize);
+    for (auto& section : info.sections) {
         u32 typeRaw = 0;
-        if (!dr.readU32(typeRaw) || !dr.readU32(info.sections[i].flags) ||
-            !dr.readU64(info.sections[i].offset) || !dr.readU64(info.sections[i].size)) {
-            return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
-                                                 "Truncated section directory entry");
+        if (!dr.readU32(typeRaw) || !dr.readU32(section.flags) || !dr.readU64(section.offset) ||
+            !dr.readU64(section.size)) {
+            return Status::error(StatusCode::CorruptData, "Truncated section directory entry");
         }
-        info.sections[i].type = static_cast<SectionType>(typeRaw);
-        if (!rangeFits(info.sections[i].offset, info.sections[i].size, info.totalFileSize)) {
-            return Result<FileHeaderInfo>::error(StatusCode::CorruptData,
-                                                 "Section range exceeds file size");
+        section.type = static_cast<SectionType>(typeRaw);
+        if (!rangeFits(section.offset, section.size, info.totalFileSize)) {
+            return Status::error(StatusCode::CorruptData, "Section range exceeds file size");
         }
     }
+    return Status::ok();
+}
 
+} // namespace
+
+Result<FileHeaderInfo> inspectCyprismeHeader(ByteSpan bytes) {
+    FileHeaderInfo info{};
+    DirectoryRange directory{};
+    const std::size_t headSize = std::min<std::size_t>(bytes.size(), kCyprismeHeaderSize);
+    if (Status st = parseHeader(bytes.first(headSize), bytes.size(), info, directory); !st) {
+        return st;
+    }
+    if (Status st = parseDirectory(bytes.subspan(static_cast<std::size_t>(directory.offset), directory.size), info);
+        !st) {
+        return st;
+    }
+    return info;
+}
+
+Status detail::readFileRange(std::istream& file, u64 offset, MutableByteSpan out) {
+    file.clear();
+    if (!file.seekg(static_cast<std::streamoff>(offset), std::ios::beg) ||
+        (!out.empty() && !file.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size())))) {
+        return Status::error(StatusCode::IoError, "Failed to read file");
+    }
+    return Status::ok();
+}
+
+Result<FileHeaderInfo> detail::readFileHead(std::istream& file) {
+    file.seekg(0, std::ios::end);
+    const auto end = file.tellg();
+    if (!file || end < 0) {
+        return Result<FileHeaderInfo>::error(StatusCode::IoError, "Failed to query file size");
+    }
+    const auto fileSize = static_cast<u64>(end);
+    std::array<u8, kCyprismeHeaderSize> head{};
+    const MutableByteSpan headBytes(head.data(), static_cast<std::size_t>(std::min<u64>(fileSize, head.size())));
+    if (Status st = readFileRange(file, 0u, headBytes); !st) {
+        return st;
+    }
+    FileHeaderInfo info{};
+    DirectoryRange directory{};
+    if (Status st = parseHeader(headBytes, fileSize, info, directory); !st) {
+        return st;
+    }
+    std::vector<u8> directoryBytes(directory.size); // not more than the file has
+    if (Status st = readFileRange(file, directory.offset, directoryBytes); !st) {
+        return st;
+    }
+    if (Status st = parseDirectory(directoryBytes, info); !st) {
+        return st;
+    }
     return info;
 }
 
@@ -678,6 +734,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         if (!countFits(r, pageCount)) {
             return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Count larger than its section");
         }
+        const auto* blobSec = findSection(hdr.sections, SectionType::StreamingPagesBlob);
         asset.pageTable.resize(pageCount);
         for (u32 i = 0; i < pageCount; ++i) {
             auto& d = asset.pageTable[i];
@@ -688,6 +745,10 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 !r.readU32(d.meshletTriangleByteCount) || !r.readU64(d.pageHash64)) {
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                     "Truncated StreamingPageDesc");
+            }
+            // Pages that are not loaded now are allocated and read later from what is said here.
+            if (blobSec && !rangeFits(d.blobOffset, d.compressedSize, blobSec->size)) {
+                return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Page blob range out of bounds");
             }
         }
     }
@@ -1067,65 +1128,26 @@ Result<MeshletPageData> readCyprismePageFromFile(std::string_view filePath,
         return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to open file");
     }
 
-    // Read only header + directory first, then seek directly to the target page!
-    std::vector<u8> headBuf(kCyprismeHeaderSize);
-    if (!file.read(reinterpret_cast<char*>(headBuf.data()), kCyprismeHeaderSize)) {
-        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read header");
+    // Only the header and the directory, then the page.
+    const auto head = detail::readFileHead(file);
+    if (!head) {
+        return head.status();
     }
-    detail::ByteReader hr(headBuf);
-    if (std::memcmp(headBuf.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Invalid magic");
+    const auto* blobSec = findSection(head.value().sections, SectionType::StreamingPagesBlob);
+    if (!blobSec) {
+        return Result<MeshletPageData>::error(StatusCode::NotFound, "Missing StreamingPagesBlob section");
     }
-    u16 maj = 0, min = 0;
-    u32 rawFlags = 0, sectionCount = 0, dirOffset = 0;
-    u64 contentHash = 0, totalSize = 0;
-    if (!hr.skip(8) || !hr.readU16(maj) || !hr.readU16(min) || !hr.readU32(rawFlags) ||
-        !hr.readU64(contentHash) || !hr.readU32(sectionCount) || !hr.readU32(dirOffset) ||
-        !hr.readU64(totalSize)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Corrupt header");
-    }
-
-    const std::size_t dirBytes = static_cast<std::size_t>(sectionCount) * 24u;
-    std::vector<u8> dirBuf(dirBytes);
-    file.seekg(static_cast<std::streamoff>(dirOffset), std::ios::beg);
-    if (!file.read(reinterpret_cast<char*>(dirBuf.data()),
-                   static_cast<std::streamsize>(dirBytes))) {
-        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read directory");
-    }
-    detail::ByteReader dr(dirBuf);
-    u64 blobSectionOffset = 0;
-    u64 blobSectionSize = 0;
-    bool foundBlob = false;
-    for (u32 i = 0; i < sectionCount; ++i) {
-        u32 typeRaw = 0, flags = 0;
-        u64 off = 0, sz = 0;
-        if (!dr.readU32(typeRaw) || !dr.readU32(flags) || !dr.readU64(off) || !dr.readU64(sz)) {
-            return Result<MeshletPageData>::error(StatusCode::CorruptData, "Corrupt directory");
-        }
-        if (static_cast<SectionType>(typeRaw) == SectionType::StreamingPagesBlob) {
-            blobSectionOffset = off;
-            blobSectionSize = sz;
-            foundBlob = true;
-            break;
-        }
-    }
-    if (!foundBlob) {
-        return Result<MeshletPageData>::error(StatusCode::NotFound, "No StreamingPagesBlob");
-    }
-
     const StreamingPageDesc* desc = asset.findPageDesc(pageIndex);
     if (!desc) {
         return Result<MeshletPageData>::error(StatusCode::NotFound, "Page index not found");
     }
-    if (!rangeFits(desc->blobOffset, desc->compressedSize, blobSectionSize)) {
-        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Page range invalid");
+    if (!rangeFits(desc->blobOffset, desc->compressedSize, blobSec->size)) {
+        return Result<MeshletPageData>::error(StatusCode::CorruptData, "Page offset exceeds StreamingPagesBlob");
     }
 
     std::vector<u8> pageBytes(desc->compressedSize);
-    file.seekg(static_cast<std::streamoff>(blobSectionOffset + desc->blobOffset), std::ios::beg);
-    if (!file.read(reinterpret_cast<char*>(pageBytes.data()),
-                   static_cast<std::streamsize>(desc->compressedSize))) {
-        return Result<MeshletPageData>::error(StatusCode::IoError, "Failed to read page bytes");
+    if (Status st = detail::readFileRange(file, blobSec->offset + desc->blobOffset, pageBytes); !st) {
+        return st;
     }
     return decodePageBlob(pageBytes, *desc, asset.quantization.positionMode, skipShadingAttributes);
 }

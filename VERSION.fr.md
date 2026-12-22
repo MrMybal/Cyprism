@@ -68,6 +68,14 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   façons, deux os portent son nom (à animer tous les deux). Un fichier à une seule « skin » donne les
   mêmes os qu’avant. **Les résultats changent** pour les autres : à réimporter et recuire. Un sommet
   lié à une articulation que sa « skin » n’a pas est maintenant une erreur (`CorruptData`).
+- **B10, en-têtes de fichier abîmés** : `readCyprismePageFromFile` et `FilePageIoBackend::create` ne
+  comparaient pas le nombre de sections à la taille du fichier et ne vérifiaient pas la version :
+  quelques octets abîmés demandaient 192 Mo, ou levaient `std::bad_alloc`, et tout format était lu
+  comme du 2.0. Tout ce qui ouvre un fichier passe maintenant par un seul lecteur d’en-tête, avec les
+  contrôles et les codes de `inspectCyprismeHeader` (`CorruptData`, `UnsupportedVersion` ; certains
+  étaient `IoError`). Une table de pages qui pointe hors des pages est refusée au chargement de
+  l’objet, quelles que soient les pages demandées : le chargeur asynchrone allouait jusqu’à 4 Go pour
+  une telle page.
 
 ## 0.8.1 (pas encore publiée)
 

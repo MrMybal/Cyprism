@@ -4,12 +4,38 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/Writer.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <new>
 #include <thread>
 #include <vector>
+
+static std::atomic<std::size_t> gLargestAllocation{0u};
+
+// Every allocation of this test: what a damaged file makes the library ask for. Never more than 1 GB, so
+// that a count that is not checked fails here instead of filling the memory of the machine.
+void* operator new(std::size_t size) {
+    std::size_t largest = gLargestAllocation.load();
+    while (size > largest && !gLargestAllocation.compare_exchange_weak(largest, size)) {
+    }
+    if (size <= (std::size_t{1} << 30u)) {
+        if (void* p = std::malloc(size != 0u ? size : 1u)) {
+            return p;
+        }
+    }
+    throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept {
+    std::free(p);
+}
+void operator delete(void* p, std::size_t) noexcept {
+    std::free(p);
+}
 
 namespace {
 
@@ -393,12 +419,123 @@ void testFileNamesAreUtf8() {
     std::filesystem::remove(tmpPath, ec);
 }
 
+/// The largest block asked to the allocator while `f` runs. What it throws counts as a crash.
+template <typename F>
+std::size_t largestAllocation(F&& f, bool& threw) {
+    gLargestAllocation = 0u;
+    threw = false;
+    try {
+        f();
+    } catch (...) {
+        threw = true;
+    }
+    return gLargestAllocation;
+}
+
+std::string writeTemporaryFile(const char* name, const std::vector<cyprisme::u8>& bytes) {
+    const auto path = std::filesystem::temp_directory_path() / name;
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return path.string();
+}
+
+// B10 (audit of 2026-12-22): the functions that open a file to read pages took the section count and the
+// version of its header as they came: 192 MB for a file of a few KB, or std::bad_alloc.
+void testDamagedFilesAreRefused() {
+    const auto sphere = cyprisme::testutil::makeUvSphere(16, 20, 150.0f);
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 4u * 1024u;
+    const auto cooked = cyprisme::cookMesh(sphere, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) return;
+    const auto written = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    CYPRISME_CHECK(written.hasValue());
+    if (!written) return;
+    const auto& bytes = written.value();
+    const auto head = cyprisme::inspectCyprismeHeader(bytes);
+    const auto read = cyprisme::readCyprismeFromMemory(bytes);
+    CYPRISME_CHECK(head.hasValue() && read.hasValue());
+    if (!head || !read) return;
+    cyprisme::u64 tableOffset = 0;
+    for (const auto& s : head.value().sections) {
+        if (s.type == cyprisme::SectionType::StreamingPageTable) tableOffset = s.offset;
+    }
+
+    const auto put = [&bytes](std::size_t at, auto value) {
+        std::vector<cyprisme::u8> damaged = bytes;
+        std::memcpy(damaged.data() + at, &value, sizeof(value));
+        return damaged;
+    };
+    struct Case {
+        const char* what;
+        std::vector<cyprisme::u8> file;
+        cyprisme::StatusCode expected;
+    };
+    std::vector<Case> cases;
+    cases.push_back({"8 million sections", put(24u, cyprisme::u32{0x00800000u}), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"4 billion sections", put(24u, cyprisme::u32{0xFFFFFFFFu}), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"directory past the end", put(28u, cyprisme::u32{0xFFFFFFF0u}), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"version 65535", put(8u, cyprisme::u16{65535u}), cyprisme::StatusCode::UnsupportedVersion});
+    cases.push_back({"version 1", put(8u, cyprisme::u16{1u}), cyprisme::StatusCode::UnsupportedVersion});
+    cases.push_back({"size past the end", put(32u, static_cast<cyprisme::u64>(bytes.size() + 16u)), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"section past the end", put(64u + 24u * 4u + 8u, cyprisme::u64{1ull << 40u}), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"magic", put(0u, 'X'), cyprisme::StatusCode::CorruptData});
+    cases.push_back({"cut in the directory", {bytes.begin(), bytes.begin() + 100}, cyprisme::StatusCode::CorruptData});
+    cases.push_back({"cut in the header", {bytes.begin(), bytes.begin() + 40}, cyprisme::StatusCode::CorruptData});
+    cases.push_back({"empty", {}, cyprisme::StatusCode::CorruptData});
+
+    const auto& asset = read.value();
+    cyprisme::ReadOptions noHash{};
+    noHash.verifyContentHash = false;
+    for (const Case& c : cases) {
+        const std::string name = writeTemporaryFile("cyprisme_damaged.cyprisme", c.file);
+        cyprisme::StatusCode codes[4] = {};
+        bool threw = false;
+        const std::size_t largest = largestAllocation(
+            [&] {
+                codes[0] = cyprisme::readCyprismePageFromFile(name, asset, 1u).code();
+                codes[1] = cyprisme::FilePageIoBackend::create(name).code();
+                codes[2] = cyprisme::readCyprismeFromFile(name, noHash).code();
+                codes[3] = c.file.empty() ? c.expected : cyprisme::MappedFilePageIoBackend::create(name).code();
+            },
+            threw);
+        for (const auto code : codes) {
+            if (threw || code != c.expected) {
+                std::fprintf(stderr, "damaged file: %s: code %u\n", c.what, static_cast<unsigned>(code));
+            }
+            CYPRISME_CHECK(!threw && code == c.expected);
+        }
+        CYPRISME_CHECK(largest <= bytes.size() + 4096u);
+    }
+
+    // A page of 4 GB in the page table: the loader allocated it before it read.
+    const std::size_t compressedSize = static_cast<std::size_t>(tableOffset) + 4u + 1u * 56u + 24u;
+    cyprisme::u32 stored = 0;
+    std::memcpy(&stored, bytes.data() + compressedSize, sizeof(stored));
+    if (stored != asset.pageTable[1].compressedSize) {
+        CYPRISME_CHECK(stored == asset.pageTable[1].compressedSize);
+        return;
+    }
+    const std::string name =
+        writeTemporaryFile("cyprisme_damaged.cyprisme", put(compressedSize, cyprisme::u32{0xF0000000u}));
+    for (const bool rootOnly : {false, true}) {
+        cyprisme::ReadOptions options = noHash;
+        options.loadAllPages = !rootOnly;
+        options.loadRootPageOnly = rootOnly;
+        CYPRISME_CHECK(cyprisme::readCyprismeFromFile(name, options).code() == cyprisme::StatusCode::CorruptData);
+    }
+    std::error_code ec;
+    std::filesystem::remove(name, ec);
+}
+
 int main() {
     testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
     testDeterministicParallelBatchCooking();
     testZeroCopyPageDecodeAndStreaming();
     testFileNamesAreUtf8();
+    testDamagedFilesAreRefused();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);

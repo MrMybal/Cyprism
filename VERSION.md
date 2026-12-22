@@ -61,6 +61,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   two skins bind a joint in two ways, two bones have its name (animate both). A file with one skin gives
   the same bones as before. **Results change** for the others: import and cook them again. A vertex
   bound to a joint that its skin does not have is now an error (`CorruptData`).
+- **B10, damaged file headers**: `readCyprismePageFromFile` and `FilePageIoBackend::create` did not
+  compare the section count with the size of the file, nor check the version: a few damaged bytes asked
+  for 192 MB, or threw `std::bad_alloc`, and any format was read as 2.0. Everything that opens a file
+  now goes through one header reader, with the checks and the codes of `inspectCyprismeHeader`
+  (`CorruptData`, `UnsupportedVersion`; some were `IoError`). A page table that points outside the
+  pages is refused when the asset is loaded, whichever pages are asked for: the asynchronous loader
+  allocated up to 4 GB for such a page.
 
 ## 0.8.1 (not yet released)
 

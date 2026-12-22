@@ -1,6 +1,7 @@
 #include "detail/Trace.h"
 #include "cyprisme/runtime/AsyncPageLoader.h"
 #include "cyprisme/runtime/Reader.h"
+#include "detail/FileHead.h"
 #include "detail/FilePath.h"
 
 #include <algorithm>
@@ -110,42 +111,12 @@ Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string
         return Result<std::shared_ptr<FilePageIoBackend>>::error(StatusCode::IoError,
                                                                  "Failed to open .cyprisme file");
     }
-    std::vector<u8> head(kCyprismeHeaderSize);
-    if (!file.read(reinterpret_cast<char*>(head.data()), kCyprismeHeaderSize)) {
-        return Result<std::shared_ptr<FilePageIoBackend>>::error(StatusCode::IoError,
-                                                                 "Failed to read header");
+    const auto head = detail::readFileHead(file);
+    if (!head) {
+        return head.status();
     }
-    if (std::memcmp(head.data(), kCyprismeMagic, sizeof(kCyprismeMagic)) != 0) {
-        return Result<std::shared_ptr<FilePageIoBackend>>::error(StatusCode::CorruptData,
-                                                                 "Invalid Cyprisme magic");
-    }
-    const auto readU32Le = [](const u8* p) noexcept -> u32 {
-        return static_cast<u32>(p[0]) | (static_cast<u32>(p[1]) << 8u) |
-               (static_cast<u32>(p[2]) << 16u) | (static_cast<u32>(p[3]) << 24u);
-    };
-    const auto readU64Le = [](const u8* p) noexcept -> u64 {
-        u64 v = 0;
-        for (unsigned i = 0; i < 8u; ++i) {
-            v |= static_cast<u64>(p[i]) << (i * 8u);
-        }
-        return v;
-    };
-
-    const u32 sectionCount = readU32Le(head.data() + 24);
-    const u32 dirOffset = readU32Le(head.data() + 28);
-    const std::size_t dirBytes = static_cast<std::size_t>(sectionCount) * 24u;
-    std::vector<u8> dir(dirBytes);
-    file.seekg(static_cast<std::streamoff>(dirOffset), std::ios::beg);
-    if (!file.read(reinterpret_cast<char*>(dir.data()), static_cast<std::streamsize>(dirBytes))) {
-        return Result<std::shared_ptr<FilePageIoBackend>>::error(StatusCode::IoError,
-                                                                 "Failed to read directory");
-    }
-
-    for (u32 i = 0; i < sectionCount; ++i) {
-        const u8* entry = dir.data() + static_cast<std::size_t>(i) * 24u;
-        const auto type = static_cast<SectionType>(readU32Le(entry));
-        if (type == SectionType::StreamingPagesBlob) {
-            const u64 blobOffset = readU64Le(entry + 8);
+    for (const auto& section : head.value().sections) {
+        if (section.type == SectionType::StreamingPagesBlob) {
             auto impl = std::make_unique<Impl>();
             const std::string pathStr(filePath);
 #if defined(_WIN32)
@@ -164,7 +135,7 @@ Result<std::shared_ptr<FilePageIoBackend>> FilePageIoBackend::create(std::string
             }
 #endif
             return std::shared_ptr<FilePageIoBackend>(
-                new FilePageIoBackend(std::move(impl), blobOffset));
+                new FilePageIoBackend(std::move(impl), section.offset));
         }
     }
 
