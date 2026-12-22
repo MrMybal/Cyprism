@@ -44,6 +44,10 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   they always cut at 0.5, whatever the `alphaCutoff` of the material, so foliage was not the same
   rasterized and ray traced. The cutoff of the material is now used. **Results change** for materials
   whose cutoff is not 0.5: cook their micromaps again (same bytes at 0.5).
+- **B7, unmeasured triangles** (`buildOpacityMicromapsForBlas`): every triangle without a measure was
+  `Opaque`, glass and foliage without a texture included, and rays skipped their transparency. Only
+  the slices of an opaque material stay `Opaque`; the others are `UnknownOpaque` (-4), so their
+  any-hit shader runs. **Results change**: cook the micromaps again for such meshes.
 
 ## 0.8.1 (not yet released)
 

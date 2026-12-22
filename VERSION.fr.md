@@ -47,6 +47,11 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   coupaient toujours à 0,5, quel que soit le `alphaCutoff` du matériau ; le feuillage différait donc
   entre rastérisation et lancer de rayons. Le seuil du matériau est maintenant suivi. **Les résultats
   changent** pour les matériaux dont le seuil n’est pas 0,5 : micromaps à recuire (mêmes octets à 0,5).
+- **B7, triangles non mesurés** (`buildOpacityMicromapsForBlas`) : tout triangle sans mesure sortait
+  `Opaque`, vitres et feuillage sans texture compris, et les rayons sautaient leur transparence.
+  Seules les tranches d’un matériau opaque restent `Opaque` ; les autres sont `UnknownOpaque` (-4),
+  et leur shader any-hit est appelé. **Les résultats changent** : micromaps à recuire pour ces
+  maillages.
 
 ## 0.8.1 (pas encore publiée)
 

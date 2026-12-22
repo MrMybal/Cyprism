@@ -40,8 +40,10 @@ struct OmmBuildSettings {
     const OmmBuildSettings& settings = {});
 
 /// Cooks OMMs in the exact triangle and corner order of `buildBlasBuildDesc(asset, lod)`.
-/// `triangleOmmIndices` covers every BLAS triangle (non alpha-tested slices are
-/// `OmmSpecialIndex::Opaque`); one `OmmSubmeshRange` per alpha-tested BLAS geometry slice, whose
+/// `triangleOmmIndices` covers every BLAS triangle: the slices that are not measured are
+/// `OmmSpecialIndex::Opaque` when their material is opaque (`SurfaceFlags::Opaque`, neither
+/// alpha-tested nor translucent), else `UnknownOpaque` (translucent, or alpha-tested without a texture:
+/// their any-hit shader must run); one `OmmSubmeshRange` per alpha-tested BLAS geometry slice, whose
 /// `firstTriangle` is both the offset into `triangleOmmIndices` and the BLAS triangle index
 /// (`slice.firstIndex / 3`). Requires resident pages with UV0.
 [[nodiscard]] Result<OmmData> buildOpacityMicromapsForBlas(

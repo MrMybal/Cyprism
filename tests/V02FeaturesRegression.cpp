@@ -169,6 +169,7 @@ void testOpacityMicromapsFollowBlasOrder() {
 
 constexpr cyprisme::i32 kOpaque = static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Opaque);
 constexpr cyprisme::i32 kTransparent = static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Transparent);
+constexpr cyprisme::i32 kUnknownOpaque = static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::UnknownOpaque);
 
 // B6 (audit of 2026-12-22): the alpha cutoff of the material was never given to the micromaps, which
 // cut at 0.5: the foliage was not the same rasterized and ray traced.
@@ -251,6 +252,38 @@ void testOpacityMicromapsUseTheMaterialCutoff() {
         }
         CYPRISME_CHECK(clear > 400u);
         CYPRISME_CHECK(wrong == 0u);
+    }
+}
+
+// B7 (audit of 2026-12-22): whatever was not measured came out opaque: glass, foliage without a
+// texture. Rays then skip their transparency. Only an opaque material is opaque without a measure.
+void testUnmeasuredTrianglesAreUnknown() {
+    using cyprisme::SurfaceFlags;
+    const auto part = cyprisme::testutil::makeGrid(2, 2, 100.0f, 100.0f);
+    cyprisme::RawMesh scene{};
+    cyprisme::testutil::appendMesh(scene, part, {"leaves", SurfaceFlags::AlphaTested, 0.5f, 0u});
+    cyprisme::testutil::appendMesh(scene, part, {"glass", SurfaceFlags::Translucent, 0.5f, 0u}, {200.0f, 0.0f, 0.0f});
+    cyprisme::testutil::appendMesh(scene, part, {"wall", SurfaceFlags::DefaultOpaque, 0.5f, 0u}, {400.0f, 0.0f, 0.0f});
+    cyprisme::testutil::appendMesh(scene, part, {"untextured leaves", SurfaceFlags::AlphaTested, 0.5f, 0u}, {600.0f, 0.0f, 0.0f});
+    cyprisme::testutil::appendMesh(scene, part, {"tinted glass", SurfaceFlags::Opaque | SurfaceFlags::Translucent, 0.5f, 0u}, {800.0f, 0.0f, 0.0f});
+    cyprisme::testutil::appendMesh(scene, part, {"unspecified", SurfaceFlags::BlocksCollision, 0.5f, 0u}, {1000.0f, 0.0f, 0.0f});
+    const cyprisme::i32 expected[] = {kTransparent, kUnknownOpaque, kOpaque, kUnknownOpaque, kUnknownOpaque, kUnknownOpaque};
+    const std::vector<cyprisme::u8> clear(16u * 16u, 0u);
+    std::vector<cyprisme::AlphaTextureView> views(6);
+    views[0] = {clear.data(), 16u, 16u, 1u, 16u};
+
+    const auto cooked = cyprisme::cookMesh(scene);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) return;
+    const auto omm = cyprisme::buildOpacityMicromapsForBlas(cooked.value().asset, 0u, views);
+    const auto blas = cyprisme::buildBlasBuildDesc(cooked.value().asset, 0u);
+    CYPRISME_CHECK(omm.hasValue() && blas.hasValue());
+    if (!omm || !blas) return;
+    CYPRISME_CHECK(blas.value().geometries.size() == 6u);
+    for (const auto& g : blas.value().geometries) {
+        for (cyprisme::u32 t = g.firstIndex / 3u; t < (g.firstIndex + g.indexCount) / 3u; ++t) {
+            CYPRISME_CHECK(omm.value().triangleOmmIndices[t] == expected[g.materialIndex]);
+        }
     }
 }
 
@@ -382,6 +415,7 @@ int main() {
     testOpacityMicromapCookingAndRoundTrip();
     testOpacityMicromapsFollowBlasOrder();
     testOpacityMicromapsUseTheMaterialCutoff();
+    testUnmeasuredTrianglesAreUnknown();
     testAsyncPageLoaderMemoryAndDisk();
     testDebugGlbExportAndReimport();
 

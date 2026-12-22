@@ -192,10 +192,17 @@ Result<OmmData> buildOpacityMicromapsForBlas(const CyprismeAsset& asset, u32 tar
 
     OmmData out{};
     out.stateMode = static_cast<u32>(states);
+    // Without a measure, only an opaque material is known to be opaque. Everything else is unknown:
+    // rays run the any-hit shader (or count it opaque when the host forces two states).
     out.triangleOmmIndices.assign(blas.indices.size() / 3u,
-                                  static_cast<i32>(OmmSpecialIndex::Opaque));
+                                  static_cast<i32>(OmmSpecialIndex::UnknownOpaque));
     bool any = false;
     for (const auto& slice : blas.geometries) {
+        if (slice.isOpaque()) {
+            const auto first = out.triangleOmmIndices.begin() + static_cast<std::ptrdiff_t>(slice.firstIndex / 3u);
+            std::fill(first, first + static_cast<std::ptrdiff_t>(slice.indexCount / 3u),
+                      static_cast<i32>(OmmSpecialIndex::Opaque));
+        }
         if (!hasFlag(slice.surfaceFlags, SurfaceFlags::AlphaTested)) {
             continue;
         }
