@@ -215,6 +215,14 @@ struct DagTraversalData {
     }
 };
 
+/// Whether a cluster belongs to the surface at level `lodLevel` (at most `maxLodLevel`): those of that
+/// level, and the root clusters below it. A part that could not be simplified further (a small
+/// submesh, a locked seam) has no coarser version: its clusters are roots, whatever their level, and
+/// they are part of every coarser level. `node.lodLevel == lodLevel` alone leaves them out.
+[[nodiscard]] inline bool isNodeAtLod(const gpu::GpuDagNode& node, u32 lodLevel) noexcept {
+    return node.lodLevel == lodLevel || (node.lodLevel < lodLevel && node.groupIndex == kInvalidId);
+}
+
 /// Main in-memory container for a cooked or loaded `.cyprisme` asset.
 struct CyprismeAsset {
     u16 formatMajor = 2;

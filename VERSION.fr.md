@@ -28,6 +28,15 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   `planFrame(asset, requestedPages, usedPages, frameIndex)` ; passer `scratch.usedPages`. **Hôtes
   GPU** : `requestedPageBits` devient `neededPageBits`, qui marque aussi les pages utiles présentes
   en mémoire : à relire pour obtenir `usedPages`. `requestedPageSeen` devient `neededPageSeen`.
+- **B4, morceaux absents d’un niveau de détail** (`extractVisibilityGeometry`, `visitTriangles`,
+  `buildBlasBuildDesc`) : une partie qu’on ne peut pas simplifier garde son niveau, en clusters
+  racines, et tous les niveaux plus grossiers l’oubliaient (petite pièce absente des reflets et des
+  ombres au lancer de rayons). Un niveau est maintenant la surface entière (`isNodeAtLod`, nouveau,
+  dans `Asset.h`). Même famille : `visitTriangles` ramène `lodLevel` au dernier niveau comme les
+  autres (il ne visitait rien), `buildDynamicBlasRefitDesc` ne compte que les clusters du LOD 0 (il
+  comptait tous ceux de leurs pages) et le filtre de niveau du GLB de débogage garde des clusters,
+  pas des pages entières. **Les résultats changent** ; les micromaps cuites dans l’ordre du BLAS pour
+  un niveau au-dessus de 0 (`buildOpacityMicromapsForBlas`) sont à recuire.
 
 ## 0.8.1 (pas encore publiée)
 

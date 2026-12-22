@@ -105,6 +105,7 @@ struct TriangleVisitOptions {
     bool preferCollisionProxy = false;
     bool preferVisibilityProxy = false;
     bool includeAlphaTestUvs = false;
+    /// Level of the cluster DAG; past the last one, the last one (as every other extraction).
     u32 lodLevel = 0;
 };
 
@@ -220,8 +221,9 @@ u64 visitTriangles(const CyprismeAsset& asset, const TriangleVisitOptions& optio
     };
 
     if (!asset.dagNodes.empty()) {
+        const u32 lod = options.lodLevel < asset.maxLodLevel ? options.lodLevel : asset.maxLodLevel;
         for (const auto& node : asset.dagNodes) {
-            if (node.lodLevel != options.lodLevel) {
+            if (!isNodeAtLod(node, lod)) {
                 continue;
             }
             const auto* page = asset.findResidentPage(node.pageIndex);

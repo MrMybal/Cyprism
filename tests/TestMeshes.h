@@ -226,4 +226,38 @@ inline std::vector<u8> makeProceduralGlb() {
     return glb;
 }
 
+/// Appends `src` (positions, normals, UV0) to `dst` as one more submesh with its own material. The
+/// normals of a source without any are computed from its triangles.
+inline void appendMesh(RawMesh& dst, const RawMesh& src, const MaterialSlot& material,
+                       const cyskalyr::Vec3& offset = {0.0f, 0.0f, 0.0f}) {
+    const u32 baseVertex = static_cast<u32>(dst.positions.size());
+    const u32 firstIndex = static_cast<u32>(dst.indices.size());
+    std::vector<cyskalyr::Vec3> normals = src.normals;
+    if (normals.empty()) {
+        normals.assign(src.positions.size(), cyskalyr::Vec3{0.0f, 0.0f, 0.0f});
+        for (std::size_t i = 0; i + 2u < src.indices.size(); i += 3u) {
+            const cyskalyr::Vec3 a = src.positions[src.indices[i]];
+            const cyskalyr::Vec3 n = cyskalyr::cross(src.positions[src.indices[i + 1u]] - a,
+                                                     src.positions[src.indices[i + 2u]] - a);
+            for (std::size_t k = 0; k < 3u; ++k) {
+                normals[src.indices[i + k]] += n;
+            }
+        }
+        for (auto& n : normals) {
+            n = cyskalyr::normalizeOr(n, cyskalyr::Vec3{0.0f, 0.0f, 1.0f});
+        }
+    }
+    for (std::size_t v = 0; v < src.positions.size(); ++v) {
+        dst.positions.push_back(src.positions[v] + offset);
+        dst.normals.push_back(normals[v]);
+        dst.uv0.push_back(v < src.uv0.size() ? src.uv0[v] : cyskalyr::Vec2{0.0f, 0.0f});
+    }
+    for (const u32 i : src.indices) {
+        dst.indices.push_back(baseVertex + i);
+    }
+    dst.submeshes.push_back(
+        RawSubmesh{static_cast<u32>(dst.materials.size()), firstIndex, static_cast<u32>(src.indices.size())});
+    dst.materials.push_back(material);
+}
+
 } // namespace cyprisme::testutil

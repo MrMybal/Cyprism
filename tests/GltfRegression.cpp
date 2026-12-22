@@ -453,6 +453,38 @@ void testDebugGlbRoundTrip() {
     }
 }
 
+// B4 (audit of 2026-12-22): the level filter of the debug export kept whole pages, which hold several
+// levels: the export of one level is the surface at that level, as the other extractions give it.
+void testDebugGlbOfOneLevel() {
+    cyprisme::RawMesh scene{};
+    cyprisme::testutil::appendMesh(scene, cyprisme::testutil::makeTorus(64, 32, 300.0f, 80.0f),
+                                   {"torus", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
+    cyprisme::testutil::appendMesh(scene, cyprisme::testutil::makeUvSphere(4, 6, 20.0f),
+                                   {"small", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 1u},
+                                   {0.0f, 0.0f, 200.0f});
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 12u * 1024u;
+    auto cooked = cyprisme::cookMesh(scene, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    const auto& asset = cooked.value().asset;
+    for (cyprisme::u32 lod = 0; lod <= asset.maxLodLevel + 1u; ++lod) {
+        cyprisme::TriangleVisitOptions visit{};
+        visit.lodLevel = lod;
+        const auto expected = cyprisme::visitTriangles(asset, visit, [](const cyprisme::TriangleView&) {});
+        cyprisme::DebugGlbExportOptions options{};
+        options.filterLodLevel = lod;
+        const auto glb = cyprisme::exportDebugGlbToMemory(asset, options);
+        CYPRISME_CHECK(glb.hasValue());
+        const auto back = cyprisme::importGltfFromMemory(glb.value());
+        CYPRISME_CHECK(back.hasValue());
+        CYPRISME_CHECK(back && back.value().mergedMesh.indices.size() / 3u == expected);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -463,6 +495,7 @@ int main() {
     testSparseMorphTarget();
     testMalformedFilesAreRejected();
     testDebugGlbRoundTrip();
+    testDebugGlbOfOneLevel();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "GltfRegression FAILED (%d failures)\n", gFailures);

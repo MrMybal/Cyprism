@@ -33,7 +33,7 @@ Result<BlasBuildDesc> buildBlasBuildDesc(const CyprismeAsset& asset, u32 targetL
     std::vector<MeshletRef> refs;
     if (!asset.dagNodes.empty()) {
         for (const auto& node : asset.dagNodes) {
-            if (node.lodLevel != clampedLod) {
+            if (!isNodeAtLod(node, clampedLod)) {
                 continue;
             }
             const auto* page = asset.findResidentPage(node.pageIndex);
@@ -219,13 +219,31 @@ DynamicBlasRefitDesc buildDynamicBlasRefitDesc(const CyprismeAsset& asset) noexc
                        desc.hasMorphTargets ||
                        hasFlag(asset.meshFlags, MeshFlags::DynamicPositions);
     desc.conservativeBindAabb = asset.localAabb;
-    for (const auto& page : asset.pages) {
-        if (page.lodMin == 0u) {
+    if (asset.dagNodes.empty()) {
+        for (const auto& page : asset.pages) {
             desc.totalDynamicVertices += page.vertexCount;
             desc.meshletCount += static_cast<u32>(page.meshlets.size());
             for (const auto& m : page.meshlets) {
                 desc.totalDynamicTriangles += m.triangleCount;
             }
+        }
+        return desc;
+    }
+    // The clusters of LOD 0, page by page: a page can also hold coarser ones, which are not in the
+    // BLAS. The vertices of a page are deformed together, so they all count.
+    std::vector<const MeshletPageData*> pages;
+    buildResidentPageLookup(asset, pages);
+    std::vector<u8> counted(pages.size(), 0u);
+    for (const auto& node : asset.dagNodes) {
+        const MeshletPageData* page = node.pageIndex < pages.size() ? pages[node.pageIndex] : nullptr;
+        if (!isNodeAtLod(node, 0u) || page == nullptr || node.childOffset >= page->meshlets.size()) {
+            continue;
+        }
+        ++desc.meshletCount;
+        desc.totalDynamicTriangles += page->meshlets[node.childOffset].triangleCount;
+        if (counted[node.pageIndex] == 0u) {
+            counted[node.pageIndex] = 1u;
+            desc.totalDynamicVertices += page->vertexCount;
         }
     }
     return desc;

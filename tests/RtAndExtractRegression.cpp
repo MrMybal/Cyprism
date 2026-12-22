@@ -263,8 +263,75 @@ void testRtDescriptorsAndExtraction() {
 
 } // namespace
 
+// B4 (audit of 2026-12-22): a part that could not be simplified stays at its level as a root cluster,
+// and every extraction of a coarser level left it out. A level is the whole surface.
+void testEveryLodHasTheWholeSurface() {
+    cyprisme::RawMesh scene{};
+    cyprisme::testutil::appendMesh(scene, cyprisme::testutil::makeTorus(64, 32, 300.0f, 80.0f),
+                                   {"torus", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 0u});
+    cyprisme::testutil::appendMesh(scene, cyprisme::testutil::makeUvSphere(4, 6, 20.0f),
+                                   {"small", cyprisme::SurfaceFlags::DefaultOpaque, 0.5f, 1u},
+                                   {0.0f, 0.0f, 200.0f});
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 12u * 1024u;
+    auto cooked = cyprisme::cookMesh(scene, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) {
+        return;
+    }
+    const auto& asset = cooked.value().asset;
+    CYPRISME_CHECK(asset.maxLodLevel >= 3u);
+
+    std::size_t coarsest = 0;
+    for (cyprisme::u32 lod = 0; lod <= asset.maxLodLevel + 2u; ++lod) { // past the last level: the last
+        cyprisme::VisibilityExtractOptions vis{};
+        vis.sourceMode = cyprisme::VisibilitySourceMode::DagLevel;
+        vis.dagLevel = lod;
+        vis.weldEpsilon = 0.05f; // above the quantization step, for the seam of the sphere
+        const auto visibility = cyprisme::extractVisibilityGeometry(asset, vis);
+        CYPRISME_CHECK(visibility.hasValue());
+        std::size_t visTotal = 0;
+        std::size_t visSmall = 0;
+        if (visibility) {
+            visTotal = visibility.value().indices.size() / 3u;
+            for (const auto m : visibility.value().triangleMaterialIds) visSmall += m == 1u ? 1u : 0u;
+            CYPRISME_CHECK(countOpenEdges(visibility.value().indices) == 0u);
+        }
+        const auto blas = cyprisme::buildBlasBuildDesc(asset, lod);
+        CYPRISME_CHECK(blas.hasValue());
+        std::size_t blasTotal = 0;
+        std::size_t blasSmall = 0;
+        if (blas) {
+            for (const auto& g : blas.value().geometries) {
+                blasTotal += g.indexCount / 3u;
+                blasSmall += g.materialIndex == 1u ? g.indexCount / 3u : 0u;
+            }
+        }
+        std::size_t visitSmall = 0;
+        cyprisme::TriangleVisitOptions visit{};
+        visit.lodLevel = lod;
+        const auto visitTotal = cyprisme::visitTriangles(asset, visit, [&](const cyprisme::TriangleView& t) {
+            visitSmall += t.materialSlotId == 1u ? 1u : 0u;
+        });
+        CYPRISME_CHECK(visSmall == 36u);
+        CYPRISME_CHECK(blasSmall == 36u);
+        CYPRISME_CHECK(visitSmall == 36u);
+        CYPRISME_CHECK(visTotal == blasTotal && visTotal == visitTotal);
+
+        if (lod == 0u) {
+            CYPRISME_CHECK(visTotal == scene.indices.size() / 3u);
+            const auto refit = cyprisme::buildDynamicBlasRefitDesc(asset);
+            CYPRISME_CHECK(refit.totalDynamicTriangles == visTotal);
+        }
+        coarsest = visTotal;
+    }
+    CYPRISME_CHECK(coarsest < scene.indices.size() / 3u / 4u);
+}
+
 int main() {
     testRtDescriptorsAndExtraction();
+    testEveryLodHasTheWholeSurface();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "RtAndExtractRegression FAILED (%d failures)\n", gFailures);

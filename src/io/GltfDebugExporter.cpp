@@ -81,16 +81,38 @@ Result<std::vector<u8>> exportDebugGlbToMemory(const CyprismeAsset& asset,
     } else if (options.mode == DebugColorMode::VisibilityProxy) {
         appendProxy(asset.visibilityProxy, {0.2f, 0.55f, 0.95f, 1.0f});
     } else {
-        u32 globalMeshletId = 0;
-        for (const auto& page : asset.pages) {
-            if (options.filterLodLevel != kInvalidId &&
-                (options.filterLodLevel < page.lodMin || options.filterLodLevel > page.lodMax)) {
-                globalMeshletId += static_cast<u32>(page.meshlets.size());
+        // Level of each meshlet, per page: a page can hold several. Without a DAG everything is LOD 0.
+        const bool filtered = options.filterLodLevel != kInvalidId;
+        const u32 wantedLod = std::min(options.filterLodLevel, asset.maxLodLevel);
+        std::vector<const MeshletPageData*> lookup;
+        buildResidentPageLookup(asset, lookup);
+        struct MeshletLod {
+            u32 lod = 0;
+            bool wanted = true;
+        };
+        std::vector<std::vector<MeshletLod>> lods(asset.dagNodes.empty() ? 0u : lookup.size());
+        for (const auto& node : asset.dagNodes) {
+            if (node.pageIndex >= lookup.size() || lookup[node.pageIndex] == nullptr ||
+                node.childOffset >= lookup[node.pageIndex]->meshlets.size()) {
                 continue;
             }
-            for (const auto& m : page.meshlets) {
-                const u32 colorKey =
-                    (options.mode == DebugColorMode::LodLevel) ? page.lodMin : globalMeshletId;
+            auto& pageLods = lods[node.pageIndex];
+            pageLods.resize(lookup[node.pageIndex]->meshlets.size());
+            pageLods[node.childOffset] = {node.lodLevel, !filtered || isNodeAtLod(node, wantedLod)};
+        }
+
+        u32 globalMeshletId = 0;
+        for (const auto& page : asset.pages) {
+            const auto* pageLods =
+                page.pageIndex < lods.size() && !lods[page.pageIndex].empty() ? &lods[page.pageIndex] : nullptr;
+            for (std::size_t mi = 0; mi < page.meshlets.size(); ++mi) {
+                const auto& m = page.meshlets[mi];
+                const MeshletLod lod = pageLods != nullptr ? (*pageLods)[mi] : MeshletLod{};
+                if (!lod.wanted) {
+                    ++globalMeshletId;
+                    continue;
+                }
+                const u32 colorKey = (options.mode == DebugColorMode::LodLevel) ? lod.lod : globalMeshletId;
                 float r = 1.0f, g = 1.0f, b = 1.0f;
                 hashDebugColor(colorKey + 1u, r, g, b);
                 const u32 base = static_cast<u32>(positions.size());

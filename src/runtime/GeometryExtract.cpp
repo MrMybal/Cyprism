@@ -125,7 +125,7 @@ struct ClusterSelectionItem {
         std::vector<const MeshletPageData*> lut;
         buildResidentPageLookup(asset, lut);
         for (const auto& node : asset.dagNodes) {
-            if (node.lodLevel != clampedLod) {
+            if (!isNodeAtLod(node, clampedLod)) {
                 continue;
             }
             const auto* page = residentPage(asset, lut, node.pageIndex);

@@ -18,7 +18,8 @@ enum class DebugColorMode : u8 {
 
 struct DebugGlbExportOptions {
     DebugColorMode mode = DebugColorMode::Meshlets;
-    /// When `mode == Meshlets` or `LodLevel`, optional LOD filter (`kInvalidId` exports all resident pages).
+    /// When `mode == Meshlets` or `LodLevel`, optional LOD filter: the whole surface at that level
+    /// (`isNodeAtLod`; past the last level, the last one). `kInvalidId` exports every resident cluster.
     u32 filterLodLevel = kInvalidId;
 };
 
