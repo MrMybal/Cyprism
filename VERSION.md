@@ -105,6 +105,11 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   attempts. `applyCompletions` does it; a host that handles completions itself calls `markPageFailed`
   (new). **Behaviour change**: `applyPlanFromMemory` loads the other pages of the plan before it returns
   the error.
+- **B14, direct write to the final file** (`writeCyprismeToFile`, `exportDebugGlbToFile`): the file was
+  emptied, then written, and an error at closing went unseen. A full disk or a cook that was stopped
+  lost the previous one. The bytes now go to a `.tmp` file beside it, which then takes its name: the file
+  is always the old one or the new one, whole. It needs the room of both for a moment. `cyprisme_cli`
+  also reports an OBJ dump that could not be written to the end.
 
 ## 0.8.1 (not yet released)
 

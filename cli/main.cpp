@@ -305,6 +305,11 @@ int cmdDumpDebug(int argc, char** argv) {
             out << "f " << (proxy.indices[i] + 1u) << " " << (proxy.indices[i + 1u] + 1u) << " "
                 << (proxy.indices[i + 2u] + 1u) << "\n";
         }
+        out.close();
+        if (!out) {
+            std::fprintf(stderr, "Failed to write output OBJ '%s'\n", argv[3]);
+            return 1;
+        }
         std::printf("Dumped %s proxy (%zu tris) to %s\n", mode.c_str(),
                     proxy.indices.size() / 3u, argv[3]);
         return 0;
@@ -338,6 +343,11 @@ int cmdDumpDebug(int argc, char** argv) {
         }
     }
 
+    out.close();
+    if (!out) {
+        std::fprintf(stderr, "Failed to write output OBJ '%s'\n", argv[3]);
+        return 1;
+    }
     std::printf("Dumped %u meshlets to %s\n", globalMeshletId, argv[3]);
     return 0;
 }

@@ -28,6 +28,9 @@ struct WriteOptions {
                                                             const WriteOptions& options = {});
 
 /// Deterministically writes a `CyprismeAsset` to a `.cyprisme` file on disk (see `writeCyprismeToMemory`).
+/// The file is written beside `filePath`, then takes its place: it is never seen incomplete, and the one
+/// that was there stays when the writing fails or is stopped. On Windows, a file that a page backend has
+/// open cannot be replaced (`IoError`).
 [[nodiscard]] Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath,
                                          const WriteOptions& options = {});
 

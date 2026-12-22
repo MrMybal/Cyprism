@@ -4,6 +4,9 @@
 #include "cyprisme/cook/MeshCleaner.h"
 #include "cyprisme/cook/OmmBuilder.h"
 #include "cyprisme/cook/Writer.h"
+#if defined(CYPRISME_WITH_GLTF) && CYPRISME_WITH_GLTF
+#include "cyprisme/io/GltfDebugExporter.h"
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -12,8 +15,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iterator>
 #include <new>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 static std::atomic<std::size_t> gLargestAllocation{0u};
@@ -710,6 +717,96 @@ void testPartialReadsReadAPart() {
     std::filesystem::remove(smallName, ec);
 }
 
+// B14 (audit of 2026-12-22): the file was emptied, then written: a full disk, or a cook that is stopped,
+// lost the one that was there. At any time, the file is the old one or the new one, whole.
+void testFilesAreReplacedWhole() {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "cyprisme_replaced_files";
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    std::filesystem::create_directories(folder);
+    const auto fileCount = [&] {
+        return std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator{});
+    };
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeTorus(64, 32, 300.0f, 80.0f), settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) return;
+    auto& asset = cooked.value().asset;
+    asset.userChunks.push_back({0x41424344u, std::vector<cyprisme::u8>(4000000u, 7u)}); // long to write
+
+    using Write = std::function<cyprisme::Status(const std::string&)>;
+    const std::pair<const char*, Write> writers[] = {
+        {"asset.cyprisme", [&](const std::string& name) { return cyprisme::writeCyprismeToFile(asset, name); }},
+#if defined(CYPRISME_WITH_GLTF) && CYPRISME_WITH_GLTF
+        {"asset.glb", [&](const std::string& name) { return cyprisme::exportDebugGlbToFile(asset, name); }},
+#endif
+    };
+    for (const auto& [fileName, write] : writers) {
+        const std::filesystem::path path = folder / fileName;
+        const std::string name = path.string();
+        CYPRISME_CHECK(write(name).isOk());
+        const auto size = std::filesystem::file_size(path);
+
+        std::atomic<bool> stop{false};
+        std::atomic<std::size_t> looks{0u};
+        std::size_t incomplete = 0;
+        std::thread observer([&] {
+            while (!stop.load()) {
+                std::error_code error;
+                const auto now = std::filesystem::file_size(path, error);
+                ++looks;
+                incomplete += error || now != size ? 1u : 0u;
+            }
+        });
+        // On a busy machine the observer may get little time: write until it has looked enough.
+        int writes = 0;
+        for (std::size_t before = 0; writes < 20 || (looks.load() < 200u && writes < 2000); ++writes) {
+            CYPRISME_CHECK(write(name).isOk());
+            for (int i = 0; i < 100 && looks.load() == before; ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            before = looks.load();
+        }
+        stop = true;
+        observer.join();
+        std::printf("[INFO] %s written %d times: incomplete %zu times out of %zu looks\n", fileName, writes, incomplete,
+                    looks.load());
+        CYPRISME_CHECK(looks.load() >= 200u && incomplete == 0u);
+    }
+    const auto files = fileCount();
+    CYPRISME_CHECK(files == static_cast<std::ptrdiff_t>(std::size(writers))); // nothing else is left
+
+    // A file that cannot be replaced is left as it was, and the caller knows.
+    const std::filesystem::path path = folder / "asset.cyprisme";
+    const auto readOnly = std::filesystem::perms::owner_write | std::filesystem::perms::group_write |
+                          std::filesystem::perms::others_write;
+    std::filesystem::permissions(path, readOnly, std::filesystem::perm_options::remove);
+    asset.userChunks.clear();
+    CYPRISME_CHECK(cyprisme::writeCyprismeToFile(asset, path.string()).code == cyprisme::StatusCode::IoError);
+    std::filesystem::permissions(path, readOnly, std::filesystem::perm_options::add);
+    const auto kept = cyprisme::readCyprismeFromFile(path.string());
+    CYPRISME_CHECK(kept.hasValue() && kept.value().userChunks.size() == 1u);
+    CYPRISME_CHECK(fileCount() == files);
+    CYPRISME_CHECK(cyprisme::writeCyprismeToFile(asset, (folder / "missing" / "a.cyprisme").string()).code ==
+                   cyprisme::StatusCode::IoError);
+    CYPRISME_CHECK(cyprisme::writeCyprismeToFile(asset, folder.string()).code == cyprisme::StatusCode::IoError);
+    CYPRISME_CHECK(cyprisme::writeCyprismeToFile(asset, "").code == cyprisme::StatusCode::IoError);
+    {
+        // Pages are being read from it: the backend keeps the old file, whole, whether the system lets
+        // the name go to the new one or not.
+        const auto backend = cyprisme::FilePageIoBackend::create(path.string());
+        CYPRISME_CHECK(backend.hasValue());
+        const auto before = std::filesystem::file_size(path);
+        const bool replaced = cyprisme::writeCyprismeToFile(asset, path.string()).isOk();
+        CYPRISME_CHECK((std::filesystem::file_size(path) != before) == replaced);
+        std::vector<cyprisme::u8> last(16u);
+        CYPRISME_CHECK(backend.value()->readRange(before - last.size(), last.size(), last).isOk());
+    }
+    CYPRISME_CHECK(fileCount() == files);
+    std::filesystem::remove_all(folder, ec);
+}
+
 int main() {
     testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
@@ -719,6 +816,7 @@ int main() {
     testDamagedFilesAreRefused();
     testPartialAssetIsNotWritten();
     testPartialReadsReadAPart();
+    testFilesAreReplacedWhole();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);

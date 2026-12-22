@@ -118,6 +118,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   nombre d’essais. `applyCompletions` s’en charge ; un hôte qui traite lui-même les arrivées appelle
   `markPageFailed` (nouveau). **Changement de comportement** : `applyPlanFromMemory` charge les autres
   pages du plan avant de rendre l’erreur.
+- **B14, écriture directe dans le fichier final** (`writeCyprismeToFile`, `exportDebugGlbToFile`) : le
+  fichier était vidé puis écrit, et une erreur à la fermeture passait inaperçue. Un disque plein ou
+  une cuisson interrompue perdait le précédent. Les octets vont maintenant dans un fichier `.tmp`
+  voisin, qui prend ensuite son nom : le fichier est toujours l’ancien ou le nouveau, entier. Il faut
+  un moment la place des deux. `cyprisme_cli` signale aussi une exportation OBJ qui n’a pas pu être
+  écrite jusqu’au bout.
 
 ## 0.8.1 (pas encore publiée)
 

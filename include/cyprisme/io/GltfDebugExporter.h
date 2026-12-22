@@ -27,7 +27,7 @@ struct DebugGlbExportOptions {
 [[nodiscard]] Result<std::vector<u8>> exportDebugGlbToMemory(
     const CyprismeAsset& asset, const DebugGlbExportOptions& options = {});
 
-/// Exports a colorized glTF 2.0 binary (`.glb`) to disk.
+/// Exports a colorized glTF 2.0 binary (`.glb`) to disk. Replaces the file whole, as `writeCyprismeToFile`.
 [[nodiscard]] Status exportDebugGlbToFile(const CyprismeAsset& asset, std::string_view filePath,
                                           const DebugGlbExportOptions& options = {});
 
