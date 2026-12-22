@@ -13,11 +13,14 @@ CYPRISME_THIRD_PARTY_END
 #include "cyprisme/io/GltfImporter.h"
 #include "cook/VertexFrames.h"
 #include "detail/Directions.h"
+#include "detail/FileHead.h"
+#include "detail/FilePath.h"
 #include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -40,6 +43,38 @@ struct CgltfDeleter {
 };
 
 using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
+
+/// Reads the glTF file and the buffers beside it for cgltf, whose own reader gives the name to fopen: on
+/// Windows, that is a name in the code page of the machine, and a folder with an accent is not found.
+/// `size`: the bytes wanted, 0 for the whole file. Allocated as cgltf does: its own release frees it.
+cgltf_result readUtf8File(const cgltf_memory_options* memory, const cgltf_file_options*, const char* path,
+                          cgltf_size* size, void** data) {
+    std::ifstream file(detail::utf8Path(path), std::ios::binary | std::ios::ate);
+    if (!file) {
+        return cgltf_result_file_not_found;
+    }
+    const auto end = file.tellg();
+    const cgltf_size wanted = size != nullptr ? *size : 0u;
+    if (end < 0 || static_cast<u64>(end) < wanted) {
+        return cgltf_result_io_error; // also when the buffer says more bytes than its file has
+    }
+    const cgltf_size count = wanted != 0u ? wanted : static_cast<cgltf_size>(end);
+    void* bytes = memory->alloc_func ? memory->alloc_func(memory->user_data, count)
+                                     : cgltf_default_alloc(memory->user_data, count);
+    if (bytes == nullptr) {
+        return cgltf_result_out_of_memory;
+    }
+    if (!detail::readFileRange(file, 0u, {static_cast<u8*>(bytes), count})) {
+        memory->free_func ? memory->free_func(memory->user_data, bytes)
+                          : cgltf_default_free(memory->user_data, bytes);
+        return cgltf_result_io_error;
+    }
+    if (size != nullptr) {
+        *size = count;
+    }
+    *data = bytes;
+    return cgltf_result_success;
+}
 
 /// The local matrix of a node: its matrix, or T * R * S with the rotation normalised (a rotation
 /// no longer than 1e-12 is the identity).
@@ -869,6 +904,7 @@ Result<GltfImportResult> importGltfFromFile(std::string_view filePath,
                                             const GltfImportOptions& options) {
     CYI_SCOPE("Cyprisme.Gltf.ImportFile");
     cgltf_options copt{};
+    copt.file.read = &readUtf8File;
     cgltf_data* raw = nullptr;
     const std::string pathStr(filePath);
     if (cgltf_parse_file(&copt, pathStr.c_str(), &raw) != cgltf_result_success) {

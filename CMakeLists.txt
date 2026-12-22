@@ -389,6 +389,9 @@ endif()
 if(CYPRISME_BUILD_CLI)
     add_executable(cyprisme_cli cli/main.cpp)
     target_link_libraries(cyprisme_cli PRIVATE Cyprisme::Cyprisme)
+    if(WIN32)
+        target_link_libraries(cyprisme_cli PRIVATE shell32) # CommandLineToArgvW
+    endif()
     cyprisme_trace_application(cyprisme_cli)
     cyprisme_apply_strict_warnings(cyprisme_cli)
     cyprisme_apply_sanitizer(cyprisme_cli)
@@ -487,6 +490,11 @@ if(CYPRISME_BUILD_TESTS)
     cyprisme_add_test(cyprisme_v03_features_regression tests/V03FeaturesRegression.cpp)
     if(CYPRISME_BUILD_GLTF)
         cyprisme_add_test(cyprisme_gltf_regression tests/GltfRegression.cpp)
+    endif()
+    if(CYPRISME_BUILD_GLTF AND CYPRISME_BUILD_CLI)
+        add_test(NAME cyprisme_cli_file_names
+            COMMAND ${CMAKE_COMMAND} "-DCLI=$<TARGET_FILE:cyprisme_cli>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CliFileNames.cmake")
     endif()
     # CySkalyr is wired in: headers and linked library agree, the float environment is strict.
     cyprisme_add_test(cyprisme_cyskalyr_link tests/CySkalyrLink.cpp)

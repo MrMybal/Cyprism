@@ -84,6 +84,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   n’est pas touché. **Nouveaux champs publics** : `CyprismeAsset::hasSkippedSections` (à remettre à faux
   pour abandonner volontairement ces sections) et `MeshletPageData::skippedAttributes`, remplis par le
   lecteur.
+- **B12, noms des glTF sous Windows** (`importGltfFromFile`) : cgltf ouvrait le fichier et ses `.bin`
+  avec `fopen`, qui lit le nom dans la page de codes de la machine : un chemin avec un accent n’était
+  pas trouvé. Les noms y sont maintenant en UTF-8, comme dans le reste de la bibliothèque.
+  `cyprisme_cli` donnait ses arguments dans la page de codes de la machine : il les donne en UTF-8. Un
+  nom qui n’est pas de l’UTF-8 est un fichier introuvable (`IoError`) ; toutes les fonctions qui ouvrent
+  un fichier levaient une exception.
 
 ## 0.8.1 (pas encore publiée)
 

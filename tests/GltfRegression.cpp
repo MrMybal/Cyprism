@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -883,6 +885,57 @@ void testJointOutOfTheSkin() {
     }
 }
 
+// B12 (audit of 2026-12-22): cgltf opened the file and its buffers with fopen, which reads a name in the code
+// page of the machine on Windows: `D:\Modèles\arbre.gltf` was not found.
+void testGltfFileNamesAreUtf8() {
+    const std::vector<float> positions{0, 0, 0, 1, 0, 0, 0, 1, 0};
+    const auto text = [](const std::u8string& s) {
+        return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+    };
+    // "cyprisme_modèles_日本", with buffers beside the file: one named as it is, one percent-encoded.
+    const std::filesystem::path folder =
+        std::filesystem::temp_directory_path() / std::filesystem::path(u8"cyprisme_mod\u00e8les_\u65e5\u672c");
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    CYPRISME_CHECK(!ec);
+    const auto store = [&](const std::filesystem::path& name, const void* data, std::size_t size) {
+        std::ofstream out(folder / name, std::ios::binary | std::ios::trunc);
+        out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+        CYPRISME_CHECK(out.good());
+    };
+    const std::filesystem::path binName(u8"for\u00eat.bin"); // "forêt.bin"
+    store(binName, positions.data(), positions.size() * sizeof(float));
+    for (const std::string& uri : {text(u8"for\u00eat.bin"), std::string("for%C3%AAt.bin")}) {
+        const std::string json =
+            "{\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":"
+            "{\"POSITION\":0}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\","
+            "\"min\":[0,0,0],\"max\":[1,1,0]}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],\"buffers\":[{\"uri\":\"" +
+            uri + "\",\"byteLength\":36}]}";
+        const std::filesystem::path gltfName(u8"arbre_\u00e9t\u00e9.gltf");
+        store(gltfName, json.data(), json.size());
+        const auto res = cyprisme::importGltfFromFile(text((folder / gltfName).u8string()));
+        CYPRISME_CHECK(res.hasValue());
+        CYPRISME_CHECK(res && res.value().mergedMesh.positions.size() == 3u &&
+                       nearGltfPoint(res.value().mergedMesh.positions[1], 1.0f, 0.0f, 0.0f));
+    }
+    // A buffer shorter than it says, or missing: an error, as before.
+    store(binName, positions.data(), 20u);
+    const std::filesystem::path gltfName(u8"arbre_\u00e9t\u00e9.gltf");
+    CYPRISME_CHECK(!cyprisme::importGltfFromFile(text((folder / gltfName).u8string())));
+    std::filesystem::remove(folder / binName, ec);
+    CYPRISME_CHECK(!cyprisme::importGltfFromFile(text((folder / gltfName).u8string())));
+    // One file.
+    const auto glb = makeTriangleGlb({});
+    const std::filesystem::path glbName(u8"\u65e5\u672c.glb");
+    store(glbName, glb.data(), glb.size());
+    CYPRISME_CHECK(cyprisme::importGltfFromFile(text((folder / glbName).u8string())).hasValue());
+    std::filesystem::remove_all(folder, ec);
+
+    // A name that is not UTF-8 is a file that is not found, not an exception.
+    CYPRISME_CHECK(!cyprisme::importGltfFromFile("mod\xE8les\xFF.gltf"));
+    CYPRISME_CHECK(!cyprisme::readCyprismeFromFile("mod\xE8les\xFF.cyprisme"));
+}
+
 } // namespace
 
 int main() {
@@ -899,6 +952,7 @@ int main() {
     testStaticPartsOfAnAnimatedScene();
     testSeveralSkeletons();
     testJointOutOfTheSkin();
+    testGltfFileNamesAreUtf8();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "GltfRegression FAILED (%d failures)\n", gFailures);

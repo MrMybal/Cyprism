@@ -74,6 +74,11 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   attributes when `ReadOptions` left them out. The write is now refused (`InvalidArgument`) and the file
   is not touched. **New public fields**: `CyprismeAsset::hasSkippedSections` (clear it to drop these
   sections on purpose) and `MeshletPageData::skippedAttributes`, set by the reader.
+- **B12, glTF names on Windows** (`importGltfFromFile`): cgltf opened the file and the `.bin` beside it
+  with `fopen`, which reads a name in the code page of the machine: a path with an accent was not found.
+  Names are UTF-8 there too, as in the rest of the library. `cyprisme_cli` gave its arguments in the
+  code page of the machine: it now gives them in UTF-8. A name that is not UTF-8 is a file that is not
+  found (`IoError`); every function that opens a file threw an exception for it.
 
 ## 0.8.1 (not yet released)
 

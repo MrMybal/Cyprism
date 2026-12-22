@@ -13,11 +13,46 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace {
+
+/// The arguments in UTF-8, as the library takes its file names. Windows gives those of main() in the code
+/// page of the machine: a file with an accent was not found.
+std::vector<std::string> utf8Arguments(int argc, char** argv) {
+    std::vector<std::string> out;
+#if defined(_WIN32)
+    int count = 0;
+    if (wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 0; i < count; ++i) {
+            const int size = WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string argument(size > 0 ? static_cast<std::size_t>(size) : 1u, '\0');
+            WideCharToMultiByte(CP_UTF8, 0, wide[i], -1, argument.data(), size, nullptr, nullptr);
+            argument.pop_back(); // the final zero
+            out.push_back(std::move(argument));
+        }
+        LocalFree(wide);
+        return out;
+    }
+#endif
+    out.assign(argv, argv + argc);
+    return out;
+}
 
 void printUsage() {
     std::printf(
@@ -243,7 +278,7 @@ int cmdDumpDebug(int argc, char** argv) {
 #endif
     }
 
-    std::ofstream out(argv[3], std::ios::trunc);
+    std::ofstream out(std::filesystem::path(reinterpret_cast<const char8_t*>(argv[3])), std::ios::trunc);
     if (!out) {
         std::fprintf(stderr, "Failed to open output OBJ '%s'\n", argv[3]);
         return 1;
@@ -309,7 +344,14 @@ int cmdDumpDebug(int argc, char** argv) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int main(int systemArgc, char** systemArgv) {
+    std::vector<std::string> arguments = utf8Arguments(systemArgc, systemArgv);
+    std::vector<char*> pointers;
+    for (std::string& argument : arguments) {
+        pointers.push_back(argument.data());
+    }
+    const int argc = static_cast<int>(pointers.size());
+    char** const argv = pointers.data();
     cyprisme::tools::TraceSession traceSession("Cyprisme.CLI");
     cyprisme::tools::TraceFrame traceFrame(0);
     CYI_SCOPE("Cyprisme.CLI");
