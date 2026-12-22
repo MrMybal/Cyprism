@@ -1,5 +1,16 @@
 # Historique des versions de Cyprisme
 
+## 0.9.0 (pas encore publiée)
+
+Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
+
+- **B1, petits triangles** (`MeshCleaner`) : un triangle était dit dégénéré sous une aire absolue de
+  0,5 mm² ; une sphère dense perdait 4 % de ses triangles à 5 cm de rayon, 38 % à 2 cm, et était
+  refusée à 1 cm. Le test est maintenant relatif à la plus longue arête
+  (`CleanSettings::degenerateRelativeEpsilon`, nouveau, `1e-12`) et `degenerateAreaEpsilon` passe de
+  `1e-4` à `0` (pas de seuil absolu sauf demande). Les normales générées n’ont plus de seuil en cm
+  non plus. **Les résultats changent** pour les maillages qui avaient de tels triangles : à recuire.
+
 ## 0.8.1 (pas encore publiée)
 
 Corrections du deuxième envoi de Cyngine (format `.cyprisme` 2.0, inchangé). Pas de changement

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <vector>
 
 namespace cyprisme {
@@ -57,6 +58,25 @@ void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
 }
 
 /// Canonical bits of a float for exact value equality (-0 == +0); inputs are finite here.
+/// A triangle without area, or whose area is only the rounding of its corners. The test is relative
+/// to the longest edge, in f64: areas are the square of a length (their square, the fourth power),
+/// and a f32 loses those of a triangle of a few microns.
+[[nodiscard]] inline bool isDegenerateTriangle(const sk::Vec3& p0, const sk::Vec3& p1, const sk::Vec3& p2,
+                                               const CleanSettings& settings) noexcept {
+    const sk::DVec3 a{p0};
+    const sk::DVec3 ab = sk::DVec3{p1} - a;
+    const sk::DVec3 ac = sk::DVec3{p2} - a;
+    const double crossSq = sk::lengthSquared(sk::cross(ab, ac));
+    const double longestSq =
+        std::max({sk::lengthSquared(ab), sk::lengthSquared(ac), sk::lengthSquared(ac - ab)});
+    // Too large for the f32 cross products of the normals (edges of ten thousand kilometres).
+    if (!(crossSq <= static_cast<double>(std::numeric_limits<float>::max()))) {
+        return true;
+    }
+    return crossSq <= static_cast<double>(settings.degenerateAreaEpsilon) ||
+           crossSq <= static_cast<double>(settings.degenerateRelativeEpsilon) * longestSq * longestSq;
+}
+
 [[nodiscard]] inline u32 canonicalBits(float f) noexcept {
     u32 b = 0;
     std::memcpy(&b, &f, sizeof(b));
@@ -433,9 +453,7 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
                     ++stats.removedDegenerateTriangles;
                     continue;
                 }
-                const sk::Vec3 a = p0;
-                const float areaSq = sk::lengthSquared(sk::cross(p1 - a, p2 - a));
-                if (!sk::isFinite(areaSq) || areaSq <= settings.degenerateAreaEpsilon) {
+                if (isDegenerateTriangle(p0, p1, p2, settings)) {
                     ++stats.removedDegenerateTriangles;
                     continue;
                 }
@@ -473,7 +491,8 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             work.normals[i2] += fn;
         }
         for (auto& n : work.normals) {
-            n = cyskalyr::normalizeOr(n, cyskalyr::Vec3::up(), kMinDirectionLength);
+            // A sum of areas, not a length: no threshold in cm, a triangle of a few microns has a normal.
+            n = cyskalyr::normalizeOr(n, cyskalyr::Vec3::up());
         }
         stats.generatedNormals = true;
     } else {

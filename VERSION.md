@@ -1,5 +1,16 @@
 # Cyprisme Version History
 
+## 0.9.0 (not yet released)
+
+Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
+
+- **B1, small triangles** (`MeshCleaner`): a triangle was called degenerate below an absolute area
+  of 0.5 mm², so a dense sphere lost 4 % of its triangles at a radius of 5 cm, 38 % at 2 cm, and
+  was refused at 1 cm. The test is now relative to the longest edge
+  (`CleanSettings::degenerateRelativeEpsilon`, new, `1e-12`), and `degenerateAreaEpsilon` goes from
+  `1e-4` to `0` (no absolute threshold unless asked for). Generated normals have no threshold in cm
+  either. **Results change** for meshes that had such triangles: cook them again.
+
 ## 0.8.1 (not yet released)
 
 Fixes from Cyngine's second handoff (`.cyprisme` format 2.0, unchanged). No API change; the cooked

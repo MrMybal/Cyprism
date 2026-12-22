@@ -55,9 +55,13 @@ struct CleanSettings {
     /// and overdraw. Useless when the mesh is clusterized afterwards (meshlet building reorders
     /// triangles), so `cookMesh` disables it; keep it for direct index-buffer rendering.
     bool optimizeTriangleOrder = true;
-    /// Triangles whose |cross(e1, e2)|^2 (twice the area, squared: cm^4) is not above this are
-    /// dropped. 1e-4 cm^4 is the former 1e-12 m^4.
-    float degenerateAreaEpsilon = 1e-4f;
+    /// What makes a triangle degenerate is its shape, not its size: with L its longest edge and h the
+    /// height above it, it is dropped when (h / L)^2 is not above this (h / L <= 1e-6: three points on
+    /// a line, to the rounding of a float). The same on a building and on a screw.
+    float degenerateRelativeEpsilon = 1e-12f;
+    /// Optional absolute threshold: triangles whose |cross(e1, e2)|^2 (twice the area, squared: cm^4)
+    /// is not above this are dropped too. 0 drops only triangles without area.
+    float degenerateAreaEpsilon = 0.0f;
     /// Workers for vertex stream remapping (0 = every lane of `jobs`, or the hardware concurrency).
     /// Output is bit-identical for any value.
     u32 workerThreadCount = 0;

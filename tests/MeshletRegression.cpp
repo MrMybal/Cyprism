@@ -2,6 +2,7 @@
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
 #include "cyprisme/cook/Writer.h"
+#include "cyprisme/runtime/GeometryExtract.h"
 #include "cyprisme/runtime/Reader.h"
 
 #include <cmath>
@@ -53,6 +54,91 @@ void testCleanerHandlesBadGeometry() {
     CYPRISME_CHECK(cleaned.stats.generatedTangents);
     CYPRISME_CHECK(cleaned.mesh.normals.size() == cleaned.mesh.positions.size());
     CYPRISME_CHECK(cleaned.mesh.tangents.size() == cleaned.mesh.positions.size());
+}
+
+/// Area of a mesh's triangles (cm^2).
+double surfaceArea(const cyprisme::RawMesh& mesh) {
+    double area = 0.0;
+    for (std::size_t i = 0; i + 2u < mesh.indices.size(); i += 3u) {
+        const cyskalyr::DVec3 a{mesh.positions[mesh.indices[i]]};
+        const cyskalyr::DVec3 b{mesh.positions[mesh.indices[i + 1u]]};
+        const cyskalyr::DVec3 c{mesh.positions[mesh.indices[i + 2u]]};
+        area += 0.5 * cyskalyr::length(cyskalyr::cross(b - a, c - a));
+    }
+    return area;
+}
+
+// B1 (audit of 2026-12-22): a triangle was called degenerate below an absolute area of 0.5 mm^2, so
+// a jewel, a screw or a dense scan lost its triangles. What makes a triangle degenerate is its shape.
+void testSmallTrianglesAreKept() {
+    for (const float radius : {500.0f, 5.0f, 2.0f, 1.0f, 0.5f, 0.01f}) {
+        const auto sphere = cyprisme::testutil::makeUvSphere(48, 96, radius);
+        const auto cleaned = cyprisme::cleanMesh(sphere);
+        CYPRISME_CHECK(cleaned.hasValue());
+        if (!cleaned) {
+            continue;
+        }
+        CYPRISME_CHECK(cleaned.value().stats.removedDegenerateTriangles == 0u);
+        CYPRISME_CHECK(cleaned.value().stats.outputTriangles == sphere.indices.size() / 3u);
+        const double before = surfaceArea(sphere);
+        CYPRISME_CHECK(std::fabs(surfaceArea(cleaned.value().mesh) - before) <= 1e-6 * before);
+
+        // The whole surface, to the quantization, is in the cooked asset too.
+        cyprisme::CookSettings settings{};
+        settings.buildClusterDag = true;
+        const auto cooked = cyprisme::cookMesh(sphere, settings);
+        CYPRISME_CHECK(cooked.hasValue());
+        if (!cooked) {
+            continue;
+        }
+        double cookedArea = 0.0;
+        const cyprisme::u64 visited = cyprisme::visitTriangles(
+            cooked.value().asset, cyprisme::TriangleVisitOptions{}, [&](const cyprisme::TriangleView& t) {
+                const cyskalyr::DVec3 a{t.p0};
+                cookedArea += 0.5 * cyskalyr::length(cyskalyr::cross(cyskalyr::DVec3{t.p1} - a,
+                                                                     cyskalyr::DVec3{t.p2} - a));
+            });
+        CYPRISME_CHECK(visited == sphere.indices.size() / 3u);
+        CYPRISME_CHECK(std::fabs(cookedArea - before) <= 1e-3 * before);
+    }
+
+    // Generated normals of a five-micron sphere still point outward.
+    {
+        auto tiny = cyprisme::testutil::makeUvSphere(48, 96, 0.0005f);
+        tiny.normals.clear();
+        const auto cleaned = cyprisme::cleanMesh(tiny);
+        CYPRISME_CHECK(cleaned.hasValue() && cleaned.value().stats.generatedNormals);
+        if (cleaned) {
+            const auto& m = cleaned.value().mesh;
+            std::size_t inward = 0;
+            for (std::size_t v = 0; v < m.positions.size(); ++v) {
+                inward += cyskalyr::dot(m.normals[v], cyskalyr::normalize(m.positions[v])) < 0.95f ? 1u : 0u;
+            }
+            CYPRISME_CHECK(inward == 0u);
+        }
+    }
+
+    // Triangles without area stay out at every size: three points on a line (exactly, then to the
+    // rounding of a float), two equal positions under distinct indices.
+    for (const float scale : {1000.0f, 1.0f, 0.001f}) {
+        cyprisme::RawMesh mesh{};
+        mesh.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                          {2.0f, 0.0f, 0.0f}, {0.1f, 0.3f, 0.7f}, {0.2f, 0.6f, 1.4f},
+                          {0.7f, 2.1f, 4.9f}, {1.0f, 0.0f, 0.0f}};
+        for (auto& p : mesh.positions) {
+            p = p * scale;
+        }
+        mesh.indices = {0u, 1u, 2u, /*line*/ 0u, 1u, 3u, /*line*/ 4u, 5u, 6u, /*point twice*/ 1u, 7u, 2u};
+        const auto cleaned = cyprisme::cleanMesh(mesh);
+        CYPRISME_CHECK(cleaned.hasValue());
+        CYPRISME_CHECK(cleaned && cleaned.value().stats.outputTriangles == 1u);
+        CYPRISME_CHECK(cleaned && cleaned.value().stats.removedDegenerateTriangles == 3u);
+    }
+
+    // The absolute threshold is still there for who wants one.
+    cyprisme::CleanSettings coarse{};
+    coarse.degenerateAreaEpsilon = 1.0e-4f;
+    CYPRISME_CHECK(!cyprisme::cleanMesh(cyprisme::testutil::makeUvSphere(48, 96, 0.5f), coarse).hasValue());
 }
 
 void testCookSerializeReadRoundTripAndDeterminism() {
@@ -284,6 +370,7 @@ void testReaderRefusesHostileCounts() {
 int main() {
     testTestMeshesFaceOutward();
     testCleanerHandlesBadGeometry();
+    testSmallTrianglesAreKept();
     testCookSerializeReadRoundTripAndDeterminism();
     testAllPositionQuantizationModes();
     testReaderRefusesHostileCounts();

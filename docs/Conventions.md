@@ -5,7 +5,7 @@
 Cyprisme uses Cyngine's frame, the same in every Cyngine library:
 
 - **Axes**: +X forward, +Y right, +Z up, **left-handed** (`cyskalyr::kCyngineFrame`, identical to Unreal Engine's).
-- **Units**: centimetres (`1.0 == 1 cm`). Every length in the API is in cm: positions, bounds, geometric errors, weld epsilons, near distances, quantization extents. The degenerate-triangle threshold `degenerateAreaEpsilon` is in cm⁴ (it bounds a squared cross product).
+- **Units**: centimetres (`1.0 == 1 cm`). Every length in the API is in cm: positions, bounds, geometric errors, weld epsilons, near distances, quantization extents. A triangle is degenerate by its shape (`degenerateRelativeEpsilon`, unit-less: squared ratio of its height to its longest edge), at any size; the optional absolute threshold `degenerateAreaEpsilon` (0 by default) is in cm⁴ (it bounds a squared cross product).
 - **Front faces**: `cross(b - a, c - a)` points out of the surface (clockwise seen from the front, as in Direct3D).
 - **Matrices**: `cyskalyr::Mat4` / `cyskalyr::DMat4`, stored by columns (`c0..c3`, translation in `c3`); `m.at(row, column)` reads one element.
 - **Unit-less tolerances** (proxy target errors, normal deltas, ratios) keep their values.
