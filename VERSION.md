@@ -24,8 +24,8 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   evictions hit pages on screen). `DagSelectionScratch::usedPages` (new) lists the needed pages that
   are in memory, and `planFrame` never evicts them. **API change**:
   `planFrame(asset, requestedPages, usedPages, frameIndex)`; pass `scratch.usedPages`. **GPU
-  hosts**: `requestedPageBits` becomes `neededPageBits`, which also marks the needed pages that are
-  in memory: read it back for `usedPages`. `requestedPageSeen` becomes `neededPageSeen`.
+  hosts**: `requestedPageBits` becomes `neededPagePriorities` (see A1), which also gives the needed
+  pages that are in memory: read it back for `usedPages`. `requestedPageSeen` is gone.
 - **B4, parts missing from a level of detail** (`extractVisibilityGeometry`, `visitTriangles`,
   `buildBlasBuildDesc`): a part that cannot be simplified keeps its level as root clusters, and every
   coarser level left it out (no small part in reflections and ray-traced shadows). A level is now the
@@ -84,6 +84,15 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   a 30 MB file: 42 ms before, 6 ms now, in the cache of the system). **Behaviour change**: the content
   hash of the file cannot be verified then; the pages read are, with their own hash. Reading every page
   verifies it as before.
+- **A1, pages by visible error** (`selectDagCut`, `PageStreamer`): missing pages came in traversal
+  order, and a view that needed more than the budget kept the pages that came first, wherever the
+  camera went. `DagSelectionScratch::pagePriorities` (new) is the error, in pixels, that stays on screen
+  without each page; `requestedPages` is sorted by it, coarse pages first. Given to `planFrame` (new
+  last argument, optional), it also lets a missing page take the place of one in use that matters 1.25
+  times less (half of the needed budget, camera crossing a 200 m ground: 57,000 px of error before,
+  56 px now, 55 px from an empty memory). `StreamPlan::loadPriorities` (new) goes to
+  `PageLoadRequest::priority`. **GPU hosts**: `neededPagePriorities`, one `uint` per page, holds the
+  same values as float bits.
 
 ## 0.8.1 (not yet released)
 

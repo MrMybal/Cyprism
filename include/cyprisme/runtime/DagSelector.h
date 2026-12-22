@@ -49,11 +49,17 @@ struct SelectedClusterRef {
 struct DagSelectionScratch {
     std::vector<SelectedClusterRef> selectedClusters;
     /// With a residency mask, the pages the view needs (the ideal cut and the clusters above it, each
-    /// page once): `requestedPages` are the missing ones, `usedPages` those in memory. Both go to
-    /// `PageStreamer::planFrame`; a page in neither list may be evicted.
+    /// page once): `requestedPages` are the missing ones, the largest priority first (then by index),
+    /// `usedPages` those in memory. Both go to `PageStreamer::planFrame`; a page in neither list may be
+    /// evicted.
     std::vector<u32> requestedPages;
     std::vector<u32> usedPages;
-    std::vector<u8> neededPageSeen;
+    /// By `pageIndex`, for these pages: the projected error, in pixels, that stays on screen without the
+    /// page (the largest float for a root page, for which nothing can stand). 0: not needed. The error grows
+    /// from a cluster to those above it, so a page never comes before one it is useless without.
+    /// Empty without a residency mask. For `PageStreamer::planFrame`; with several views of one asset, take
+    /// the largest value of each page.
+    std::vector<float> pagePriorities;
     /// Dense `pageIndex -> resident page` table rebuilt per call (O(pages), replaces linear lookups).
     std::vector<const MeshletPageData*> pageLookup;
     /// Top-down traversal state: pending groups and per-group visit stamps (never cleared, so
@@ -72,7 +78,7 @@ struct DagSelectionScratch {
         selectedClusters.reserve(asset.dagNodes.size());
         requestedPages.reserve(asset.pageTable.size());
         usedPages.reserve(asset.pageTable.size());
-        neededPageSeen.reserve(asset.pageTable.size());
+        pagePriorities.reserve(asset.pageTable.size());
         pageLookup.reserve(asset.pageTable.size());
         groupStack.reserve(asset.dagGroups.size());
         groupVisitStamp.reserve(asset.dagGroups.size());
@@ -84,7 +90,7 @@ struct DagSelectionScratch {
         selectedClusters.clear();
         requestedPages.clear();
         usedPages.clear();
-        neededPageSeen.clear();
+        pagePriorities.clear();
         pageLookup.clear();
         groupStack.clear();
     }
@@ -110,7 +116,8 @@ void computeOpenableGroups(const CyprismeAsset& asset, std::span<const u8> resid
 /// With a residency mask, the finest cut whose pages are all in memory is taken, never finer than
 /// the view needs: no hole while a page is missing. `requestedPages` receives every missing page
 /// the view needs: those of the ideal cut and those of the clusters above it, without which the
-/// ideal cut cannot be reached; `usedPages` those it needs and that are in memory.
+/// ideal cut cannot be reached; `usedPages` those it needs and that are in memory; `pagePriorities`
+/// what each is worth on screen.
 /// With `asset.dagTraversal` the cost is proportional to the visited part of the
 /// DAG (groups too coarse for the view and their children), not to the total node count.
 /// Performs ZERO heap allocations if `scratch.reserveForAsset(asset)` was called beforehand

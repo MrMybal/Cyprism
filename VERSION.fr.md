@@ -26,8 +26,8 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   `DagSelectionScratch::usedPages` (nouveau) donne les pages utiles présentes en mémoire, et
   `planFrame` ne les retire jamais. **Changement d’API** :
   `planFrame(asset, requestedPages, usedPages, frameIndex)` ; passer `scratch.usedPages`. **Hôtes
-  GPU** : `requestedPageBits` devient `neededPageBits`, qui marque aussi les pages utiles présentes
-  en mémoire : à relire pour obtenir `usedPages`. `requestedPageSeen` devient `neededPageSeen`.
+  GPU** : `requestedPageBits` devient `neededPagePriorities` (voir A1), qui donne aussi les pages
+  utiles présentes en mémoire : à relire pour obtenir `usedPages`. `requestedPageSeen` disparaît.
 - **B4, morceaux absents d’un niveau de détail** (`extractVisibilityGeometry`, `visitTriangles`,
   `buildBlasBuildDesc`) : une partie qu’on ne peut pas simplifier garde son niveau, en clusters
   racines, et tous les niveaux plus grossiers l’oubliaient (petite pièce absente des reflets et des
@@ -96,6 +96,16 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   cache du système). **Changement de comportement** : l’empreinte du fichier entier ne peut alors pas
   être vérifiée ; les pages lues le sont, avec leur propre empreinte. Lire toutes les pages la vérifie
   comme avant.
+- **A1, pages selon l’erreur visible** (`selectDagCut`, `PageStreamer`) : les pages absentes venaient
+  dans l’ordre du parcours, et une vue qui demandait plus que le budget gardait les premières
+  arrivées, où que la caméra aille. `DagSelectionScratch::pagePriorities` (nouveau) est l’erreur, en
+  pixels, qui reste à l’écran sans chaque page ; `requestedPages` est trié selon elle, pages grossières
+  d’abord. Donnée à `planFrame` (nouveau dernier argument, facultatif), elle permet aussi à une page
+  absente de prendre la place d’une page utile qui compte 1,25 fois moins (moitié du budget
+  nécessaire, caméra traversant un sol de 200 m : 57 000 px d’erreur avant, 56 px maintenant, 55 px en
+  partant d’une mémoire vide). `StreamPlan::loadPriorities` (nouveau) va dans
+  `PageLoadRequest::priority`. **Hôtes GPU** : `neededPagePriorities`, un `uint` par page, contient les
+  mêmes valeurs sous forme de bits de float.
 
 ## 0.8.1 (pas encore publiée)
 

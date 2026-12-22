@@ -510,6 +510,182 @@ void testStreamerKeepsVisiblePages() {
     CYPRISME_CHECK(degradedFrames == 0u);
 }
 
+/// A flat square of 200 m whose DAG is streamed from memory, one frame after the other.
+struct StreamedGrid {
+    std::vector<cyprisme::u8> bytes;
+    cyprisme::CyprismeAsset asset;
+    cyprisme::PageStreamer streamer;
+    cyprisme::DagSelectionScratch scratch;
+    cyprisme::u64 frame = 0;
+
+    StreamedGrid() {
+        cyprisme::CookSettings settings{};
+        settings.buildClusterDag = true;
+        settings.targetPageSizeBytes = 12u * 1024u;
+        auto cooked = cyprisme::cookMesh(cyprisme::testutil::makeGrid(128, 128, 20000.0f, 20000.0f), settings);
+        CYPRISME_CHECK(cooked.hasValue());
+        auto written = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+        CYPRISME_CHECK(written.hasValue());
+        bytes = written.takeValue();
+        cyprisme::ReadOptions rootOnly{};
+        rootOnly.loadAllPages = false;
+        rootOnly.loadRootPageOnly = true;
+        auto read = cyprisme::readCyprismeFromMemory(bytes, rootOnly);
+        CYPRISME_CHECK(read.hasValue());
+        asset = read.takeValue();
+    }
+    void select(cyprisme::DagViewParams view) {
+        view.residentPageMask = streamer.residencyMask().data();
+        view.residentPageMaskSize = static_cast<cyprisme::u32>(streamer.residencyMask().size());
+        cyprisme::selectDagCut(asset, view, scratch);
+    }
+    /// The largest projected error on screen, in pixels: what is drawn against what is wanted.
+    [[nodiscard]] float visibleError(const cyprisme::DagViewParams& view) const {
+        float worst = 0.0f;
+        for (const auto& c : scratch.selectedClusters) {
+            const auto& node = asset.dagNodes[c.dagNodeIndex];
+            const auto& s = node.boundingSphere;
+            worst = std::max(worst, cyprisme::computeProjectedErrorPixels({{s.x, s.y, s.z}, s.w}, node.error, view));
+        }
+        return worst;
+    }
+    /// For each page the view needs, the error that stays on screen without it; 0 for the others.
+    [[nodiscard]] std::vector<float> errorWithoutPages(const cyprisme::DagViewParams& view) const {
+        std::vector<float> out(asset.pageTable.size(), 0.0f);
+        for (const auto& node : asset.dagNodes) {
+            const auto& s = node.parentBoundingSphere;
+            const float error = node.groupIndex >= asset.dagGroups.size()
+                                    ? std::numeric_limits<float>::max()
+                                    : cyprisme::computeProjectedErrorPixels({{s.x, s.y, s.z}, s.w}, node.parentError, view);
+            if (error > view.maxErrorPixels) {
+                out[node.pageIndex] = std::max(out[node.pageIndex], error);
+            }
+        }
+        return out;
+    }
+};
+
+// A1 (audit of 2026-12-22): the missing pages come in the order of the error they leave on screen, from
+// both traversals; with one page a frame, the picture gets better at every step.
+void testLargestVisibleErrorIsLoadedFirst() {
+    for (const bool flat : {false, true}) {
+        StreamedGrid grid;
+        cyprisme::DagViewParams view{};
+        view.cameraLocalPos = {-9000.0f, 2000.0f, 300.0f};
+        view.projectionScale = 900.0f;
+        view.maxErrorPixels = 8.0f;
+        view.forceFlatTraversal = flat;
+        grid.streamer.configure(grid.asset, {1ull << 40u, 1u});
+        const std::vector<float> without = grid.errorWithoutPages(view);
+        float shown = std::numeric_limits<float>::max();
+        std::size_t loads = 0;
+        std::size_t outOfOrder = 0;
+        for (;;) {
+            grid.select(view);
+            const float now = grid.visibleError(view);
+            CYPRISME_CHECK(now <= shown);
+            shown = now;
+            for (std::size_t i = 1; i < grid.scratch.requestedPages.size(); ++i) {
+                outOfOrder += without[grid.scratch.requestedPages[i - 1u]] < without[grid.scratch.requestedPages[i]] ? 1u : 0u;
+            }
+            const auto plan =
+                grid.streamer.planFrame(grid.asset, grid.scratch.requestedPages, grid.scratch.usedPages, ++grid.frame);
+            if (plan.pagesToLoad.empty()) {
+                break;
+            }
+            CYPRISME_CHECK(plan.pagesToLoad.size() == 1u && plan.pagesToEvict.empty());
+            for (std::size_t p = 0; p < without.size(); ++p) {
+                outOfOrder += !grid.streamer.isPageResident(static_cast<cyprisme::u32>(p)) &&
+                                      without[p] > without[plan.pagesToLoad[0]]
+                                  ? 1u
+                                  : 0u;
+            }
+            CYPRISME_CHECK(grid.streamer.applyPlanFromMemory(grid.bytes, grid.asset, plan, grid.frame).isOk());
+            ++loads;
+        }
+        CYPRISME_CHECK(loads > 10u);
+        CYPRISME_CHECK(shown <= view.maxErrorPixels);
+        CYPRISME_CHECK(outOfOrder == 0u);
+    }
+}
+
+// A1: a view that needs twice the budget. The memory goes to the largest errors on screen wherever the
+// camera went before, and pages stop moving when the camera does.
+void testShortBudgetGoesToTheVisibleError() {
+    StreamedGrid grid;
+    const auto viewAt = [](float x) {
+        cyprisme::DagViewParams view{};
+        view.cameraLocalPos = {x, 0.0f, 300.0f};
+        view.projectionScale = 900.0f;
+        view.maxErrorPixels = 8.0f;
+        return view;
+    };
+    const auto pageBytes = [&](cyprisme::u32 p) { return grid.asset.pageTable[p].uncompressedSize; };
+    const std::vector<float> atStart = grid.errorWithoutPages(viewAt(-9000.0f));
+    cyprisme::u64 need = 0;
+    for (std::size_t p = 0; p < atStart.size(); ++p) {
+        need += atStart[p] > 0.0f ? pageBytes(static_cast<cyprisme::u32>(p)) : 0u;
+    }
+    cyprisme::PageStreamerConfig config{};
+    config.budgetBytes = need / 2u;
+    config.maxLoadsPerFrame = 8u;
+    grid.streamer.configure(grid.asset, config);
+
+    const auto step = [&](const cyprisme::DagViewParams& view) {
+        grid.select(view);
+        const auto plan = grid.streamer.planFrame(grid.asset, grid.scratch.requestedPages, grid.scratch.usedPages,
+                                                  ++grid.frame, grid.scratch.pagePriorities);
+        CYPRISME_CHECK(plan.loadPriorities.size() == plan.pagesToLoad.size());
+        CYPRISME_CHECK(std::is_sorted(plan.loadPriorities.rbegin(), plan.loadPriorities.rend()));
+        CYPRISME_CHECK(grid.streamer.applyPlanFromMemory(grid.bytes, grid.asset, plan, grid.frame).isOk());
+        CYPRISME_CHECK(grid.streamer.residentBytes() <= config.budgetBytes);
+        return plan.pagesToLoad.size() + plan.pagesToEvict.size();
+    };
+    // Across the square, a stop at each end.
+    for (int i = 0; i <= 120; ++i) {
+        (void)step(viewAt(-9000.0f + 150.0f * static_cast<float>(i)));
+    }
+    const cyprisme::DagViewParams last = viewAt(9000.0f);
+    std::size_t moves = 1;
+    for (int i = 0; i < 60; ++i) {
+        moves = step(last);
+    }
+    CYPRISME_CHECK(moves == 0u); // settled: no page takes the place of another for ever
+
+    // No missing page is worth clearly more than one that is kept.
+    grid.select(last);
+    const std::vector<float> without = grid.errorWithoutPages(last);
+    float bestMissing = 0.0f;
+    float worstKept = std::numeric_limits<float>::max();
+    std::size_t missing = 0;
+    for (std::size_t p = 1; p < without.size(); ++p) {
+        if (grid.streamer.isPageResident(static_cast<cyprisme::u32>(p))) {
+            worstKept = std::min(worstKept, without[p]);
+        } else if (without[p] > 0.0f) {
+            bestMissing = std::max(bestMissing, without[p]);
+            ++missing;
+        }
+    }
+    std::printf("[INFO] Short budget: %zu pages missing, error %.1f px, missing at most %.1f px, kept at least %.1f px\n",
+                missing, static_cast<double>(grid.visibleError(last)), static_cast<double>(bestMissing),
+                static_cast<double>(worstKept));
+    CYPRISME_CHECK(missing > 0u);
+    CYPRISME_CHECK(bestMissing <= worstKept * cyprisme::PageStreamer::kSwapMargin * 1.001f);
+
+    // Starting there with nothing in memory does not give a better picture.
+    StreamedGrid fresh;
+    fresh.streamer.configure(fresh.asset, config);
+    for (int i = 0; i < 60; ++i) {
+        fresh.select(last);
+        const auto plan = fresh.streamer.planFrame(fresh.asset, fresh.scratch.requestedPages, fresh.scratch.usedPages,
+                                                   ++fresh.frame, fresh.scratch.pagePriorities);
+        CYPRISME_CHECK(fresh.streamer.applyPlanFromMemory(fresh.bytes, fresh.asset, plan, fresh.frame).isOk());
+    }
+    fresh.select(last);
+    std::printf("[INFO] Short budget: %.1f px from an empty memory\n", static_cast<double>(fresh.visibleError(last)));
+    CYPRISME_CHECK(grid.visibleError(last) <= fresh.visibleError(last) * cyprisme::PageStreamer::kSwapMargin * 1.001f);
+}
+
 // Without a DAG there is nothing coarser to draw, but a missing page is requested.
 void testMissingPagesWithoutDagAreRequested() {
     cyprisme::CookSettings settings{};
@@ -660,6 +836,8 @@ int main() {
     testMissingPagesLeaveNoHole();
     testMissingPagesWithoutDagAreRequested();
     testStreamerKeepsVisiblePages();
+    testLargestVisibleErrorIsLoadedFirst();
+    testShortBudgetGoesToTheVisibleError();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

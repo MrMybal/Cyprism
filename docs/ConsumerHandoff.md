@@ -82,9 +82,11 @@ that leaves a hole.** A host that evaluates every node instead uses `isDagNodeIn
 
 UAV barrier between dispatches. Outputs: `selected` (page, local meshlet, node, LOD) for the
 per-meshlet frustum/cone pass (`isMeshletBoundsVisible`), `requestedPages` (needed and missing, each
-page once) and `neededPageBits` (1 bit per page the view needs, in memory or not). Read both back:
-the needed pages that are resident are the `usedPages` of `PageStreamer::planFrame`, without which it
-evicts pages that are on screen. `groupVisitStamp` is zero-initialized once; `frameStamp` must be non-zero
+page once, in any order) and `neededPagePriorities` (one `uint` per page, cleared every frame: the bits
+of the error, in pixels, that stays on screen without the page; 0 when the view does not need it). Read
+both back: the needed pages that are resident are the `usedPages` of `PageStreamer::planFrame`, without
+which it evicts pages that are on screen, and the priorities, read as `float`, its `pagePriorities`: the
+largest errors on screen load first, and a view that needs more than the budget keeps what matters most. `groupVisitStamp` is zero-initialized once; `frameStamp` must be non-zero
 and change every traversal.
 
 ### GPU refit with normal cones (`CyprismeRefit.slang`)
@@ -198,9 +200,12 @@ class PageStreamer {
 public:
     explicit PageStreamer(const PageStreamerConfig& config = {}) noexcept;
     void configure(const CyprismeAsset& asset, const PageStreamerConfig& config);
-    // DagSelectionScratch::requestedPages and ::usedPages: a used page is never evicted.
+    // DagSelectionScratch::requestedPages, ::usedPages and ::pagePriorities. A used page is only evicted
+    // for one whose priority is kSwapMargin times larger; never without priorities.
+    // StreamPlan::loadPriorities goes to PageLoadRequest::priority.
     StreamPlan planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
-                         std::span<const u32> usedPages, u64 frameIndex);
+                         std::span<const u32> usedPages, u64 frameIndex,
+                         std::span<const float> pagePriorities = {});
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;
     bool isPageResident(u32 pageIndex) const noexcept;

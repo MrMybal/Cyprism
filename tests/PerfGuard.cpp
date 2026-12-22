@@ -136,10 +136,14 @@ void guardPlanFrame(const cyprisme::CyprismeAsset& asset) {
     ps.configure(tableOnly, pc);
     std::vector<cyprisme::u32> req;
     for (const auto& d : asset.pageTable) req.push_back(d.pageIndex);
+    // One frame out of two with priorities: every page in use is then a candidate for eviction.
+    std::vector<float> priorities;
+    for (const auto& d : asset.pageTable) priorities.push_back(1.0f + static_cast<float>((d.pageIndex * 7919u) % 1000u));
     double worst = 0.0;
     for (cyprisme::u64 frame = 1; frame <= 20; ++frame) {
         const auto a = Clock::now();
-        auto plan = ps.planFrame(tableOnly, req, {}, frame);
+        auto plan = (frame & 1u) != 0u ? ps.planFrame(tableOnly, req, {}, frame)
+                                       : ps.planFrame(tableOnly, req, {}, frame, priorities);
         worst = std::max(worst, std::chrono::duration<double, std::milli>(Clock::now() - a).count());
         for (auto e : plan.pagesToEvict) ps.markPageEvicted(e);
         for (auto l : plan.pagesToLoad) ps.markPageLoaded(l, 0, frame);

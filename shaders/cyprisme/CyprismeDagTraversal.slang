@@ -26,9 +26,11 @@
 //                        residency (both are uploaded when pages arrive or leave); ignored when
 //                        residencyEnabled == 0. A group that is too coarse but not openable keeps
 //                        its coarse clusters on screen, and the pages it lacks are requested.
-//   neededPageBits     = 1 bit per page, cleared by the host every frame. Afterwards: the pages the
-//                        view needs, in memory or not. Those in memory are the `usedPages` that
-//                        `PageStreamer::planFrame` must not evict; the others are in requestedPages.
+//   neededPagePriorities = one uint per page, cleared by the host every frame. Afterwards, for the pages
+//                        the view needs, in memory or not: the bits of the projected error (a float, in
+//                        pixels) that stays on screen without the page; 0 for the others. Read back as
+//                        floats, they are the `pagePriorities` of `PageStreamer::planFrame`. Those in
+//                        memory are its `usedPages`; the others are in requestedPages, in any order.
 
 #include "CyprismeCulling.slang"
 
@@ -74,7 +76,7 @@ struct DagTraversalResources {
     RWStructuredBuffer<uint> counters;    // [queue0, queue1, selected, requested]
     RWStructuredBuffer<uint> indirectArgs; // DispatchIndirect (x, y, z) for TraverseGroups
     RWStructuredBuffer<cyprisme::gpu::GpuSelectedCluster> selected;
-    RWStructuredBuffer<uint> neededPageBits;
+    RWStructuredBuffer<uint> neededPagePriorities;
     RWStructuredBuffer<uint> requestedPages;
     StructuredBuffer<uint> openableGroupBits;
 };
@@ -91,6 +93,8 @@ static const uint kCounterQueue1 = 1u;
 static const uint kCounterSelected = 2u;
 static const uint kCounterRequested = 3u;
 static const uint kTraversalGroupSize = 64u;
+/// Priority of the page of a root cluster, for which nothing can stand: the largest float.
+static const uint kRootPriority = 0x7F7FFFFFu;
 
 // Atomics: Interlocked* on GPU targets; on the `cpp` target (used to run this exact code in the
 // CPU validation test, one thread at a time) the sequential equivalent.
@@ -107,15 +111,15 @@ uint cypAtomicAdd(RWStructuredBuffer<uint> buf, uint i, uint value) {
     }
 }
 
-uint cypAtomicOr(RWStructuredBuffer<uint> buf, uint i, uint value) {
+uint cypAtomicMax(RWStructuredBuffer<uint> buf, uint i, uint value) {
     __target_switch {
     case cpp:
         uint old = buf[i];
-        buf[i] = old | value;
+        buf[i] = max(old, value);
         return old;
     default:
         uint previous;
-        InterlockedOr(buf[i], value, previous);
+        InterlockedMax(buf[i], value, previous);
         return previous;
     }
 }
@@ -148,14 +152,14 @@ bool isGroupOpenable(uint g) {
     return (gDag.openableGroupBits[g >> 5u] & (1u << (g & 31u))) != 0u;
 }
 
-/// The view needs this page: its bit is set, and it is requested once if it is not `resident`.
-void needPage(uint pageIndex, bool resident) {
-    uint bit = 1u << (pageIndex & 31u);
-    if (gDagConstants.residencyEnabled == 0u || (gDag.neededPageBits[pageIndex >> 5u] & bit) != 0u) {
-        return; // already recorded: no atomic for the other clusters of the page
+/// The view needs this page: its priority is recorded (the bits of a positive float, which compare as it
+/// does; not 0), and it is requested once if it is not `resident`.
+void needPage(uint pageIndex, bool resident, uint priority) {
+    if (gDagConstants.residencyEnabled == 0u || gDag.neededPagePriorities[pageIndex] >= priority) {
+        return; // already recorded: no atomic for the other clusters of the group
     }
-    uint previous = cypAtomicOr(gDag.neededPageBits, pageIndex >> 5u, bit);
-    if (!resident && (previous & bit) == 0u) {
+    uint previous = cypAtomicMax(gDag.neededPagePriorities, pageIndex, priority);
+    if (!resident && previous == 0u) {
         uint slot = cypAtomicAdd(gDag.counters, kCounterRequested, 1u);
         if (slot < gDagConstants.requestedCapacity) {
             gDag.requestedPages[slot] = pageIndex;
@@ -181,11 +185,12 @@ void openGroup(uint g, uint outQueue) {
 /// Cut predicate for one node, reached from the group that contains it (or a root node): the view
 /// needs it, and its page with it. Too coarse -> its creating group is visited,
 /// and stands for it when it can be opened. Else it is emitted, if the group it was reached from is
-/// opened (`drawable`). Same cut as `isDagNodeInResidentCut` on every node.
-void visitDagNode(uint ni, bool drawable, uint outQueue) {
+/// opened (`drawable`). `priority`: the projected error of that group, see `needPage`. Same cut as
+/// `isDagNodeInResidentCut` on every node.
+void visitDagNode(uint ni, bool drawable, uint priority, uint outQueue) {
     GpuDagNode node = gDag.nodes[ni];
     bool resident = isPageResident(node.pageIndex);
-    needPage(node.pageIndex, resident);
+    needPage(node.pageIndex, resident, priority);
     uint below = gDag.nodeCreatedByGroup[ni];
     float selfErr = computeProjectedErrorPixelsGpu(node.boundingSphere, node.error,
                                                    gDagConstants.view);
@@ -235,7 +240,7 @@ void cyprismeDagTraversalBegin() {
 void cyprismeDagTraverseRoots(uint3 tid: SV_DispatchThreadID) {
     uint ni = gDagConstants.rootNodeStart + tid.x;
     if (ni < gDagConstants.nodeCount) {
-        visitDagNode(ni, true, kCounterQueue0);
+        visitDagNode(ni, true, kRootPriority, kCounterQueue0);
     }
 }
 
@@ -273,7 +278,9 @@ void cyprismeDagTraverseGroups(uint3 tid: SV_DispatchThreadID) {
     uint begin = min(grp.clusterStart, gDagConstants.rootNodeStart);
     uint end = begin + min(grp.clusterCount, gDagConstants.rootNodeStart - begin);
     bool drawable = isGroupOpenable(g);
+    float error = computeProjectedErrorPixelsGpu(grp.boundingSphere, grp.groupError, gDagConstants.view);
+    uint priority = max(asuint(error), 1u);
     for (uint ni = begin; ni < end; ++ni) {
-        visitDagNode(ni, drawable, outQueue);
+        visitDagNode(ni, drawable, priority, outQueue);
     }
 }

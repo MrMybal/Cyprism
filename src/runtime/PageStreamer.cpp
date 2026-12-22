@@ -3,6 +3,8 @@
 #include "cyprisme/runtime/Reader.h"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 
 namespace cyprisme {
 
@@ -47,7 +49,8 @@ void PageStreamer::configure(const CyprismeAsset& asset, const PageStreamerConfi
 }
 
 StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
-                                   std::span<const u32> usedPages, u64 frameIndex) {
+                                   std::span<const u32> usedPages, u64 frameIndex,
+                                   std::span<const float> pagePriorities) {
     CYI_SCOPE("Cyprisme.Streaming.PlanFrame");
     CYI_VALUE_SET(trace::requestedPages, requestedPages.size());
     CYI_VALUE_SET(trace::residentBytes, residentBytes_);
@@ -69,8 +72,16 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
         }
     }
 
+    const bool prioritized = !pagePriorities.empty();
+    const auto priorityOf = [&](u32 pi) {
+        if (pinned_[pi] != 0u) {
+            return std::numeric_limits<float>::infinity();
+        }
+        return pi < pagePriorities.size() && pagePriorities[pi] > 0.0f ? pagePriorities[pi] : 0.0f;
+    };
+
     // Missing pages: non-resident pinned pages first (descending index, as before), then the
-    // requested pages in request order. Deduplicated with a reusable bitmap (O(requests)).
+    // requested pages, by priority or in request order. Deduplicated with a reusable bitmap (O(requests)).
     missing_.clear();
     for (u32 pi : requestedPages) {
         if (pi >= pageCount) {
@@ -98,25 +109,53 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
     for (u32 pi : missing_) {
         mark_[pi] = 0u;
     }
+    if (prioritized) {
+        // The order `selectDagCut` gives, unless the host put several views together.
+        const auto first = missing_.begin() + static_cast<std::ptrdiff_t>(pinnedFront);
+        const auto before = [&](u32 a, u32 b) {
+            const float pa = priorityOf(a);
+            const float pb = priorityOf(b);
+            return pa != pb ? pa > pb : a < b;
+        };
+        if (!std::is_sorted(first, missing_.end(), before)) {
+            std::sort(first, missing_.end(), before);
+        }
+    }
 
     // Eviction candidates, built lazily once per frame: resident, unpinned and not used this frame,
-    // in LRU order (oldest first, lowest index on ties, i.e. the previous scan order).
+    // in LRU order (oldest first, lowest index on ties, i.e. the previous scan order); then, with
+    // priorities, the pages in use that the first missing page may replace, the smallest priority first
+    // (none once the pages have settled: a view that needs more than the budget sorts nothing).
     bool candidatesBuilt = false;
     std::size_t cursor = 0;
-    u64 candidateBytes = 0;
+    std::size_t firstInUse = 0;
+    std::size_t candidateEnd = 0;
+    u64 candidateBytes = 0; // of candidates_[cursor, candidateEnd)
     const auto buildCandidates = [&]() {
         candidates_.clear();
+        const float highest = priorityOf(missing_.front());
         for (u32 cand = 0; cand < static_cast<u32>(pageCount); ++cand) {
             if (resident_[cand] != 0u && pinned_[cand] == 0u &&
-                lastUsedFrame_[cand] < frameIndex) {
+                (lastUsedFrame_[cand] < frameIndex ||
+                 (prioritized && priorityOf(cand) * kSwapMargin < highest))) {
                 candidates_.push_back(cand);
                 candidateBytes += pageSizes_[cand];
             }
         }
-        std::sort(candidates_.begin(), candidates_.end(), [this](u32 a, u32 b) {
+        const auto inUse = std::partition(candidates_.begin(), candidates_.end(), [&](u32 cand) {
+            return lastUsedFrame_[cand] < frameIndex;
+        });
+        std::sort(candidates_.begin(), inUse, [this](u32 a, u32 b) {
             return lastUsedFrame_[a] != lastUsedFrame_[b] ? lastUsedFrame_[a] < lastUsedFrame_[b]
                                                           : a < b;
         });
+        std::sort(inUse, candidates_.end(), [&](u32 a, u32 b) {
+            const float pa = priorityOf(a);
+            const float pb = priorityOf(b);
+            return pa != pb ? pa < pb : a < b;
+        });
+        firstInUse = static_cast<std::size_t>(inUse - candidates_.begin());
+        candidateEnd = candidates_.size();
         candidatesBuilt = true;
     };
 
@@ -134,6 +173,12 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
             if (!candidatesBuilt) {
                 buildCandidates();
             }
+            // The pages in use that this one may replace. The missing pages come by decreasing
+            // priority: what one cannot replace, the next ones cannot either.
+            while (candidateEnd > std::max(cursor, firstInUse) &&
+                   !(priorityOf(candidates_[candidateEnd - 1u]) * kSwapMargin < priorityOf(pi))) {
+                candidateBytes -= pageSizes_[candidates_[--candidateEnd]];
+            }
             // Only evict when the evictions actually make room for this page (pinned pages are
             // always loaded, so they evict as much as they can). Avoids thrashing resident pages
             // for a page that would not fit anyway.
@@ -143,7 +188,7 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
                 continue;
             }
             while (projectedBytes + neededBytes > config_.budgetBytes &&
-                   cursor < candidates_.size()) {
+                   cursor < candidateEnd) {
                 const u32 victim = candidates_[cursor++];
                 plan.pagesToEvict.push_back(victim);
                 const u64 sz = pageSizes_[victim];
@@ -154,6 +199,7 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
 
         if (pinned || projectedBytes + neededBytes <= config_.budgetBytes) {
             plan.pagesToLoad.push_back(pi);
+            plan.loadPriorities.push_back(std::bit_cast<u32>(priorityOf(pi)));
             projectedBytes += neededBytes;
             ++scheduledLoads;
         }

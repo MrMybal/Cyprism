@@ -72,7 +72,8 @@ int main() {
         view.residentPageMaskSize = static_cast<cyprisme::u32>(streamer.residencyMask().size());
 
         cyprisme::selectDagCut(asset, view, scratch);
-        const auto plan = streamer.planFrame(asset, scratch.requestedPages, scratch.usedPages, frame);
+        const auto plan = streamer.planFrame(asset, scratch.requestedPages, scratch.usedPages, frame,
+                                             scratch.pagePriorities);
         (void)streamer.applyPlanFromMemory(blob.value(), asset, plan, frame);
 
         std::printf("Frame %llu (dist=%.0fm): selected=%zu clusters, loaded=%zu pages, resident=%zu/%zu\n",

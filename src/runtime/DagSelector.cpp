@@ -148,7 +148,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     const bool useMask = (view.residentPageMask != nullptr && view.residentPageMaskSize > 0u);
     if (useMask) {
         // Sized every call (allocation-free once reserved) so page requests are never dropped.
-        scratch.neededPageSeen.assign(asset.pageTable.size(), 0u);
+        scratch.pagePriorities.assign(asset.pageTable.size(), 0.0f);
     }
     const auto isResident = [&](u32 pageIdx) noexcept -> bool {
         if (!useMask) {
@@ -156,21 +156,34 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
         }
         return pageIdx < view.residentPageMaskSize && view.residentPageMask[pageIdx] != 0u;
     };
-    // The view needs this page: requested when it is missing, used when it is there. The array is
-    // empty without a mask.
-    const auto needPage = [&](u32 pageIdx) noexcept {
-        if (pageIdx < scratch.neededPageSeen.size() && scratch.neededPageSeen[pageIdx] == 0u) {
-            scratch.neededPageSeen[pageIdx] = 1u;
+    // The view needs this page: requested when it is missing, used when it is there. `error`: what stays
+    // on screen without it. The array is empty without a mask.
+    constexpr float kNothingStandsForIt = std::numeric_limits<float>::max();
+    const auto needPage = [&](u32 pageIdx, float error) noexcept {
+        if (pageIdx >= scratch.pagePriorities.size()) {
+            return;
+        }
+        float& priority = scratch.pagePriorities[pageIdx];
+        if (priority == 0.0f) {
             (isResident(pageIdx) ? scratch.usedPages : scratch.requestedPages).push_back(pageIdx);
         }
+        priority = sk::max(priority, sk::max(error, std::numeric_limits<float>::min()));
+    };
+    const auto sortRequests = [&]() noexcept {
+        std::sort(scratch.requestedPages.begin(), scratch.requestedPages.end(), [&](u32 a, u32 b) {
+            const float pa = scratch.pagePriorities[a];
+            const float pb = scratch.pagePriorities[b];
+            return pa != pb ? pa > pb : a < b;
+        });
     };
 
     // Non-DAG fallback: select all resident LOD0 meshlets. Nothing coarser can stand for a missing
     // page: it is requested.
     if (asset.dagNodes.empty()) {
         for (const auto& desc : asset.pageTable) {
-            needPage(desc.pageIndex);
+            needPage(desc.pageIndex, kNothingStandsForIt);
         }
+        sortRequests();
         for (const auto& page : asset.pages) {
             if (view.residentPageMask && page.pageIndex < view.residentPageMaskSize &&
                 view.residentPageMask[page.pageIndex] == 0u) {
@@ -247,8 +260,8 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     const auto selfErrorAcceptable = [&](const gpu::GpuDagNode& node) noexcept {
         return computeProjectedErrorPixels(sphereOf(node.boundingSphere), node.error, view) <= tau;
     };
-    const auto parentErrorTooHigh = [&](const gpu::GpuDagNode& node) noexcept {
-        return computeProjectedErrorPixels(sphereOf(node.parentBoundingSphere), node.parentError, view) > tau;
+    const auto parentErrorOf = [&](const gpu::GpuDagNode& node) noexcept {
+        return computeProjectedErrorPixels(sphereOf(node.parentBoundingSphere), node.parentError, view);
     };
 
     const bool hasCreators = trav.nodeCreatedByGroup.size() == nodeCount;
@@ -269,16 +282,17 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
             if (!useMask) {
                 // Evaluated lazily: most nodes fail the first test, so the parent sphere is rarely
                 // touched.
-                if (selfErrorAcceptable(node) && parentErrorTooHigh(node)) {
+                if (selfErrorAcceptable(node) && parentErrorOf(node) > tau) {
                     emitCutNode(ni, node);
                 }
                 continue;
             }
             const bool isRoot = node.groupIndex >= groupCount;
-            if (!isRoot && !parentErrorTooHigh(node)) {
+            const float parentError = isRoot ? kNothingStandsForIt : parentErrorOf(node);
+            if (!isRoot && !(parentError > tau)) {
                 continue; // finer than the view needs
             }
-            needPage(node.pageIndex);
+            needPage(node.pageIndex, parentError);
             if (!isRoot && !isOpenable(node.groupIndex)) {
                 continue; // a coarser cluster stands for it
             }
@@ -288,6 +302,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
             }
             emitCutNode(ni, node);
         }
+        sortRequests();
         return;
     }
 
@@ -309,10 +324,11 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     const u32* const createdBy = trav.nodeCreatedByGroup.data();
     auto& stack = scratch.groupStack;
 
-    // `drawable`: the group that contains the node is opened, or the node is a root.
-    const auto visitNode = [&](u32 ni, bool drawable) noexcept {
+    // `drawable`: the group that contains the node is opened, or the node is a root. `parentError`: the
+    // projected error of that group.
+    const auto visitNode = [&](u32 ni, bool drawable, float parentError) noexcept {
         const auto& node = nodes[ni];
-        needPage(node.pageIndex);
+        needPage(node.pageIndex, parentError);
         const u32 g = createdBy[ni];
         if (g < groupCount && !selfErrorAcceptable(node)) {
             if (stamps[g] != epoch) {
@@ -329,7 +345,7 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
     };
 
     for (u32 ni = trav.rootNodeStart; ni < nodeCount; ++ni) {
-        visitNode(ni, true);
+        visitNode(ni, true, kNothingStandsForIt);
     }
     const u32 childLimit = trav.rootNodeStart;
     while (!stack.empty()) {
@@ -342,10 +358,12 @@ void selectDagCut(const CyprismeAsset& asset, const DagViewParams& view,
         const u32 begin = std::min(grp.clusterStart, childLimit);
         const u32 end = begin + std::min(grp.clusterCount, childLimit - begin);
         const bool drawable = isOpenable(g);
+        const float error = computeProjectedErrorPixels(sphereOf(grp.boundingSphere), grp.groupError, view);
         for (u32 ni = begin; ni < end; ++ni) {
-            visitNode(ni, drawable);
+            visitNode(ni, drawable, error);
         }
     }
+    sortRequests();
 }
 
 } // namespace cyprisme

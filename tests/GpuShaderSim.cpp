@@ -57,6 +57,7 @@ struct GpuRun {
     std::vector<u32> selected; // dag node indices
     std::vector<u32> requested;
     std::vector<u32> used; // needed and in memory
+    std::vector<float> priorities; // by page
     u32 passes = 0;
 };
 
@@ -76,7 +77,7 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     const u32 qcap = std::max(groupCount, 1u);
     std::vector<u32> queues(2 * qcap), counters(4), args(3);
     std::vector<K::cyprisme_gpu_GpuSelectedCluster_0> sel(nodeCount);
-    std::vector<u32> needBits((pageCount + 31) / 32, 0u), req(pageCount);
+    std::vector<u32> needed(pageCount, 0u), req(pageCount);
 
     K::DagTraversalResources_0 res{};
     res.nodes_0 = {asT<K::cyprisme_gpu_GpuDagNode_0>(nodes), nodes.size()};
@@ -89,7 +90,7 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     res.counters_0 = {counters.data(), counters.size()};
     res.indirectArgs_0 = {args.data(), args.size()};
     res.selected_0 = {sel.data(), sel.size()};
-    res.neededPageBits_0 = {needBits.data(), needBits.size()};
+    res.neededPagePriorities_0 = {needed.data(), needed.size()};
     res.requestedPages_0 = {req.data(), req.size()};
     res.openableGroupBits_0 = {openable.data(), openable.size()};
 
@@ -134,14 +135,17 @@ static GpuRun runGpu(const CyprismeAsset& a, const DagViewParams& v, const std::
     for (u32 i = 0; i < std::min(counters[2], nodeCount); ++i) out.selected.push_back(sel[i].dagNodeIndex_0);
     for (u32 i = 0; i < std::min(counters[3], pageCount); ++i) out.requested.push_back(req[i]);
     for (u32 p = 0; p < pageCount; ++p)
-        if (((needBits[p >> 5] & resident[p >> 5]) >> (p & 31)) & 1u) out.used.push_back(p);
+        if (needed[p] != 0u && ((resident[p >> 5] >> (p & 31)) & 1u)) out.used.push_back(p);
+    out.priorities.resize(pageCount);
+    std::memcpy(out.priorities.data(), needed.data(), pageCount * sizeof(float));
     std::sort(out.selected.begin(), out.selected.end());
     std::sort(out.requested.begin(), out.requested.end());
     return out;
 }
 
 static std::vector<u32> cpuSel(const CyprismeAsset& a, DagViewParams v, const std::vector<u8>* mask,
-                               std::vector<u32>* requested, std::vector<u32>* used = nullptr) {
+                               std::vector<u32>* requested, std::vector<u32>* used = nullptr,
+                               std::vector<float>* priorities = nullptr) {
     DagSelectionScratch s;
     s.reserveForAsset(a);
     if (mask) {
@@ -160,6 +164,7 @@ static std::vector<u32> cpuSel(const CyprismeAsset& a, DagViewParams v, const st
         used->assign(s.usedPages.begin(), s.usedPages.end());
         std::sort(used->begin(), used->end());
     }
+    if (priorities) *priorities = s.pagePriorities;
     return r;
 }
 
@@ -290,8 +295,9 @@ int main() {
                 const auto g = runGpu(a, v, useMask ? &mask : nullptr, stamp++, stamps);
                 maxPasses = std::max<std::size_t>(maxPasses, g.passes);
                 std::vector<u32> creq, cused;
+                std::vector<float> cprio;
                 if (!v.enableFrustumCull) {
-                    const auto c = cpuSel(a, v, useMask ? &mask : nullptr, &creq, &cused);
+                    const auto c = cpuSel(a, v, useMask ? &mask : nullptr, &creq, &cused, &cprio);
                     CHECK(g.selected == c);
                     CHECK(g.requested == creq);
                     CHECK(gpuFlatCut(a, v, useMask ? &mask : nullptr) == c);
@@ -300,7 +306,7 @@ int main() {
                     // subset of CPU(no frustum); GPU filtered by meshlet spheres == CPU(frustum).
                     DagViewParams off = v;
                     off.enableFrustumCull = false;
-                    const auto cOn = cpuSel(a, v, useMask ? &mask : nullptr, &creq, &cused);
+                    const auto cOn = cpuSel(a, v, useMask ? &mask : nullptr, &creq, &cused, &cprio);
                     const auto cOff = cpuSel(a, off, useMask ? &mask : nullptr, nullptr);
                     CHECK(std::includes(g.selected.begin(), g.selected.end(), cOn.begin(), cOn.end()));
                     CHECK(std::includes(cOff.begin(), cOff.end(), g.selected.begin(), g.selected.end()));
@@ -316,6 +322,8 @@ int main() {
                     CHECK(g.requested == creq);
                 }
                 CHECK(g.used == cused);
+                for (std::size_t p = 0; p < cprio.size(); ++p)
+                    CHECK(std::fabs(g.priorities[p] - cprio[p]) <= 1e-5f * cprio[p]);
                 totalSel += g.selected.size();
             }
     }

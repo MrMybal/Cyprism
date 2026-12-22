@@ -19,13 +19,16 @@ struct PageStreamerConfig {
 
 struct StreamPlan {
     std::vector<u32> pagesToEvict;
+    /// The largest priority first.
     std::vector<u32> pagesToLoad;
+    /// For each of them, its priority as an integer in the same order: `PageLoadRequest::priority`.
+    std::vector<u32> loadPriorities;
     u64 residentBytes = 0;
     u64 budgetBytes = 0;
 };
 
 /// Deterministic LRU page residency planner with permanently pinned Root Page 0. A page the view
-/// uses this frame is never evicted.
+/// uses this frame is only evicted for a page that matters clearly more on screen.
 class PageStreamer {
 public:
     explicit PageStreamer(const PageStreamerConfig& config = {}) noexcept;
@@ -36,8 +39,17 @@ public:
     /// concatenation, for an asset drawn by several views): `requestedPages`, needed and missing, and
     /// `usedPages`, needed and in memory. Without the second, a page drawn at every frame would look
     /// as old as one that left the screen, and would be evicted as soon as the budget is short.
+    /// `pagePriorities`: `DagSelectionScratch::pagePriorities`, by page index (their largest values, for
+    /// several views). The budget then goes to the largest errors on screen: the missing pages load in
+    /// this order, and one may take the place of a page in use whose priority is `kSwapMargin` times
+    /// smaller. Without them, pages load in the order of the list and no page in use is evicted: a view
+    /// that needs more than the budget keeps the pages that came first, wherever the camera goes.
     [[nodiscard]] StreamPlan planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
-                                       std::span<const u32> usedPages, u64 frameIndex);
+                                       std::span<const u32> usedPages, u64 frameIndex,
+                                       std::span<const float> pagePriorities = {});
+
+    /// Two pages of nearly the same priority would take each other's place at every move of the camera.
+    static constexpr float kSwapMargin = 1.25f;
 
     void markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) noexcept;
     void markPageEvicted(u32 pageIndex) noexcept;
