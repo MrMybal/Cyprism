@@ -110,6 +110,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   lost the previous one. The bytes now go to a `.tmp` file beside it, which then takes its name: the file
   is always the old one or the new one, whole. It needs the room of both for a moment. `cyprisme_cli`
   also reports an OBJ dump that could not be written to the end.
+- **B15, angle of the generated normals** (`CleanSettings::normalCreaseAngleRadians`): the setting was
+  read nowhere, and a cube without normals whose faces share their vertices came out with round edges.
+  An edge sharper than the angle (60 degrees by default) now splits its vertices, each side with its own
+  normal. **Result change**: meshes imported without normals that have such edges get flat faces and
+  more vertices (cube: 24 instead of 8); a smooth one is the same to the bit. Pi gives the previous
+  result. The glTF importer does the same for a part without normals
+  (`GltfImportOptions::normalCreaseAngleRadians`, new).
 
 ## 0.8.1 (not yet released)
 

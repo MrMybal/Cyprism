@@ -227,9 +227,9 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
     work.indices = std::move(cleanIndices);
     work.submeshes = std::move(cleanSubmeshes);
 
-    // Generate deterministic area-weighted normals if missing
+    // Generate deterministic area-weighted normals if missing (this adds vertices on the sharp edges)
     if (work.normals.empty() && settings.generateMissingNormals) {
-        cookdetail::generateVertexNormals(work);
+        cookdetail::generateVertexNormals(work, settings.normalCreaseAngleRadians, cookPool.jobs(), cookPool.workers());
         stats.generatedNormals = true;
     } else {
         for (auto& n : work.normals) {

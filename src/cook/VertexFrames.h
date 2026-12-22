@@ -13,8 +13,11 @@ namespace cyprisme::cookdetail {
 /// Appends a copy of vertex `sources[i]` for every `i`: every stream, and the morph deltas.
 void duplicateVertices(RawMesh& m, const std::vector<u32>& sources);
 
-/// Generates `m.normals`: at each vertex, the normals of its triangles weighted by their areas.
-void generateVertexNormals(RawMesh& m);
+/// Generates `m.normals`: at each vertex, the normals of its triangles weighted by their areas. Where an
+/// edge is sharper than `creaseAngleRadians` (angle between the normals of its two triangles), the vertex
+/// is duplicated and each side has its own; from pi on, no edge is. Same result for any number of workers.
+/// Returns the vertices copied by `duplicateVertices`, in the order of the copies.
+std::vector<u32> generateVertexNormals(RawMesh& m, float creaseAngleRadians, ICookJobs* jobs, u32 workers);
 
 /// Generates `m.tangents` from the corner tangents (positions, normals and uv0 are needed). The corners
 /// of a vertex that agree share its tangent (their sum); when they do not (UV mapping of the other sign,
@@ -34,7 +37,7 @@ struct MeshPart {
 };
 
 /// When `m` has normals (tangents), generates those of the parts that have none, as if each were alone.
-/// Vertices may be added at the end of `m` (see `generateVertexTangents`).
-void completePartFrames(RawMesh& m, std::span<const MeshPart> parts);
+/// Vertices may be added at the end of `m` (see `generateVertexNormals` and `generateVertexTangents`).
+void completePartFrames(RawMesh& m, std::span<const MeshPart> parts, float creaseAngleRadians);
 
 } // namespace cyprisme::cookdetail

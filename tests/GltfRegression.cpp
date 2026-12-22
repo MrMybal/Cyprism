@@ -596,6 +596,51 @@ void testPartWithoutNormals() {
     }
 }
 
+// B15 (audit of 2026-12-22): such a part follows the crease angle, as a mesh without any normal does.
+void testCreaseAngleOfAPart() {
+    for (const bool withUvs : {false, true}) {
+        GlbData d;
+        std::vector<float> corners;
+        std::vector<float> uvs;
+        for (int v = 0; v < 8; ++v) {
+            corners.insert(corners.end(), {float(v & 1), float((v >> 1) & 1), float(v >> 2)});
+            uvs.insert(uvs.end(), {float(v & 1) + 0.3f * float(v >> 2), float((v >> 1) & 1) + 0.2f * float(v >> 2)});
+        }
+        const std::string floor =
+            "{\"attributes\":{" + attribute("POSITION", d.floats(quad({0, -1, 0}, {0, 0, 1}, {1, 0, 0}), "VEC3", 3)) + "," +
+            attribute("NORMAL", d.floats({0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0}, "VEC3", 3)) +
+            (withUvs ? "," + attribute("TEXCOORD_0", d.floats({0, 0, 1, 0, 1, 1, 0, 1}, "VEC2", 2)) + "," +
+                           attribute("TANGENT", d.floats({1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1}, "VEC4", 4))
+                     : "") +
+            "},\"indices\":" + std::to_string(d.shorts({0, 1, 2, 0, 2, 3}, "SCALAR", 1)) + "}";
+        const std::string cube =
+            "{\"attributes\":{" + attribute("POSITION", d.floats(corners, "VEC3", 3)) +
+            (withUvs ? "," + attribute("TEXCOORD_0", d.floats(uvs, "VEC2", 2)) : "") + "},\"indices\":" +
+            std::to_string(d.shorts({0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4,
+                                     2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5}, "SCALAR", 1)) + "}";
+        const auto glb = d.glb("\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[" + cube + "," + floor + "]}]");
+        cyprisme::GltfImportOptions options{};
+        const auto sharp = cyprisme::importGltfFromMemory(glb, options);
+        options.normalCreaseAngleRadians = 3.2f;
+        const auto smooth = cyprisme::importGltfFromMemory(glb, options);
+        CYPRISME_CHECK(sharp.hasValue() && smooth.hasValue());
+        if (!sharp || !smooth) continue;
+        for (const auto* mesh : {&sharp.value().mergedMesh, &sharp.value().meshes[0].mesh}) {
+            CYPRISME_CHECK(normalsFollowFaces(*mesh));
+            CYPRISME_CHECK(mesh->positions.size() >= 24u + 4u && mesh->normals.size() == mesh->positions.size());
+            CYPRISME_CHECK(mesh->uv0.size() == (withUvs ? mesh->positions.size() : 0u));
+            CYPRISME_CHECK(mesh->tangents.size() == (withUvs ? mesh->positions.size() : 0u));
+            for (std::size_t v = 0; v < mesh->tangents.size(); ++v) { // the frames of the new vertices are whole
+                const auto& t = mesh->tangents[v];
+                CYPRISME_CHECK(std::fabs(cyskalyr::dot(mesh->normals[v], cyskalyr::Vec3{t.x, t.y, t.z})) < 1e-3f);
+                CYPRISME_CHECK(std::fabs(t.x * t.x + t.y * t.y + t.z * t.z - 1.0f) < 1e-3f);
+            }
+        }
+        CYPRISME_CHECK(!normalsFollowFaces(smooth.value().mergedMesh));
+        CYPRISME_CHECK(withUvs || smooth.value().mergedMesh.positions.size() == 8u + 4u);
+    }
+}
+
 // B8, tangents: the same as if the part had been imported alone, and always perpendicular to the normal.
 void testPartWithoutTangents() {
     // A quad on the plane z = 0 of glTF whose right half mirrors the texture of its left half.
@@ -948,6 +993,7 @@ int main() {
     testDebugGlbRoundTrip();
     testDebugGlbOfOneLevel();
     testPartWithoutNormals();
+    testCreaseAngleOfAPart();
     testPartWithoutTangents();
     testStaticPartsOfAnAnimatedScene();
     testSeveralSkeletons();

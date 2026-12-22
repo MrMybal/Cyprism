@@ -124,6 +124,13 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   voisin, qui prend ensuite son nom : le fichier est toujours l’ancien ou le nouveau, entier. Il faut
   un moment la place des deux. `cyprisme_cli` signale aussi une exportation OBJ qui n’a pas pu être
   écrite jusqu’au bout.
+- **B15, angle des normales générées** (`CleanSettings::normalCreaseAngleRadians`) : le réglage n’était
+  lu nulle part, et un cube sans normales, dont les faces partagent leurs sommets, sortait avec des
+  arêtes arrondies. Une arête plus vive que l’angle (60 degrés par défaut) sépare maintenant ses
+  sommets, chaque côté avec sa normale. **Changement de résultat** : les maillages importés sans
+  normales qui ont de telles arêtes ont des faces planes et plus de sommets (cube : 24 au lieu de 8) ;
+  un maillage lisse est identique au bit près. Pi redonne le résultat précédent. L’importeur glTF fait
+  de même pour une partie sans normales (`GltfImportOptions::normalCreaseAngleRadians`, nouveau).
 
 ## 0.8.1 (pas encore publiée)
 

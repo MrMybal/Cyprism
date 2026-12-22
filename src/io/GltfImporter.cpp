@@ -846,7 +846,7 @@ private:
                                        skeleton.bonesOf(node.skin), bone);
             }
         }
-        cookdetail::completePartFrames(entry.mesh, parts);
+        cookdetail::completePartFrames(entry.mesh, parts, options.normalCreaseAngleRadians);
         result.meshes.push_back(std::move(entry));
     }
 
@@ -869,11 +869,11 @@ private:
                     appendDecodedPrimitive(decoded, &toCyngine, result.mergedMesh, mergedParts);
                 }
             }
-            cookdetail::completePartFrames(entry.mesh, parts);
+            cookdetail::completePartFrames(entry.mesh, parts, options.normalCreaseAngleRadians);
             result.meshes.push_back(std::move(entry));
         }
     }
-    cookdetail::completePartFrames(result.mergedMesh, mergedParts);
+    cookdetail::completePartFrames(result.mergedMesh, mergedParts, options.normalCreaseAngleRadians);
     result.mergedMesh.skeleton = std::move(skeleton.bones);
 
     if (result.meshes.empty()) {

@@ -20,6 +20,9 @@ struct GltfImportOptions {
     bool mergeMeshes = true;
     /// Apply node world transform in double precision before converting vertices to local float3.
     bool applyNodeTransforms = true;
+    /// For a part without normals in a mesh where others have some: they are generated here, as `cleanMesh`
+    /// does for a whole mesh. Give both the same angle (see `CleanSettings::normalCreaseAngleRadians`).
+    float normalCreaseAngleRadians = CleanSettings{}.normalCreaseAngleRadians;
 };
 
 struct GltfImportedMesh {

@@ -68,7 +68,11 @@ struct CleanSettings {
     /// Runs the parallel loops (see ICookJobs). Null: a CookThreadPool created for this call when
     /// more than one worker is wanted. The host's own jobs mean Cyprisme creates no thread.
     ICookJobs* jobs = nullptr;
-    float normalCreaseAngleRadians = 1.04719755f; // 60 degrees
+    /// For the normals generated when the mesh has none: an edge whose two triangles make a larger angle
+    /// than this (between their normals) is sharp, and its vertices are split. 60 degrees by default: a
+    /// cube has flat faces, a cylinder a smooth side. 0: every face is flat. Pi: every edge is smooth, and
+    /// no vertex is added.
+    float normalCreaseAngleRadians = 1.04719755f;
 };
 
 struct CleanStats {

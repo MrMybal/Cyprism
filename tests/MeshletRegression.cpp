@@ -237,6 +237,141 @@ void testMirroredUvSeamTangents() {
     CYPRISME_CHECK(touching && touching.value().mesh.positions.size() == grid.positions.size());
 }
 
+/// A closed prism about the Z axis, its vertices shared by the sides and the caps, without normals.
+cyprisme::RawMesh makePrism(cyprisme::u32 sides, float radius, float height) {
+    cyprisme::RawMesh mesh{};
+    for (cyprisme::u32 i = 0; i < sides; ++i) {
+        const float a = 2.0f * cyprisme::testutil::kPi * (static_cast<float>(i) + 0.5f) / static_cast<float>(sides);
+        for (const float z : {-0.5f, 0.5f}) {
+            mesh.positions.push_back({radius * cyskalyr::cos(a), radius * cyskalyr::sin(a), z * height});
+            mesh.uv0.push_back({mesh.positions.back().x / radius, mesh.positions.back().y / radius + z});
+        }
+    }
+    for (cyprisme::u32 i = 0; i < sides; ++i) {
+        const cyprisme::u32 a = 2u * i, b = 2u * ((i + 1u) % sides);
+        mesh.indices.insert(mesh.indices.end(), {a, b, b + 1u, a, b + 1u, a + 1u});
+        if (i >= 2u) {
+            mesh.indices.insert(mesh.indices.end(), {0u, 2u * i, 2u * i - 2u, 1u, 2u * i - 1u, 2u * i + 1u});
+        }
+    }
+    return mesh;
+}
+
+/// The largest angle, in degrees, between the normal of a triangle and those of its corners.
+float widestCornerAngle(const cyprisme::RawMesh& m) {
+    float lowest = 1.0f;
+    for (std::size_t i = 0; i < m.indices.size(); i += 3u) {
+        const auto& a = m.positions[m.indices[i]];
+        const auto n = cyskalyr::normalizeOr(
+            cyskalyr::cross(m.positions[m.indices[i + 1u]] - a, m.positions[m.indices[i + 2u]] - a), cyskalyr::Vec3{});
+        for (std::size_t k = 0; k < 3u; ++k) {
+            lowest = std::min(lowest, cyskalyr::dot(n, m.normals[m.indices[i + k]]));
+        }
+    }
+    return std::acos(std::min(lowest, 1.0f)) * 180.0f / cyprisme::testutil::kPi;
+}
+
+// B15 (audit of 2026-12-22): `normalCreaseAngleRadians` was read nowhere: a cube without normals, whose
+// faces share their vertices, came out with round edges whatever the angle.
+void testCreaseAngleOfGeneratedNormals() {
+    const auto cleaned = [](const cyprisme::RawMesh& mesh, float degrees, cyprisme::u32 workers = 1u) {
+        cyprisme::CleanSettings settings{};
+        if (degrees >= 0.0f) {
+            settings.normalCreaseAngleRadians = degrees * cyprisme::testutil::kPi / 180.0f;
+        }
+        settings.generateMissingTangents = false;
+        settings.workerThreadCount = workers;
+        auto result = cyprisme::cleanMesh(mesh, settings);
+        CYPRISME_CHECK(result.hasValue());
+        return result ? std::move(result.value().mesh) : cyprisme::RawMesh{};
+    };
+
+    for (const float size : {0.01f, 100.0f, 100000.0f}) { // 0.1 mm to 1 km
+        const auto cube = makePrism(4u, size, size);
+        for (const float degrees : {-1.0f, 0.0f, 60.0f, 89.0f}) { // -1: the default, 60 degrees
+            const auto m = cleaned(cube, degrees);
+            CYPRISME_CHECK(m.positions.size() == 24u && m.uv0.size() == 24u && m.normals.size() == 24u);
+            CYPRISME_CHECK(widestCornerAngle(m) < 0.1f);
+        }
+        for (const float degrees : {91.0f, 180.0f}) {
+            const auto m = cleaned(cube, degrees);
+            CYPRISME_CHECK(m.positions.size() == 8u && widestCornerAngle(m) > 30.0f);
+        }
+    }
+
+    // A cylinder of 24 sides: smooth around, its two caps apart. A prism of 6 sides, whose edges are of
+    // exactly 60 degrees, is treated as one: all of them smooth at 60, all of them sharp at 59.
+    const auto cylinder = cleaned(makePrism(24u, 50.0f, 100.0f), -1.0f);
+    CYPRISME_CHECK(cylinder.positions.size() == 4u * 24u && widestCornerAngle(cylinder) < 11.0f);
+    CYPRISME_CHECK(cleaned(makePrism(24u, 50.0f, 100.0f), 10.0f).positions.size() == 6u * 24u);
+    CYPRISME_CHECK(cleaned(makePrism(6u, 50.0f, 100.0f), 60.0f).positions.size() == 4u * 6u);
+    CYPRISME_CHECK(cleaned(makePrism(6u, 50.0f, 100.0f), 59.0f).positions.size() == 6u * 6u);
+
+    // Without an edge to split, nothing changes: same vertices, same normals to the bit as with 180.
+    for (auto mesh : {cyprisme::testutil::makeUvSphere(24, 48), cyprisme::testutil::makeTorus(64, 32),
+                      cyprisme::testutil::makeGrid(40, 40)}) {
+        mesh.normals.clear();
+        const auto smooth = cleaned(mesh, 180.0f);
+        const auto m = cleaned(mesh, -1.0f);
+        CYPRISME_CHECK(m.positions.size() == smooth.positions.size() && m.indices == smooth.indices);
+        CYPRISME_CHECK(m.normals.size() == smooth.normals.size() &&
+                       std::memcmp(m.normals.data(), smooth.normals.data(), m.normals.size() * sizeof(m.normals[0])) == 0);
+    }
+
+    // Two surfaces that only meet at a vertex (a ground with holes): smooth when they look the same way.
+    auto ground = cyprisme::testutil::makeGrid(8, 8);
+    ground.submeshes.clear();
+    const std::size_t hole = (3u * 8u + 3u) * 6u;
+    ground.indices.erase(ground.indices.begin() + static_cast<std::ptrdiff_t>(hole + 6u * 9u),
+                         ground.indices.begin() + static_cast<std::ptrdiff_t>(hole + 6u * 10u));
+    ground.indices.erase(ground.indices.begin() + static_cast<std::ptrdiff_t>(hole),
+                         ground.indices.begin() + static_cast<std::ptrdiff_t>(hole + 6u));
+    CYPRISME_CHECK(cleaned(ground, -1.0f).positions.size() == ground.positions.size());
+
+    // A vertex of 200,000 triangles that share no edge: in reasonable time.
+    cyprisme::RawMesh star{};
+    star.positions.push_back({0.0f, 0.0f, 0.0f});
+    for (cyprisme::u32 i = 0; i < 200000u; ++i) {
+        const float a = 2.0f * cyprisme::testutil::kPi * static_cast<float>(i) / 200000.0f;
+        const float z = static_cast<float>(i % 100u);
+        star.positions.push_back({100.0f * cyskalyr::cos(a), 100.0f * cyskalyr::sin(a), z});
+        star.positions.push_back({100.0f * cyskalyr::cos(a), 100.0f * cyskalyr::sin(a), z + 0.5f});
+        star.indices.insert(star.indices.end(), {0u, 2u * i + 1u, 2u * i + 2u});
+    }
+    CYPRISME_CHECK(cleaned(star, -1.0f).normals.size() >= star.positions.size());
+
+    // The two sides of a sheet, wound against each other: each has its own normal, not a sum of nothing.
+    cyprisme::RawMesh sheet{};
+    sheet.positions = {{0.0f, 0.0f, 0.0f}, {100.0f, 0.0f, 0.0f}, {0.0f, 100.0f, 0.0f}};
+    sheet.indices = {0u, 1u, 2u, 0u, 2u, 1u};
+    const auto both = cleaned(sheet, -1.0f);
+    CYPRISME_CHECK(both.positions.size() == 6u && widestCornerAngle(both) < 0.1f);
+
+    // The copies of a vertex move with it, and the result is the same for any number of workers.
+    auto moving = makePrism(4u, 100.0f, 100.0f);
+    moving.morphTargets.push_back({"up", 0.0f, {}, {}});
+    for (cyprisme::u32 v = 0; v < 8u; ++v) {
+        moving.morphTargets[0].deltas.push_back({v, moving.positions[v], {}});
+    }
+    const auto moved = cleaned(moving, -1.0f);
+    CYPRISME_CHECK(moved.positions.size() == 24u && moved.morphTargets[0].deltas.size() == 24u);
+    for (const auto& d : moved.morphTargets[0].deltas) {
+        CYPRISME_CHECK(cyskalyr::length(d.positionDelta - moved.positions[d.vertexIndex]) == 0.0f);
+    }
+    cyprisme::RawMesh many{};
+    for (cyprisme::u32 i = 0; i < 6000u; ++i) {
+        auto prism = makePrism(3u + i % 7u, 10.0f, 10.0f);
+        const cyprisme::u32 base = static_cast<cyprisme::u32>(many.positions.size());
+        for (const auto& p : prism.positions) many.positions.push_back(p + cyskalyr::Vec3{30.0f * static_cast<float>(i), 0.0f, 0.0f});
+        for (const auto index : prism.indices) many.indices.push_back(base + index);
+    }
+    const auto one = cleaned(many, -1.0f, 1u);
+    const auto eight = cleaned(many, -1.0f, 8u);
+    CYPRISME_CHECK(one.positions.size() > many.positions.size() && one.indices == eight.indices);
+    CYPRISME_CHECK(one.normals.size() == eight.normals.size() &&
+                   std::memcmp(one.normals.data(), eight.normals.data(), one.normals.size() * sizeof(one.normals[0])) == 0);
+}
+
 void testCookSerializeReadRoundTripAndDeterminism() {
     auto torus = cyprisme::testutil::makeTorus(32, 16, 300.0f, 80.0f);
     // Attach an opaque custom UserChunk (e.g. Cyphys metadata)
@@ -468,6 +603,7 @@ int main() {
     testCleanerHandlesBadGeometry();
     testSmallTrianglesAreKept();
     testMirroredUvSeamTangents();
+    testCreaseAngleOfGeneratedNormals();
     testCookSerializeReadRoundTripAndDeterminism();
     testAllPositionQuantizationModes();
     testReaderRefusesHostileCounts();

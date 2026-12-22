@@ -5,6 +5,7 @@
 #include <cyskalyr/CySkalyr.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -14,6 +15,8 @@ namespace sk = cyskalyr;
 namespace {
 
 using detail::kMinDirectionLength;
+
+constexpr float kPi = 3.14159265358979323846f;
 
 /// Canonical bits of a float for exact value equality (-0 == +0); inputs are finite here.
 [[nodiscard]] inline u32 canonicalBits(float f) noexcept {
@@ -257,6 +260,30 @@ void generateCornerTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
     });
 }
 
+/// The corners (places in the index buffer) of each vertex, ascending.
+class CornersOfVertices {
+public:
+    explicit CornersOfVertices(const RawMesh& m) : start_(m.positions.size() + 1u, 0u), corners_(m.indices.size()) {
+        for (const u32 v : m.indices) {
+            ++start_[v + 1u];
+        }
+        for (std::size_t v = 0; v + 1u < start_.size(); ++v) {
+            start_[v + 1u] += start_[v];
+        }
+        std::vector<u32> cursor(start_.begin(), start_.end() - 1);
+        for (u32 c = 0; c < static_cast<u32>(m.indices.size()); ++c) {
+            corners_[cursor[m.indices[c]]++] = c;
+        }
+    }
+    [[nodiscard]] std::span<const u32> of(std::size_t v) const noexcept {
+        return std::span<const u32>(corners_).subspan(start_[v], start_[v + 1u] - start_[v]);
+    }
+
+private:
+    std::vector<u32> start_;
+    std::vector<u32> corners_;
+};
+
 } // namespace
 
 void duplicateVertices(RawMesh& m, const std::vector<u32>& sources) {
@@ -301,47 +328,172 @@ void duplicateVertices(RawMesh& m, const std::vector<u32>& sources) {
     }
 }
 
-void generateVertexNormals(RawMesh& m) {
-    m.normals.assign(m.positions.size(), sk::Vec3{0.0f, 0.0f, 0.0f});
-    for (std::size_t i = 0; i < m.indices.size(); i += 3u) {
-        const u32 i0 = m.indices[i + 0u];
-        const u32 i1 = m.indices[i + 1u];
-        const u32 i2 = m.indices[i + 2u];
-        const sk::Vec3 a = m.positions[i0];
-        const sk::Vec3 fn = sk::cross(m.positions[i1] - a, m.positions[i2] - a);
-        if (!sk::isFinite(sk::lengthSquared(sk::DVec3(fn)))) {
-            continue; // a broken corner must not spoil the triangles around it
+std::vector<u32> generateVertexNormals(RawMesh& m, float creaseAngleRadians, ICookJobs* jobs, u32 workers) {
+    const std::size_t inputVertices = m.positions.size();
+    const std::size_t triCount = m.indices.size() / 3u;
+    // Twice the area of each triangle along its normal; zero for a broken corner, which must not spoil
+    // the triangles around it.
+    std::vector<sk::Vec3> faces(triCount);
+    for (std::size_t t = 0; t < triCount; ++t) {
+        const sk::Vec3 a = m.positions[m.indices[t * 3u]];
+        const sk::Vec3 fn = sk::cross(m.positions[m.indices[t * 3u + 1u]] - a, m.positions[m.indices[t * 3u + 2u]] - a);
+        faces[t] = sk::isFinite(sk::lengthSquared(sk::DVec3(fn))) ? fn : sk::Vec3{0.0f, 0.0f, 0.0f};
+    }
+    // A sum of areas, not a length: no threshold in cm, a triangle of a few microns has a normal.
+    const auto finalize = [](const sk::Vec3& sum) { return sk::normalizeOr(sum, sk::Vec3::up()); };
+
+    m.normals.assign(inputVertices, sk::Vec3{0.0f, 0.0f, 0.0f});
+    if (!(creaseAngleRadians < kPi)) { // no edge is sharper: one normal for each vertex
+        for (std::size_t c = 0; c < triCount * 3u; ++c) {
+            m.normals[m.indices[c]] += faces[c / 3u];
         }
-        m.normals[i0] += fn;
-        m.normals[i1] += fn;
-        m.normals[i2] += fn;
+        for (auto& n : m.normals) {
+            n = finalize(n);
+        }
+        return {};
     }
-    for (auto& n : m.normals) {
-        // A sum of areas, not a length: no threshold in cm, a triangle of a few microns has a normal.
-        n = sk::normalizeOr(n, sk::Vec3::up());
+    // The tolerance is for the edges of exactly this angle (a prism of six sides, at 60 degrees), which
+    // rounding would make smooth here and sharp there.
+    const double cosCrease = static_cast<double>(sk::cos(sk::max(creaseAngleRadians, 0.0f))) - 1.0e-5;
+    const auto isSmooth = [cosCrease](const sk::Vec3& n1, const sk::Vec3& n2) {
+        const sk::DVec3 a(n1);
+        const sk::DVec3 b(n2);
+        return sk::dot(a, b) >= cosCrease * std::sqrt(sk::lengthSquared(a) * sk::lengthSquared(b));
+    };
+
+    const CornersOfVertices around(m);
+    // An edge is known by the places of its ends: along a UV seam, its two triangles have their own vertices.
+    std::vector<unsigned int> place(inputVertices);
+    meshopt_generatePositionRemap(place.data(), &m.positions[0].x, inputVertices, sizeof(sk::Vec3));
+
+    // The corners of a vertex fall into fans: two triangles that share an edge which is not a crease are
+    // in the same one, and so are two fans that only meet at the vertex and look the same way (a ground
+    // with holes). The fan of the first corner keeps the vertex, each other one takes a copy.
+    struct Extra {
+        u32 vertex = 0;
+        sk::Vec3 sum{0.0f, 0.0f, 0.0f};
+        std::vector<u32> corners;
+    };
+    constexpr std::size_t kChunk = 16384u;
+    const std::size_t chunks = (inputVertices + kChunk - 1u) / kChunk;
+    std::vector<std::vector<Extra>> extras(chunks);
+    cookdetail::parallelFor(jobs, chunks, workers, [&](std::size_t chunk, u32) {
+        std::vector<std::pair<u32, u32>> spokes; // other end of an edge, corner (rank around the vertex)
+        std::vector<u32> parent;
+        std::vector<u32> extraOf;
+        std::vector<std::pair<u32, u32>> creases; // corners on both sides of a sharp edge
+        std::vector<std::pair<u32, sk::Vec3>> fans;  // first corner, sum of the normals
+        const auto find = [&parent](u32 x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        const std::size_t vEnd = std::min(inputVertices, (chunk + 1u) * kChunk);
+        for (std::size_t v = chunk * kChunk; v < vEnd; ++v) {
+            const std::span<const u32> corners = around.of(v);
+            const auto faceOf = [&](u32 corner) -> const sk::Vec3& { return faces[corners[corner] / 3u]; };
+            spokes.clear();
+            creases.clear();
+            parent.resize(corners.size());
+            for (u32 i = 0; i < static_cast<u32>(corners.size()); ++i) {
+                const u32 t = corners[i] / 3u;
+                const u32 k = corners[i] % 3u;
+                parent[i] = i;
+                spokes.emplace_back(place[m.indices[t * 3u + (k + 1u) % 3u]], i);
+                spokes.emplace_back(place[m.indices[t * 3u + (k + 2u) % 3u]], i);
+            }
+            std::sort(spokes.begin(), spokes.end());
+            for (std::size_t i = 1; i < spokes.size(); ++i) {
+                // Two triangles on an edge; more on a mesh that folds onto itself, up to a few.
+                for (std::size_t j = i; j-- > 0u && i - j <= 8u && spokes[j].first == spokes[i].first;) {
+                    const u32 x = spokes[j].second;
+                    const u32 y = spokes[i].second;
+                    if (sk::lengthSquared(sk::DVec3(faceOf(x))) == 0.0 || sk::lengthSquared(sk::DVec3(faceOf(y))) == 0.0) {
+                        continue; // no area, no direction: such a triangle does not join two others
+                    }
+                    if (isSmooth(faceOf(x), faceOf(y))) {
+                        const u32 a = find(x);
+                        const u32 b = find(y);
+                        parent[std::max(a, b)] = std::min(a, b);
+                    } else {
+                        creases.emplace_back(x, y);
+                    }
+                }
+            }
+            fans.clear();
+            extraOf.assign(corners.size(), kInvalidId); // first corner of a fan -> its place in `fans`
+            for (u32 i = 0; i < static_cast<u32>(corners.size()); ++i) {
+                const u32 first = find(i);
+                if (first == i) {
+                    extraOf[i] = static_cast<u32>(fans.size());
+                    fans.emplace_back(i, faceOf(i));
+                } else {
+                    fans[extraOf[first]].second += faceOf(i);
+                }
+            }
+            constexpr std::size_t kMaxFans = 16u; // a vertex of more is a tangle, whatever is done with it
+            for (std::size_t j = 1; j < fans.size() && fans.size() <= kMaxFans; ++j) {
+                for (std::size_t i = 0; i < j; ++i) {
+                    const u32 a = fans[i].first;
+                    const u32 b = fans[j].first;
+                    const bool apart = find(a) != a || std::any_of(creases.begin(), creases.end(), [&](const auto& c) {
+                        const u32 x = find(c.first);
+                        const u32 y = find(c.second);
+                        return (x == a && y == b) || (x == b && y == a);
+                    });
+                    if (!apart && isSmooth(fans[i].second, fans[j].second)) {
+                        parent[b] = a;
+                        fans[i].second += fans[j].second;
+                        break;
+                    }
+                }
+            }
+            extraOf.assign(corners.size(), kInvalidId); // now -> its place in the extras
+            for (u32 i = 0; i < static_cast<u32>(corners.size()); ++i) {
+                const sk::Vec3& face = faceOf(i);
+                const u32 fan = find(i); // its first corner
+                if (fan == 0u) {
+                    m.normals[v] += face;
+                    continue;
+                }
+                if (extraOf[fan] == kInvalidId) {
+                    extraOf[fan] = static_cast<u32>(extras[chunk].size());
+                    extras[chunk].push_back({static_cast<u32>(v), {0.0f, 0.0f, 0.0f}, {}});
+                }
+                Extra& extra = extras[chunk][extraOf[fan]];
+                extra.sum += face;
+                extra.corners.push_back(corners[i]);
+            }
+            m.normals[v] = finalize(m.normals[v]);
+        }
+    });
+
+    std::vector<u32> sources;
+    std::vector<sk::Vec3> sourceNormals;
+    for (const auto& list : extras) {
+        for (const Extra& e : list) {
+            const u32 copy = static_cast<u32>(inputVertices + sources.size());
+            sources.push_back(e.vertex);
+            sourceNormals.push_back(finalize(e.sum));
+            for (const u32 c : e.corners) {
+                m.indices[c] = copy;
+            }
+        }
     }
+    duplicateVertices(m, sources);
+    std::copy(sourceNormals.begin(), sourceNormals.end(),
+              m.normals.begin() + static_cast<std::ptrdiff_t>(inputVertices));
+    return sources;
 }
 
 std::vector<u32> generateVertexTangents(RawMesh& m, ICookJobs* jobs, u32 workers) {
     std::vector<cyskalyr::Vec4> corners;
     generateCornerTangents(m, jobs, workers, corners);
 
-    // Corners of each vertex, ascending.
     const std::size_t inputVertices = m.positions.size();
-    std::vector<u32> cornerStart(inputVertices + 1u, 0u);
-    for (const u32 v : m.indices) {
-        ++cornerStart[v + 1u];
-    }
-    for (std::size_t v = 0; v < inputVertices; ++v) {
-        cornerStart[v + 1u] += cornerStart[v];
-    }
-    std::vector<u32> cornerList(m.indices.size());
-    {
-        std::vector<u32> cursor(cornerStart.begin(), cornerStart.end() - 1);
-        for (u32 c = 0; c < static_cast<u32>(m.indices.size()); ++c) {
-            cornerList[cursor[m.indices[c]]++] = c;
-        }
-    }
+    const CornersOfVertices around(m);
 
     // The tangents of a vertex: the first in `tangents`, the others in the list of its chunk.
     struct Side {
@@ -374,8 +526,7 @@ std::vector<u32> generateVertexTangents(RawMesh& m, ICookJobs* jobs, u32 workers
             Side main{};
             bool hasMain = false;
             const std::size_t firstExtra = extras[chunk].size();
-            for (u32 i = cornerStart[v]; i < cornerStart[v + 1u]; ++i) {
-                const u32 c = cornerList[i];
+            for (const u32 c : around.of(v)) {
                 const sk::Vec3 t{corners[c].x, corners[c].y, corners[c].z};
                 const float sign = corners[c].w < 0.0f ? -1.0f : 1.0f;
                 if (sk::lengthSquared(t) == 0.0f) {
@@ -403,8 +554,8 @@ std::vector<u32> generateVertexTangents(RawMesh& m, ICookJobs* jobs, u32 workers
                 }
             }
             if (!hasMain) { // no UV area at all: any direction, the same everywhere
-                main = {sk::Vec3{cornerStart[v + 1u] > cornerStart[v] ? 1.0f : 0.0f, 0.0f, 0.0f},
-                        cornerStart[v + 1u] > cornerStart[v] ? -1.0f : 1.0f};
+                const bool used = !around.of(v).empty();
+                main = {sk::Vec3{used ? 1.0f : 0.0f, 0.0f, 0.0f}, used ? -1.0f : 1.0f};
             }
             m.tangents[v] = finalize(v, main);
         }
@@ -428,7 +579,7 @@ std::vector<u32> generateVertexTangents(RawMesh& m, ICookJobs* jobs, u32 workers
     return sources;
 }
 
-void completePartFrames(RawMesh& m, std::span<const MeshPart> parts) {
+void completePartFrames(RawMesh& m, std::span<const MeshPart> parts, float creaseAngleRadians) {
     for (const MeshPart& part : parts) {
         const bool normals = !m.normals.empty() && !part.hasNormals;
         const bool tangents = !m.tangents.empty() && !part.hasTangents;
@@ -445,19 +596,29 @@ void completePartFrames(RawMesh& m, std::span<const MeshPart> parts) {
         for (u32& i : alone.indices) {
             i -= part.firstVertex;
         }
+        if (m.uv0.empty()) {
+            alone.uv0.assign(part.vertexCount, sk::Vec2{0.0f, 0.0f});
+        } else {
+            alone.uv0 = slice(m.uv0, part.firstVertex, part.vertexCount);
+        }
+        // The vertices `alone` gains, as copies of its first ones.
+        std::vector<u32> added;
+        const auto add = [&](const std::vector<u32>& sources) {
+            for (const u32 v : sources) { // the source may be a copy already
+                added.push_back(v < part.vertexCount ? v : added[v - part.vertexCount]);
+            }
+        };
         if (normals) {
-            generateVertexNormals(alone);
+            // A part that has tangents keeps them: a copy has those of its vertex.
+            if (!tangents && !m.tangents.empty()) {
+                alone.tangents = slice(m.tangents, part.firstVertex, part.vertexCount);
+            }
+            add(generateVertexNormals(alone, creaseAngleRadians, nullptr, 1u));
         } else if (!m.normals.empty()) {
             alone.normals = slice(m.normals, part.firstVertex, part.vertexCount);
         }
-        std::vector<u32> added; // the vertices `alone` has gained, as copies of its first ones
         if (tangents && !alone.normals.empty()) {
-            if (m.uv0.empty()) {
-                alone.uv0.assign(part.vertexCount, sk::Vec2{0.0f, 0.0f});
-            } else {
-                alone.uv0 = slice(m.uv0, part.firstVertex, part.vertexCount);
-            }
-            added = generateVertexTangents(alone, nullptr, 1u);
+            add(generateVertexTangents(alone, nullptr, 1u));
         }
 
         const u32 firstAdded = static_cast<u32>(m.positions.size());
