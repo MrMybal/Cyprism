@@ -167,6 +167,93 @@ void testOpacityMicromapsFollowBlasOrder() {
     }
 }
 
+constexpr cyprisme::i32 kOpaque = static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Opaque);
+constexpr cyprisme::i32 kTransparent = static_cast<cyprisme::i32>(cyprisme::OmmSpecialIndex::Transparent);
+
+// B6 (audit of 2026-12-22): the alpha cutoff of the material was never given to the micromaps, which
+// cut at 0.5: the foliage was not the same rasterized and ray traced.
+void testOpacityMicromapsUseTheMaterialCutoff() {
+    struct Case {
+        cyprisme::u8 alpha;
+        float cutoff;
+        cyprisme::i32 expected;
+    };
+    const Case cases[] = {
+        {77u, 0.10f, kOpaque},      {200u, 0.90f, kTransparent}, {200u, 0.5f, kOpaque},
+        {77u, 0.5f, kTransparent},  {25u, 0.10f, kTransparent},  {26u, 0.10f, kOpaque},
+        {229u, 0.90f, kTransparent}, {230u, 0.90f, kOpaque},     {0u, 0.0f, kOpaque},
+        {255u, 1.0f, kOpaque},      {254u, 1.0f, kTransparent},  {255u, 1.5f, kTransparent},
+        {127u, 0.5f, kTransparent}, {128u, 0.5f, kOpaque},
+    };
+    for (const Case& c : cases) {
+        for (const cyprisme::u32 states : {2u, 4u}) {
+            auto grid = cyprisme::testutil::makeGrid(8, 8, 400.0f, 400.0f);
+            grid.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested;
+            grid.materials[0].alphaCutoff = c.cutoff;
+            // One byte per texel, then the alpha of an RGBA texture whose other channels say the opposite.
+            const std::vector<cyprisme::u8> r8(16u * 16u, c.alpha);
+            std::vector<cyprisme::u8> rgba(16u * 16u * 4u, c.expected == kOpaque ? 0u : 255u);
+            for (std::size_t i = 3; i < rgba.size(); i += 4u) rgba[i] = c.alpha;
+            const cyprisme::AlphaTextureView views[] = {{r8.data(), 16u, 16u, 1u, 0u},
+                                                        {rgba.data() + 3, 16u, 16u, 4u, 64u}};
+            cyprisme::OmmBuildSettings settings{};
+            settings.stateMode = states;
+            for (const auto& view : views) {
+                const auto cleaned = cyprisme::cleanMesh(grid);
+                const auto omm = cyprisme::buildOpacityMicromaps(cleaned.value(), {&view, 1u}, settings);
+                CYPRISME_CHECK(omm.hasValue());
+                CYPRISME_CHECK(omm && omm.value().triangleOmmIndices ==
+                                          std::vector<cyprisme::i32>(8u * 8u * 2u, c.expected));
+                const auto cooked = cyprisme::cookMesh(grid);
+                const auto blas =
+                    cyprisme::buildOpacityMicromapsForBlas(cooked.value().asset, 0u, {&view, 1u}, settings);
+                CYPRISME_CHECK(blas.hasValue());
+                CYPRISME_CHECK(blas && blas.value().triangleOmmIndices ==
+                                           std::vector<cyprisme::i32>(8u * 8u * 2u, c.expected));
+            }
+        }
+    }
+
+    // A ramp of alpha along u: the limit between opaque and transparent is where the alpha is the
+    // cutoff, between two texels as well.
+    std::vector<cyprisme::u8> ramp(256u * 4u);
+    for (std::size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<cyprisme::u8>(i % 256u);
+    const cyprisme::AlphaTextureView view{ramp.data(), 256u, 4u, 1u, 256u};
+    for (const float cutoff : {0.1f, 0.3f, 0.5f, 0.77f, 0.9f}) {
+        auto grid = cyprisme::testutil::makeGrid(64, 4, 400.0f, 400.0f);
+        grid.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested;
+        grid.materials[0].alphaCutoff = cutoff;
+        const auto cooked = cyprisme::cookMesh(grid);
+        const auto omm = cyprisme::buildOpacityMicromapsForBlas(cooked.value().asset, 0u, {&view, 1u});
+        cyprisme::BlasBuildOptions options{};
+        options.includeUv0 = true;
+        const auto blas = cyprisme::buildBlasBuildDesc(cooked.value().asset, 0u, options);
+        CYPRISME_CHECK(omm.hasValue() && blas.hasValue());
+        std::size_t wrong = 0;
+        std::size_t clear = 0;
+        for (std::size_t t = 0; t < omm.value().triangleOmmIndices.size(); ++t) {
+            float lo = 1.0f, hi = 0.0f;
+            for (std::size_t k = 0; k < 3u; ++k) {
+                const float u = blas.value().uv0[blas.value().indices[t * 3u + k]].x;
+                lo = std::min(lo, u);
+                hi = std::max(hi, u);
+            }
+            const cyprisme::i32 index = omm.value().triangleOmmIndices[t];
+            if (lo > 0.01f && hi < 0.99f) { // the texture repeats: away from its edges
+                if (lo > cutoff + 0.006f) {
+                    ++clear;
+                    wrong += index != kOpaque ? 1u : 0u;
+                } else if (hi < cutoff - 0.006f) {
+                    ++clear;
+                    wrong += index != kTransparent ? 1u : 0u;
+                }
+            }
+        }
+        CYPRISME_CHECK(clear > 400u);
+        CYPRISME_CHECK(wrong == 0u);
+    }
+}
+
 void testAsyncPageLoaderMemoryAndDisk() {
     const auto torus = cyprisme::testutil::makeTorus(48, 24, 300.0f, 80.0f);
     cyprisme::CookSettings settings{};
@@ -294,6 +381,7 @@ void testDebugGlbExportAndReimport() {
 int main() {
     testOpacityMicromapCookingAndRoundTrip();
     testOpacityMicromapsFollowBlasOrder();
+    testOpacityMicromapsUseTheMaterialCutoff();
     testAsyncPageLoaderMemoryAndDisk();
     testDebugGlbExportAndReimport();
 

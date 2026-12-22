@@ -32,6 +32,7 @@ struct OmmBuildSettings {
 /// Cooks compacted Opacity Micromap (OMM) data for `SurfaceFlags::AlphaTested` submeshes
 /// using `meshoptimizer` OMM measure/rasterize/compact APIs.
 /// `materialAlphaTextures` is indexed by `materialIndex`; null entries are skipped.
+/// Alpha at or above the material's `alphaCutoff` is opaque, as for a rasterized alpha test.
 /// NOTE: triangles are indexed in the cleaned SOURCE order, which is not the order (nor the corner
 /// rotation) of cooked meshlets/BLAS geometry. For ray tracing use `buildOpacityMicromapsForBlas`.
 [[nodiscard]] Result<OmmData> buildOpacityMicromaps(

@@ -11,13 +11,55 @@ namespace cyprisme {
 
 namespace {
 
+/// The alpha of a texture for a material cutoff. meshoptimizer cuts at 0.5: an affine map brings the
+/// cutoff there. It never clips (its slope is at most 1), so the interpolation between two texels
+/// crosses 0.5 where the original crosses the cutoff, and every texel stays on its side: at or above
+/// the cutoff is opaque, as glTF and an alpha test say. For a cutoff of 0.5 it is the texture itself.
+class CutoffAlpha {
+public:
+    CutoffAlpha(const AlphaTextureView& tex, float cutoff) : view_(tex) {
+        if (view_.rowPitch == 0u) {
+            view_.rowPitch = tex.width * tex.pixelStride;
+        }
+        if (cutoff == 0.5f || !cyskalyr::isFinite(cutoff)) {
+            return;
+        }
+        const double c = std::clamp(static_cast<double>(cutoff), -1.0, 2.0) * 255.0;
+        const double slope = 127.5 / std::max(c, 255.0 - c);
+        u8 table[256];
+        for (int a = 0; a < 256; ++a) {
+            const double d = static_cast<double>(a) - c;
+            table[a] = static_cast<u8>(d >= 0.0 ? std::min(128 + static_cast<int>(d * slope), 255)
+                                                : std::max(127 - static_cast<int>(-d * slope), 0));
+        }
+        texels_.resize(static_cast<std::size_t>(tex.width) * tex.height);
+        for (u32 y = 0; y < tex.height; ++y) {
+            const u8* row = view_.alphaData + static_cast<std::size_t>(y) * view_.rowPitch;
+            for (u32 x = 0; x < tex.width; ++x) {
+                texels_[static_cast<std::size_t>(y) * tex.width + x] =
+                    table[row[static_cast<std::size_t>(x) * tex.pixelStride]];
+            }
+        }
+        view_ = {texels_.data(), tex.width, tex.height, 1u, tex.width};
+    }
+    CutoffAlpha(const CutoffAlpha&) = delete;
+    CutoffAlpha& operator=(const CutoffAlpha&) = delete;
+
+    [[nodiscard]] const AlphaTextureView& view() const noexcept { return view_; }
+
+private:
+    AlphaTextureView view_;
+    std::vector<u8> texels_;
+};
+
 /// Measures, rasterizes and compacts the OMMs of one triangle list and appends them to `out`.
 /// Writes one index per triangle to `outTriangleOmm` (entry index into `out.entries`, or special).
 void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const cyskalyr::Vec2* uvs,
-                            std::size_t vertexCount, const AlphaTextureView& tex, int states,
-                            int maxLevel, float targetTexelEdge, OmmData& out,
-                            i32* outTriangleOmm) {
-    const u32 pitch = (tex.rowPitch > 0u) ? tex.rowPitch : (tex.width * tex.pixelStride);
+                            std::size_t vertexCount, const AlphaTextureView& source,
+                            float alphaCutoff, int states, int maxLevel, float targetTexelEdge,
+                            OmmData& out, i32* outTriangleOmm) {
+    const CutoffAlpha alpha(source, alphaCutoff);
+    const AlphaTextureView& tex = alpha.view();
     const std::size_t triCount = indexCount / 3u;
 
     std::vector<unsigned char> levels(triCount);
@@ -42,7 +84,7 @@ void appendOpacityMicromaps(const u32* indices, std::size_t indexCount, const cy
         const u32 i1 = indices[srcTri * 3u + 1u];
         const u32 i2 = indices[srcTri * 3u + 2u];
         meshopt_opacityMapRasterize(rawData.data() + offsets[e], levels[e], states, &uvs[i0].x,
-                                    &uvs[i1].x, &uvs[i2].x, tex.alphaData, tex.pixelStride, pitch,
+                                    &uvs[i1].x, &uvs[i2].x, tex.alphaData, tex.pixelStride, tex.rowPitch,
                                     tex.width, tex.height);
     }
 
@@ -119,7 +161,8 @@ Result<OmmData> buildOpacityMicromaps(const CleanedMesh& cleaned,
         const u32 firstTri = static_cast<u32>(out.triangleOmmIndices.size());
         out.triangleOmmIndices.resize(firstTri + triCount);
         appendOpacityMicromaps(mesh.indices.data() + sm.firstIndex, triCount * 3u, mesh.uv0.data(),
-                               mesh.positions.size(), *tex, states, maxLevel,
+                               mesh.positions.size(), *tex, mesh.materials[matIdx].alphaCutoff,
+                               states, maxLevel,
                                settings.targetTexelEdge, out,
                                out.triangleOmmIndices.data() + firstTri);
         out.submeshes.push_back({matIdx, firstTri, triCount});
@@ -163,7 +206,11 @@ Result<OmmData> buildOpacityMicromapsForBlas(const CyprismeAsset& asset, u32 tar
         }
         const u32 firstTri = slice.firstIndex / 3u;
         appendOpacityMicromaps(blas.indices.data() + slice.firstIndex, triCount * 3u,
-                               blas.uv0.data(), blas.uv0.size(), *tex, states, maxLevel,
+                               blas.uv0.data(), blas.uv0.size(), *tex,
+                               slice.materialIndex < asset.materials.size()
+                                   ? asset.materials[slice.materialIndex].alphaCutoff
+                                   : 0.5f,
+                               states, maxLevel,
                                settings.targetTexelEdge, out,
                                out.triangleOmmIndices.data() + firstTri);
         out.submeshes.push_back({slice.materialIndex, firstTri, triCount});

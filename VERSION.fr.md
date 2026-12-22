@@ -43,6 +43,10 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   sommet est maintenant dédoublé, une copie par côté, avec tous ses flux et ses déplacements de
   morphing. **Les résultats changent** pour les maillages cuits sans tangentes fournies et aux UV en
   miroir (quelques sommets de plus) : à recuire. Les autres gardent les mêmes octets.
+- **B6, seuil alpha des micromaps** (`buildOpacityMicromaps`, `buildOpacityMicromapsForBlas`) : elles
+  coupaient toujours à 0,5, quel que soit le `alphaCutoff` du matériau ; le feuillage différait donc
+  entre rastérisation et lancer de rayons. Le seuil du matériau est maintenant suivi. **Les résultats
+  changent** pour les matériaux dont le seuil n’est pas 0,5 : micromaps à recuire (mêmes octets à 0,5).
 
 ## 0.8.1 (pas encore publiée)
 

@@ -40,6 +40,10 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   per side, with every stream and its morph deltas. **Results change** for meshes cooked without
   tangents of their own and with mirrored UVs (a few more vertices): cook them again. The others
   keep the same bits.
+- **B6, alpha cutoff of the micromaps** (`buildOpacityMicromaps`, `buildOpacityMicromapsForBlas`):
+  they always cut at 0.5, whatever the `alphaCutoff` of the material, so foliage was not the same
+  rasterized and ray traced. The cutoff of the material is now used. **Results change** for materials
+  whose cutoff is not 0.5: cook their micromaps again (same bytes at 0.5).
 
 ## 0.8.1 (not yet released)
 
