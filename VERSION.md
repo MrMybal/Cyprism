@@ -79,6 +79,11 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   Names are UTF-8 there too, as in the rest of the library. `cyprisme_cli` gave its arguments in the
   code page of the machine: it now gives them in UTF-8. A name that is not UTF-8 is a file that is not
   found (`IoError`); every function that opens a file threw an exception for it.
+- **O1, partial reads** (`readCyprismeFromFile`): the whole file was read and hashed, even for its root
+  page. Without every page, only the header, the sections and the pages asked for are read (root page of
+  a 30 MB file: 42 ms before, 6 ms now, in the cache of the system). **Behaviour change**: the content
+  hash of the file cannot be verified then; the pages read are, with their own hash. Reading every page
+  verifies it as before.
 
 ## 0.8.1 (not yet released)
 

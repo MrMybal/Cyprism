@@ -50,6 +50,8 @@ struct FileHeaderInfo {
 };
 
 struct ReadOptions {
+    /// Compares the content with the hash of the header. From a file, only when every page is read: see
+    /// `readCyprismeFromFile`. The pages that are read are always checked with their own hash.
     bool verifyContentHash = true;
     bool loadAllPages = true;
     bool loadRootPageOnly = false;
@@ -69,7 +71,9 @@ struct ReadOptions {
 [[nodiscard]] Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes,
                                                            const ReadOptions& options = {});
 
-/// Reads a `.cyprisme` asset from disk with selective section/page loading.
+/// Reads a `.cyprisme` asset from disk with selective section/page loading. Without every page (root page,
+/// proxies, no page) or without `verifyContentHash`, only the header, the sections and the pages asked for
+/// are read, not the rest of the file: its content hash is not verified then.
 [[nodiscard]] Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath,
                                                          const ReadOptions& options = {});
 

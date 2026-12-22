@@ -610,6 +610,106 @@ void testPartialAssetIsNotWritten() {
     CYPRISME_CHECK(completed.hasValue() && completed.value() == bytes);
 }
 
+// O1 (audit of 2026-12-22): a file was read whole, and hashed whole, even for one page of it.
+void testPartialReadsReadAPart() {
+    auto mesh = cyprisme::testutil::makeTorus(160, 80, 300.0f, 80.0f);
+    mesh.userChunks.push_back({0x41424344u, std::vector<cyprisme::u8>(300000u, 7u)});
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.buildCollisionProxy = true;
+    settings.targetPageSizeBytes = 16u * 1024u;
+    const auto cooked = cyprisme::cookMesh(mesh, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) return;
+    const auto written = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    const auto head = cyprisme::inspectCyprismeHeader(written.value());
+    const auto whole = cyprisme::readCyprismeFromMemory(written.value());
+    CYPRISME_CHECK(written.hasValue() && head.hasValue() && whole.hasValue());
+    const auto& bytes = written.value();
+    const std::string name = writeTemporaryFile("cyprisme_partial_read.cyprisme", bytes);
+    cyprisme::u64 blobOffset = 0;
+    for (const auto& s : head.value().sections) {
+        if (s.type == cyprisme::SectionType::StreamingPagesBlob) blobOffset = s.offset;
+    }
+
+    // Same content from the file and from memory, whatever the options (on a small mesh).
+    auto smallMesh = cyprisme::testutil::makeTorus(32, 16, 300.0f, 80.0f);
+    smallMesh.userChunks.push_back({0x41424344u, {1u, 2u, 3u}});
+    smallMesh.skeleton.push_back({"root"});
+    smallMesh.skinBoneIndices.assign(smallMesh.positions.size(), {0, 0, 0, 0});
+    smallMesh.skinBoneWeights.assign(smallMesh.positions.size(), {1.0f, 0.0f, 0.0f, 0.0f});
+    smallMesh.morphTargets.push_back({"open", 0.0f, {{3u, {0.0f, 0.0f, 5.0f}, {}}}, {}});
+    settings.targetPageSizeBytes = 8u * 1024u;
+    const auto smallCooked = cyprisme::cookMesh(smallMesh, settings);
+    const auto smallWritten = cyprisme::writeCyprismeToMemory(smallCooked.value().asset);
+    CYPRISME_CHECK(smallWritten.hasValue());
+    const std::string smallName = writeTemporaryFile("cyprisme_partial_small.cyprisme", smallWritten.value());
+    const auto content = [](cyprisme::Result<cyprisme::CyprismeAsset> read) {
+        CYPRISME_CHECK(read.hasValue());
+        cyprisme::CyprismeAsset asset = read.takeValue();
+        std::vector<cyprisme::u8> out;
+        for (const auto& d : asset.pageTable) {
+            out.push_back(static_cast<cyprisme::u8>(d.pageHash64));
+        }
+        out.push_back(asset.hasSkippedSections ? 1u : 0u);
+        // Whole on purpose, for the writer to give the bytes of all there is.
+        asset.pageTable.clear();
+        asset.hasSkippedSections = false;
+        for (auto& page : asset.pages) page.skippedAttributes = false;
+        cyprisme::WriteOptions quick{};
+        quick.vertexCompressionLevel = 0;
+        quick.workerThreadCount = 1u;
+        const auto again = cyprisme::writeCyprismeToMemory(asset, quick);
+        CYPRISME_CHECK(again.hasValue());
+        out.insert(out.end(), again.value().begin(), again.value().end());
+        return out;
+    };
+    for (cyprisme::u32 bits = 0; bits < 256u; ++bits) {
+        cyprisme::ReadOptions options{};
+        options.verifyContentHash = (bits & 1u) == 0u;
+        options.loadAllPages = (bits & 2u) == 0u;
+        options.loadRootPageOnly = (bits & 4u) != 0u;
+        options.loadProxiesOnly = (bits & 8u) != 0u;
+        options.loadUserChunks = (bits & 16u) == 0u;
+        options.loadRtMetadata = (bits & 32u) == 0u;
+        options.skipShadingAttributes = (bits & 64u) != 0u;
+        options.loadSkeletal = options.loadMorphTargets = (bits & 128u) == 0u;
+        CYPRISME_CHECK(content(cyprisme::readCyprismeFromFile(smallName, options)) ==
+                       content(cyprisme::readCyprismeFromMemory(smallWritten.value(), options)));
+    }
+
+    // The root page only: nothing as large as the file is allocated, nor its large user chunk when it is
+    // not asked for.
+    cyprisme::ReadOptions rootOnly{};
+    rootOnly.loadAllPages = false;
+    rootOnly.loadRootPageOnly = true;
+    rootOnly.loadUserChunks = false;
+    bool threw = false;
+    std::size_t largest =
+        largestAllocation([&] { CYPRISME_CHECK(cyprisme::readCyprismeFromFile(name, rootOnly).hasValue()); }, threw);
+    CYPRISME_CHECK(!threw && largest < 200000u && bytes.size() > 1000000u);
+
+    // Damage in a page that is not asked for is not seen; in one that is, its own hash tells.
+    const auto& table = whole.value().pageTable;
+    std::size_t root = 0;
+    std::size_t other = 0;
+    for (std::size_t p = 0; p < table.size(); ++p) {
+        (table[p].isRootPage() || table[p].pageIndex == 0u ? root : other) = p;
+    }
+    for (const std::size_t p : {root, other}) {
+        std::vector<cyprisme::u8> damaged = bytes;
+        damaged[static_cast<std::size_t>(blobOffset + table[p].blobOffset) + table[p].compressedSize / 2u] ^= 0x40u;
+        writeTemporaryFile("cyprisme_partial_read.cyprisme", damaged);
+        const auto code = cyprisme::readCyprismeFromFile(name, rootOnly).code();
+        CYPRISME_CHECK(code == (p == root ? cyprisme::StatusCode::ChecksumMismatch : cyprisme::StatusCode::Ok));
+        // Every page: the hash of the file, as before.
+        CYPRISME_CHECK(cyprisme::readCyprismeFromFile(name).code() == cyprisme::StatusCode::ChecksumMismatch);
+    }
+    std::error_code ec;
+    std::filesystem::remove(name, ec);
+    std::filesystem::remove(smallName, ec);
+}
+
 int main() {
     testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
@@ -618,6 +718,7 @@ int main() {
     testFileNamesAreUtf8();
     testDamagedFilesAreRefused();
     testPartialAssetIsNotWritten();
+    testPartialReadsReadAPart();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);

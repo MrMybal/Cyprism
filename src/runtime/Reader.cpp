@@ -661,23 +661,36 @@ Result<FileHeaderInfo> detail::readFileHead(std::istream& file) {
     return info;
 }
 
-Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& options) {
-    CYI_SCOPE("Cyprisme.Runtime.ReadMemory");
-    auto headerRes = inspectCyprismeHeader(bytes);
-    if (!headerRes) {
-        return headerRes.status();
-    }
-    const auto& hdr = headerRes.value();
+namespace {
 
-    if (options.verifyContentHash) {
-        const u64 computedHash = hash64(bytes.subspan(
-            kCyprismeHeaderSize, static_cast<std::size_t>(hdr.totalFileSize - kCyprismeHeaderSize)));
-        if (computedHash != hdr.contentHash64) {
-            return Result<CyprismeAsset>::error(StatusCode::ChecksumMismatch,
-                                                "Cyprisme contentHash64 mismatch");
+/// Where `readAsset` takes the sections and the pages it reads: a file in memory, or an open one of which
+/// only these ranges are read.
+class ByteSource {
+public:
+    explicit ByteSource(ByteSpan bytes) noexcept : bytes_(bytes) {}
+    explicit ByteSource(std::istream& file) noexcept : file_(&file) {}
+
+    /// A range that is inside the file. The bytes are valid until the next call.
+    [[nodiscard]] Result<ByteSpan> read(u64 offset, u64 size) {
+        if (file_ == nullptr) {
+            return bytes_.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
         }
+        buffer_.resize(static_cast<std::size_t>(size));
+        if (Status st = detail::readFileRange(*file_, offset, buffer_); !st) {
+            return st;
+        }
+        return ByteSpan(buffer_);
     }
 
+private:
+    ByteSpan bytes_{};
+    std::istream* file_ = nullptr;
+    std::vector<u8> buffer_;
+};
+
+/// Everything of the asset but its content hash, for a header already checked.
+[[nodiscard]] Result<CyprismeAsset> readAsset(ByteSource& source, const FileHeaderInfo& hdr,
+                                              const ReadOptions& options) {
     CyprismeAsset asset{};
     asset.formatMajor = hdr.formatMajor;
     asset.formatMinor = hdr.formatMinor;
@@ -694,8 +707,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
         return Result<CyprismeAsset>::error(StatusCode::CorruptData, "Missing MeshHeader section");
     }
     {
-        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(meshHdrSec->offset),
-                                           static_cast<std::size_t>(meshHdrSec->size)));
+        const auto section = source.read(meshHdrSec->offset, meshHdrSec->size);
+        if (!section) {
+            return section.status();
+        }
+        detail::ByteReader r(section.value());
         u8 posMode = 0;
         u8 uvFp16 = 1;
         u16 pad = 0;
@@ -731,8 +747,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
 
     // 2. MaterialsAndSurfaceFlags
     if (const auto* matSec = findSection(hdr.sections, SectionType::MaterialsAndSurfaceFlags)) {
-        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(matSec->offset),
-                                           static_cast<std::size_t>(matSec->size)));
+        const auto section = source.read(matSec->offset, matSec->size);
+        if (!section) {
+            return section.status();
+        }
+        detail::ByteReader r(section.value());
         u32 matCount = 0;
         if (!r.readU32(matCount)) {
             return Result<CyprismeAsset>::error(StatusCode::CorruptData,
@@ -756,8 +775,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
 
     // 3. StreamingPageTable (always loaded when present so on-demand paging works)
     if (const auto* ptSec = findSection(hdr.sections, SectionType::StreamingPageTable)) {
-        detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ptSec->offset),
-                                           static_cast<std::size_t>(ptSec->size)));
+        const auto section = source.read(ptSec->offset, ptSec->size);
+        if (!section) {
+            return section.status();
+        }
+        detail::ByteReader r(section.value());
         u32 pageCount = 0;
         if (!r.readU32(pageCount)) {
             return Result<CyprismeAsset>::error(StatusCode::CorruptData,
@@ -788,8 +810,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 4. DagHierarchy (skipped if loadProxiesOnly)
     if (isSectionRead(SectionType::DagHierarchy, options)) {
         if (const auto* dagSec = findSection(hdr.sections, SectionType::DagHierarchy)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(dagSec->offset),
-                                               static_cast<std::size_t>(dagSec->size)));
+            const auto section = source.read(dagSec->offset, dagSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 groupCount = 0;
             u32 nodeCount = 0;
             if (!r.readU32(groupCount) || !r.readU32(nodeCount)) {
@@ -818,10 +843,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
             }
         }
         if (const auto* travSec = findSection(hdr.sections, SectionType::DagTraversal)) {
-            const Status st = readDagTraversal(
-                bytes.subspan(static_cast<std::size_t>(travSec->offset),
-                              static_cast<std::size_t>(travSec->size)),
-                asset);
+            const auto traversal = source.read(travSec->offset, travSec->size);
+            if (!traversal) {
+                return traversal.status();
+            }
+            const Status st = readDagTraversal(traversal.value(), asset);
             if (!st) {
                 return st;
             }
@@ -839,10 +865,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                     return Result<CyprismeAsset>::error(StatusCode::CorruptData,
                                                         "Page blob range out of bounds");
                 }
-                const ByteSpan pageSpan = bytes.subspan(
-                    static_cast<std::size_t>(blobSec->offset + desc.blobOffset),
-                    desc.compressedSize);
-                auto pageRes = decodePageBlob(pageSpan, desc, asset.quantization.positionMode,
+                const auto pageBytes = source.read(blobSec->offset + desc.blobOffset, desc.compressedSize);
+                if (!pageBytes) {
+                    return pageBytes.status();
+                }
+                auto pageRes = decodePageBlob(pageBytes.value(), desc, asset.quantization.positionMode,
                                               options.skipShadingAttributes);
                 if (!pageRes) {
                     return pageRes.status();
@@ -855,8 +882,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 6. SkeletalData
     if (isSectionRead(SectionType::SkeletalData, options)) {
         if (const auto* skelSec = findSection(hdr.sections, SectionType::SkeletalData)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(skelSec->offset),
-                                               static_cast<std::size_t>(skelSec->size)));
+            const auto section = source.read(skelSec->offset, skelSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 boneCount = 0;
             u32 infoCount = 0;
             u32 boneListCount = 0;
@@ -905,8 +935,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 7. MorphTargets
     if (isSectionRead(SectionType::MorphTargets, options)) {
         if (const auto* morphSec = findSection(hdr.sections, SectionType::MorphTargets)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(morphSec->offset),
-                                               static_cast<std::size_t>(morphSec->size)));
+            const auto section = source.read(morphSec->offset, morphSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 targetCount = 0;
             if (!r.readU32(targetCount)) {
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
@@ -938,10 +971,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
                 }
             }
             if (const auto* rangeSec = findSection(hdr.sections, SectionType::MorphTargetPageRanges)) {
-                const Status st = readMorphPageRanges(
-                    bytes.subspan(static_cast<std::size_t>(rangeSec->offset),
-                                  static_cast<std::size_t>(rangeSec->size)),
-                    asset);
+                const auto ranges = source.read(rangeSec->offset, rangeSec->size);
+                if (!ranges) {
+                    return ranges.status();
+                }
+                const Status st = readMorphPageRanges(ranges.value(), asset);
                 if (!st) {
                     return st;
                 }
@@ -952,8 +986,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 8. RtMetadata
     if (isSectionRead(SectionType::RtMetadata, options)) {
         if (const auto* rtSec = findSection(hdr.sections, SectionType::RtMetadata)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(rtSec->offset),
-                                               static_cast<std::size_t>(rtSec->size)));
+            const auto section = source.read(rtSec->offset, rtSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 groupCount = 0;
             if (!r.readU32(asset.rtMetadata.fallbackLodLevel) ||
                 !r.readU32(asset.rtMetadata.allowDynamicUpdate) || !r.readU32(groupCount)) {
@@ -980,10 +1017,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
 
     // 9. CollisionProxy
     if (const auto* colSec = findSection(hdr.sections, SectionType::CollisionProxy)) {
-        const Status st = readProxyMesh(
-            bytes.subspan(static_cast<std::size_t>(colSec->offset),
-                          static_cast<std::size_t>(colSec->size)),
-            asset.collisionProxy);
+        const auto proxy = source.read(colSec->offset, colSec->size);
+        if (!proxy) {
+            return proxy.status();
+        }
+        const Status st = readProxyMesh(proxy.value(), asset.collisionProxy);
         if (!st) {
             return st;
         }
@@ -991,10 +1029,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
 
     // 10. VisibilityProxy
     if (const auto* visSec = findSection(hdr.sections, SectionType::VisibilityProxy)) {
-        const Status st = readProxyMesh(
-            bytes.subspan(static_cast<std::size_t>(visSec->offset),
-                          static_cast<std::size_t>(visSec->size)),
-            asset.visibilityProxy);
+        const auto proxy = source.read(visSec->offset, visSec->size);
+        if (!proxy) {
+            return proxy.status();
+        }
+        const Status st = readProxyMesh(proxy.value(), asset.visibilityProxy);
         if (!st) {
             return st;
         }
@@ -1003,8 +1042,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 11. UserChunks
     if (isSectionRead(SectionType::UserChunks, options)) {
         if (const auto* userSec = findSection(hdr.sections, SectionType::UserChunks)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(userSec->offset),
-                                               static_cast<std::size_t>(userSec->size)));
+            const auto section = source.read(userSec->offset, userSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 chunkCount = 0;
             if (!r.readU32(chunkCount)) {
                 return Result<CyprismeAsset>::error(StatusCode::CorruptData,
@@ -1030,8 +1072,11 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     // 12. OpacityMicromaps (optional)
     if (isSectionRead(SectionType::OpacityMicromaps, options)) {
         if (const auto* ommSec = findSection(hdr.sections, SectionType::OpacityMicromaps)) {
-            detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ommSec->offset),
-                                               static_cast<std::size_t>(ommSec->size)));
+            const auto section = source.read(ommSec->offset, ommSec->size);
+            if (!section) {
+                return section.status();
+            }
+            detail::ByteReader r(section.value());
             u32 stateMode = 2u;
             u32 entryCount = 0u;
             u32 triIndexCount = 0u;
@@ -1088,13 +1133,50 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     return asset;
 }
 
+} // namespace
+
+Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& options) {
+    CYI_SCOPE("Cyprisme.Runtime.ReadMemory");
+    const auto headerRes = inspectCyprismeHeader(bytes);
+    if (!headerRes) {
+        return headerRes.status();
+    }
+    const auto& hdr = headerRes.value();
+
+    if (options.verifyContentHash) {
+        const u64 computedHash = hash64(bytes.subspan(
+            kCyprismeHeaderSize, static_cast<std::size_t>(hdr.totalFileSize - kCyprismeHeaderSize)));
+        if (computedHash != hdr.contentHash64) {
+            return Result<CyprismeAsset>::error(StatusCode::ChecksumMismatch,
+                                                "Cyprisme contentHash64 mismatch");
+        }
+    }
+    ByteSource source(bytes);
+    return readAsset(source, hdr, options);
+}
+
 Result<CyprismeAsset> readCyprismeFromFile(std::string_view filePath, const ReadOptions& options) {
     CYI_SCOPE("Cyprisme.Runtime.ReadFile");
-    auto bytesRes = loadFileBytes(filePath);
-    if (!bytesRes) {
-        return bytesRes.status();
+    // Every page: the file is read whole, which its hash needs. Otherwise, only what is asked for: a
+    // hash of the whole file would cost the reading that the options avoid, and each page has its own.
+    const bool everyPage = options.loadAllPages && !options.loadRootPageOnly && !options.loadProxiesOnly;
+    if (everyPage && options.verifyContentHash) {
+        auto bytesRes = loadFileBytes(filePath);
+        if (!bytesRes) {
+            return bytesRes.status();
+        }
+        return readCyprismeFromMemory(bytesRes.value(), options);
     }
-    return readCyprismeFromMemory(bytesRes.value(), options);
+    std::ifstream file(detail::utf8Path(filePath), std::ios::binary); // UTF-8 name: see utf8Path()
+    if (!file) {
+        return Result<CyprismeAsset>::error(StatusCode::IoError, "Failed to open file");
+    }
+    const auto head = detail::readFileHead(file);
+    if (!head) {
+        return head.status();
+    }
+    ByteSource source(file);
+    return readAsset(source, head.value(), options);
 }
 
 Result<PageBlobLayout> inspectCyprismePageBlob(ByteSpan compressedPageBytes) {

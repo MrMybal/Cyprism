@@ -76,6 +76,7 @@ several pages has one delta per page. Apply them with `applyPageMorphTargets`.
 
 `Reader.h` supports:
 - **Header-only inspection** (`inspectCyprismeHeader`).
+- **Partial file reads**: without every page, `readCyprismeFromFile` reads the header, the directory, the sections and the pages asked for, and nothing else. `contentHash64`, which covers the whole file, is not verified then; each page read is, with its own `pageHash64`.
 - **Root-page-only loading** (`ReadOptions::loadRootPageOnly = true`) + on-demand single-page disk/memory decoding (`readCyprismePageFromFile` / `readCyprismePageFromMemory`).
 - **Position-only fast path** (`ReadOptions::skipShadingAttributes = true`) skipping attribute stream decompression.
 - **Proxies-only dedicated-server mode** (`ReadOptions::loadProxiesOnly = true`) loading only `CollisionProxy` / `VisibilityProxy` / `UserChunks` without touching any render pages.

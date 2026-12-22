@@ -90,6 +90,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   `cyprisme_cli` donnait ses arguments dans la page de codes de la machine : il les donne en UTF-8. Un
   nom qui n’est pas de l’UTF-8 est un fichier introuvable (`IoError`) ; toutes les fonctions qui ouvrent
   un fichier levaient une exception.
+- **O1, lectures partielles** (`readCyprismeFromFile`) : tout le fichier était lu et son empreinte
+  calculée, même pour la seule page racine. Sans toutes les pages, seuls l’en-tête, les sections et les
+  pages demandées sont lus (page racine d’un fichier de 30 Mo : 42 ms avant, 6 ms maintenant, dans le
+  cache du système). **Changement de comportement** : l’empreinte du fichier entier ne peut alors pas
+  être vérifiée ; les pages lues le sont, avec leur propre empreinte. Lire toutes les pages la vérifie
+  comme avant.
 
 ## 0.8.1 (pas encore publiée)
 
