@@ -106,6 +106,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   partant d’une mémoire vide). `StreamPlan::loadPriorities` (nouveau) va dans
   `PageLoadRequest::priority`. **Hôtes GPU** : `neededPagePriorities`, un `uint` par page, contient les
   mêmes valeurs sous forme de bits de float.
+- **A2, tests sur le résultat visible** (`cyprisme_visible_result_regression`, nouveau) : ce qui est
+  dessiné à chaque niveau, avec toutes les pages, quelques pages ou la page racine seule, est comparé à
+  la forme d’origine : sphères de 0,2 mm à 500 m, texture en miroir, cinq matériaux (dont un de
+  quelques triangles), caméra qui tourne avec un budget de 0, 3 et 20 pages. Surface, fissures,
+  distance à la forme face à l’erreur annoncée par la librairie, coordonnées de texture, repères
+  tangents, matériaux. Échoue à 3 488 endroits sur la version 0.8.1.
 
 ## 0.8.1 (pas encore publiée)
 

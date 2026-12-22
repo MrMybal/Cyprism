@@ -93,6 +93,12 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   56 px now, 55 px from an empty memory). `StreamPlan::loadPriorities` (new) goes to
   `PageLoadRequest::priority`. **GPU hosts**: `neededPagePriorities`, one `uint` per page, holds the
   same values as float bits.
+- **A2, tests on the visible result** (`cyprisme_visible_result_regression`, new): what is drawn at every
+  level, with every page, some pages or the root page alone, is compared with the shape the mesh was
+  made from: spheres from 0.2 mm to 500 m, a mirrored texture, five materials (one of a few triangles),
+  a camera turning with a budget of 0, 3 and 20 pages. Surface, cracks, distance to the shape against
+  the error the library states, texture coordinates, tangent frames, materials. Fails in 3,488 places
+  on 0.8.1.
 
 ## 0.8.1 (not yet released)
 
