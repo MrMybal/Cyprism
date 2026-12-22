@@ -47,6 +47,19 @@ void PageStreamer::configure(const CyprismeAsset& asset, const PageStreamerConfi
     missing_.clear();
     candidates_.clear();
     failures_.clear();
+    loadingList_.clear();
+    loading_.assign(pageCount, 0u);
+    loadingSince_.assign(pageCount, 0u);
+    loadingBytes_ = 0;
+}
+
+void PageStreamer::endLoad(u32 pageIndex) noexcept {
+    if (loading_[pageIndex] == 0u) {
+        return;
+    }
+    loading_[pageIndex] = 0u;
+    loadingBytes_ -= pageSizes_[pageIndex];
+    loadingList_.erase(std::find(loadingList_.begin(), loadingList_.end(), pageIndex));
 }
 
 StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
@@ -81,9 +94,17 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
         return pi < pagePriorities.size() && pagePriorities[pi] > 0.0f ? pagePriorities[pi] : 0.0f;
     };
 
-    // Pages that failed a short while ago are not missing for now.
+    // The loads nobody has heard of for too long are given up.
+    for (std::size_t i = loadingList_.size(); i-- > 0u;) {
+        const u32 pi = loadingList_[i];
+        if (frameIndex - loadingSince_[pi] >= config_.loadTimeoutFrames) {
+            endLoad(pi);
+        }
+    }
+
+    // Pages on their way, or that failed a short while ago, are not missing for now.
     const auto waits = [&](u32 pi) {
-        return std::any_of(failures_.begin(), failures_.end(), [&](const PageFailure& f) {
+        return loading_[pi] != 0u || std::any_of(failures_.begin(), failures_.end(), [&](const PageFailure& f) {
             return f.pageIndex == pi && frameIndex < f.nextAttemptFrame;
         });
     };
@@ -167,7 +188,15 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
         candidatesBuilt = true;
     };
 
-    u64 projectedBytes = residentBytes_;
+    for (u32 pi : loadingList_) {
+        if (lastUsedFrame_[pi] < frameIndex) {
+            plan.pagesToCancel.push_back(pi);
+        }
+    }
+
+    // The pages being loaded have their place already: requests of several frames would go past the
+    // budget together.
+    u64 projectedBytes = residentBytes_ + loadingBytes_;
     u32 scheduledLoads = 0;
 
     for (u32 pi : missing_) {
@@ -210,6 +239,10 @@ StreamPlan PageStreamer::planFrame(const CyprismeAsset& asset, std::span<const u
             plan.loadPriorities.push_back(std::bit_cast<u32>(priorityOf(pi)));
             projectedBytes += neededBytes;
             ++scheduledLoads;
+            loading_[pi] = 1u;
+            loadingSince_[pi] = frameIndex;
+            loadingBytes_ += neededBytes;
+            loadingList_.push_back(pi);
         }
     }
 
@@ -221,6 +254,7 @@ void PageStreamer::markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) n
     if (pageIndex >= resident_.size()) {
         return;
     }
+    endLoad(pageIndex);
     if (resident_[pageIndex] == 0u) {
         resident_[pageIndex] = 1u;
         if (byteSize > 0u) {
@@ -233,7 +267,11 @@ void PageStreamer::markPageLoaded(u32 pageIndex, u64 byteSize, u64 frameIndex) n
 }
 
 void PageStreamer::markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex) {
-    if (pageIndex >= resident_.size() || resident_[pageIndex] != 0u) {
+    if (pageIndex >= resident_.size()) {
+        return;
+    }
+    endLoad(pageIndex);
+    if (resident_[pageIndex] != 0u) {
         return;
     }
     auto it = std::find_if(failures_.begin(), failures_.end(),
@@ -244,6 +282,12 @@ void PageStreamer::markPageFailed(u32 pageIndex, const Status& status, u64 frame
     it->nextAttemptFrame = frameIndex + (32ull << std::min(it->attempts, 7u));
     ++it->attempts;
     it->status = status;
+}
+
+void PageStreamer::markPageLoadCancelled(u32 pageIndex) noexcept {
+    if (pageIndex < loading_.size()) {
+        endLoad(pageIndex);
+    }
 }
 
 void PageStreamer::markPageEvicted(u32 pageIndex) noexcept {

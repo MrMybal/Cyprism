@@ -15,14 +15,22 @@ struct PageStreamerConfig {
     u64 budgetBytes = 64ull * 1024ull * 1024ull;
     /// Maximum new pages scheduled to load per frame.
     u32 maxLoadsPerFrame = 8u;
+    /// A planned page that is neither loaded, failed nor cancelled after this many frames is taken for
+    /// lost: its place in the budget is free again, and it is planned again if the view needs it.
+    u32 loadTimeoutFrames = 600u;
 };
 
 struct StreamPlan {
     std::vector<u32> pagesToEvict;
-    /// The largest priority first.
+    /// The largest priority first. Each page is given once: from then on it counts in the budget, until
+    /// `markPageLoaded`, `markPageFailed` or `markPageLoadCancelled` (see also `loadTimeoutFrames`).
     std::vector<u32> pagesToLoad;
     /// For each of them, its priority as an integer in the same order: `PageLoadRequest::priority`.
     std::vector<u32> loadPriorities;
+    /// Pages planned before, not loaded yet, that the view no longer needs. To make room for the others
+    /// sooner: `if (loader.cancelPending(page)) streamer.markPageLoadCancelled(page);`.
+    std::vector<u32> pagesToCancel;
+    /// With the pages being loaded, those of this plan included.
     u64 residentBytes = 0;
     u64 budgetBytes = 0;
 };
@@ -68,6 +76,8 @@ public:
     /// damaged page does not keep the disk busy, and one whose disk comes back ends up loaded.
     /// `AsyncPageLoader::applyCompletions` and `applyPlanFromMemory` call it.
     void markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex);
+    /// A planned page will not be loaded: it may be planned again at the next frame.
+    void markPageLoadCancelled(u32 pageIndex) noexcept;
 
     /// The pages whose last load failed, for the host to report. Coarser clusters are drawn in their
     /// place. A page leaves the list once loaded.
@@ -82,6 +92,11 @@ public:
     [[nodiscard]] u64 residentBytes() const noexcept {
         return residentBytes_;
     }
+    /// The pages planned and not loaded yet. With `residentBytes()`, never above the budget (but for the
+    /// pinned pages, which are always loaded).
+    [[nodiscard]] u64 loadingBytes() const noexcept {
+        return loadingBytes_;
+    }
     [[nodiscard]] u64 budgetBytes() const noexcept {
         return config_.budgetBytes;
     }
@@ -94,12 +109,20 @@ public:
                                              bool skipShadingAttributes = false);
 
 private:
+    void endLoad(u32 pageIndex) noexcept;
+
     PageStreamerConfig config_{};
     std::vector<u8> resident_;
     std::vector<u8> pinned_;
     std::vector<u64> pageSizes_;
     std::vector<u64> lastUsedFrame_;
     u64 residentBytes_ = 0;
+
+    // Pages planned and not loaded yet: list, frame of the plan by page, total size.
+    std::vector<u32> loadingList_;
+    std::vector<u8> loading_;
+    std::vector<u64> loadingSince_;
+    u64 loadingBytes_ = 0;
 
     // Per-frame scratch reused across `planFrame` calls (no per-frame O(P) scans or allocations
     // beyond the returned plan).

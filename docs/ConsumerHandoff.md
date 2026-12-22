@@ -202,7 +202,8 @@ public:
     void configure(const CyprismeAsset& asset, const PageStreamerConfig& config);
     // DagSelectionScratch::requestedPages, ::usedPages and ::pagePriorities. A used page is only evicted
     // for one whose priority is kSwapMargin times larger; never without priorities.
-    // StreamPlan::loadPriorities goes to PageLoadRequest::priority.
+    // StreamPlan::loadPriorities goes to PageLoadRequest::priority. A page is planned once: tell the
+    // streamer what became of it (loaded, failed or cancelled).
     StreamPlan planFrame(const CyprismeAsset& asset, std::span<const u32> requestedPages,
                          std::span<const u32> usedPages, u64 frameIndex,
                          std::span<const float> pagePriorities = {});
@@ -211,9 +212,12 @@ public:
     // Called by AsyncPageLoader::applyCompletions: tried again after 32 frames, then 64... up to 4096.
     void markPageFailed(u32 pageIndex, const Status& status, u64 frameIndex);
     const std::vector<PageFailure>& failedPages() const noexcept; // for the host to report
+    // For StreamPlan::pagesToCancel, once AsyncPageLoader::cancelPending(page) is true.
+    void markPageLoadCancelled(u32 pageIndex) noexcept;
     bool isPageResident(u32 pageIndex) const noexcept;
     const std::vector<u8>& residencyMask() const noexcept;
     u64 residentBytes() const noexcept;
+    u64 loadingBytes() const noexcept; // planned and not loaded yet: counts in the budget
     u64 budgetBytes() const noexcept;
     Status applyPlanFromMemory(ByteSpan fileBytes, CyprismeAsset& asset,
                                const StreamPlan& plan, u64 frameIndex,

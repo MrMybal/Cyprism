@@ -131,6 +131,13 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   normales qui ont de telles arêtes ont des faces planes et plus de sommets (cube : 24 au lieu de 8) ;
   un maillage lisse est identique au bit près. Pi redonne le résultat précédent. L’importeur glTF fait
   de même pour une partie sans normales (`GltfImportOptions::normalCreaseAngleRadians`, nouveau).
+- **B16, pages en cours de lecture** (`PageStreamer`) : seules les pages en mémoire comptaient ; les
+  demandes de plusieurs images dépassaient donc ensemble le budget avec un disque lent (684 Ko pour un
+  budget de 614). Une page prévue a maintenant sa place tout de suite (`loadingBytes()`, nouveau).
+  **Changement de comportement** : une page est dans `pagesToLoad` une fois, et non à chaque image
+  jusqu’à son arrivée ; elle compte jusqu’à `markPageLoaded`, `markPageFailed` ou
+  `markPageLoadCancelled` (nouveau), ou pendant `PageStreamerConfig::loadTimeoutFrames` (nouveau, 600).
+  `StreamPlan::pagesToCancel` (nouveau) donne les pages en route dont la vue n’a plus besoin.
 
 ## 0.8.1 (pas encore publiée)
 

@@ -781,6 +781,108 @@ void testUnreadablePageIsNotRetriedForEver() {
                    damaged.streamer.failedPages()[0].pageIndex == plan.pagesToLoad[0]);
 }
 
+// B16 (audit of 2026-12-22): the pages being read did not count, so a slow disk and a fast camera went
+// past the budget together.
+void testPagesBeingReadCountInTheBudget() {
+    const auto viewAt = [](float x) {
+        cyprisme::DagViewParams view{};
+        view.cameraLocalPos = {x, 0.0f, 300.0f};
+        view.projectionScale = 900.0f;
+        view.maxErrorPixels = 8.0f;
+        return view;
+    };
+    StreamedGrid grid;
+    cyprisme::PageStreamerConfig config{};
+    config.budgetBytes = 600u * 1024u;
+    config.maxLoadsPerFrame = 8u;
+    grid.streamer.configure(grid.asset, config);
+    const auto backend = cyprisme::MemoryPageIoBackend::create(grid.bytes);
+    CYPRISME_CHECK(backend.hasValue());
+    cyprisme::AsyncPageLoader loader;
+    loader.initialize(backend.value(), grid.asset);
+
+    cyprisme::u64 highest = 0;
+    std::size_t loads = 0;
+    std::size_t cancelled = 0;
+    const auto step = [&](const cyprisme::DagViewParams& view, bool diskWorks) {
+        grid.select(view);
+        const auto plan = grid.streamer.planFrame(grid.asset, grid.scratch.requestedPages, grid.scratch.usedPages,
+                                                  ++grid.frame, grid.scratch.pagePriorities);
+        for (const cyprisme::u32 p : plan.pagesToEvict) {
+            std::erase_if(grid.asset.pages, [p](const cyprisme::MeshletPageData& page) { return page.pageIndex == p; });
+            grid.streamer.markPageEvicted(p);
+        }
+        for (const cyprisme::u32 p : plan.pagesToCancel) {
+            if (loader.cancelPending(p)) {
+                grid.streamer.markPageLoadCancelled(p);
+                ++cancelled;
+            }
+        }
+        for (std::size_t i = 0; i < plan.pagesToLoad.size(); ++i) {
+            CYPRISME_CHECK(loader.enqueue({plan.pagesToLoad[i], plan.loadPriorities[i], false})); // each one once
+            ++loads;
+        }
+        CYPRISME_CHECK(grid.streamer.residentBytes() + grid.streamer.loadingBytes() <= config.budgetBytes);
+        while (diskWorks && loader.pumpOne()) {
+        }
+        (void)loader.applyCompletions(grid.streamer, grid.asset, grid.frame);
+        highest = std::max(highest, grid.streamer.residentBytes());
+    };
+    // Across the square, twice; the disk only answers once in 20 frames, with all it was asked for.
+    for (int i = 0; i < 400; ++i) {
+        step(viewAt(-9000.0f + 90.0f * static_cast<float>(i % 200)), i % 20 == 19);
+    }
+    std::printf("[INFO] Slow disk: %llu bytes in memory at most, budget %llu, %zu loads\n",
+                static_cast<unsigned long long>(highest), static_cast<unsigned long long>(config.budgetBytes), loads);
+    CYPRISME_CHECK(highest <= config.budgetBytes);
+    CYPRISME_CHECK(loads > 100u);
+
+    // Once the camera stops, the picture is that of a disk without delay.
+    for (int i = 0; i < 400; ++i) {
+        step(viewAt(9000.0f), i % 20 == 19);
+    }
+    grid.select(viewAt(9000.0f));
+    const float slow = grid.visibleError(viewAt(9000.0f));
+    StreamedGrid fast;
+    fast.streamer.configure(fast.asset, config);
+    for (int i = 0; i < 100; ++i) {
+        fast.select(viewAt(9000.0f));
+        const auto plan = fast.streamer.planFrame(fast.asset, fast.scratch.requestedPages, fast.scratch.usedPages,
+                                                  ++fast.frame, fast.scratch.pagePriorities);
+        CYPRISME_CHECK(fast.streamer.applyPlanFromMemory(fast.bytes, fast.asset, plan, fast.frame).isOk());
+    }
+    fast.select(viewAt(9000.0f));
+    CYPRISME_CHECK(slow <= fast.visibleError(viewAt(9000.0f)) * cyprisme::PageStreamer::kSwapMargin * 1.001f);
+    CYPRISME_CHECK(grid.streamer.loadingBytes() == 0u);
+
+    // The camera leaves before the disk has answered: what is not needed any more is given up.
+    step(viewAt(-9000.0f), false);
+    const cyprisme::u64 asked = grid.streamer.loadingBytes();
+    CYPRISME_CHECK(asked > 0u && loader.pendingCount() > 0u);
+    cancelled = 0;
+    step(viewAt(1.0e9f), false);
+    CYPRISME_CHECK(cancelled > 0u && loader.pendingCount() == 0u && grid.streamer.loadingBytes() == 0u);
+
+    // A host that loses a page: its place comes back, and the page is asked for again.
+    StreamedGrid lost;
+    config.loadTimeoutFrames = 50u;
+    lost.streamer.configure(lost.asset, config);
+    const auto planOf = [&](cyprisme::u64 frame) {
+        lost.select(viewAt(0.0f));
+        return lost.streamer.planFrame(lost.asset, lost.scratch.requestedPages, lost.scratch.usedPages, frame,
+                                       lost.scratch.pagePriorities);
+    };
+    const auto first = planOf(1u);
+    CYPRISME_CHECK(first.pagesToLoad.size() == 8u && lost.streamer.loadingBytes() > 0u);
+    for (cyprisme::u64 frame = 2; frame <= 50u; ++frame) {
+        for (const cyprisme::u32 p : planOf(frame).pagesToLoad) {
+            CYPRISME_CHECK(std::find(first.pagesToLoad.begin(), first.pagesToLoad.end(), p) == first.pagesToLoad.end());
+        }
+        CYPRISME_CHECK(lost.streamer.residentBytes() + lost.streamer.loadingBytes() <= config.budgetBytes);
+    }
+    CYPRISME_CHECK(planOf(51u).pagesToLoad == first.pagesToLoad);
+}
+
 // Without a DAG there is nothing coarser to draw, but a missing page is requested.
 void testMissingPagesWithoutDagAreRequested() {
     cyprisme::CookSettings settings{};
@@ -934,6 +1036,7 @@ int main() {
     testLargestVisibleErrorIsLoadedFirst();
     testShortBudgetGoesToTheVisibleError();
     testUnreadablePageIsNotRetriedForEver();
+    testPagesBeingReadCountInTheBudget();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "DagRegression FAILED (%d failures)\n", gFailures);

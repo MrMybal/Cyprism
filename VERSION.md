@@ -117,6 +117,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   more vertices (cube: 24 instead of 8); a smooth one is the same to the bit. Pi gives the previous
   result. The glTF importer does the same for a part without normals
   (`GltfImportOptions::normalCreaseAngleRadians`, new).
+- **B16, pages being read** (`PageStreamer`): only the pages in memory counted, so the requests of
+  several frames went past the budget together with a slow disk (684 KB for a budget of 614). A planned
+  page now has its place at once (`loadingBytes()`, new). **Behaviour change**: a page is in
+  `pagesToLoad` once, not at every frame until it is there; it counts until `markPageLoaded`,
+  `markPageFailed` or `markPageLoadCancelled` (new), or for `PageStreamerConfig::loadTimeoutFrames`
+  (new, 600). `StreamPlan::pagesToCancel` (new) lists the pages on their way that the view no longer
+  needs.
 
 ## 0.8.1 (not yet released)
 
