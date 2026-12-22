@@ -83,32 +83,26 @@ void remapMorphTargets(std::vector<MorphTargetData>& morphTargets,
     return b == 0x80000000u ? 0u : b;
 }
 
-/// Per-vertex sums of the corner tangents of `meshopt_generateTangents` (meshopt_TangentCompatible):
-/// `accumT[v]` / `accumSign[v]` add the xyz / w of every corner of `v`, in corner order.
+/// The corner tangents of `meshopt_generateTangents` (meshopt_TangentCompatible), xyz + sign. The
+/// corners of a vertex that only has triangles without UV area get a zero xyz.
 ///
 /// Parallel path, bit-identical to one call: meshoptimizer only couples corners through vertices
 /// that compare equal on position, normal and UV (`buildVertexRemap`), so triangles linked by such
 /// vertices form independent components. Components are balanced over batches; each batch runs in
 /// a local vertex space numbered in global vertex order, with its triangles in global order, so
 /// every union and float accumulation happens in the same relative order as in a single call.
-/// A vertex belongs to one batch, so batches accumulate into disjoint entries.
-void accumulateVertexTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
-                              std::vector<cyskalyr::Vec3>& accumT, std::vector<float>& accumSign) {
+/// A triangle belongs to one batch, so batches write disjoint corners.
+void generateCornerTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
+                            std::vector<cyskalyr::Vec4>& corners) {
+    constexpr unsigned int kOptions = meshopt_TangentCompatible | meshopt_TangentZeroFallback;
+    corners.assign(m.indices.size(), cyskalyr::Vec4{0.0f, 0.0f, 0.0f, 0.0f});
     const std::size_t indexCount = m.indices.size();
     const std::size_t vertexCount = m.positions.size();
     const std::size_t triCount = indexCount / 3u;
     const auto single = [&] {
-        std::vector<float> corner(indexCount * 4u, 0.0f);
-        meshopt_generateTangents(corner.data(), m.indices.data(), indexCount, &m.positions[0].x,
+        meshopt_generateTangents(&corners[0].x, m.indices.data(), indexCount, &m.positions[0].x,
                                  vertexCount, sizeof(cyskalyr::Vec3), &m.normals[0].x, sizeof(cyskalyr::Vec3),
-                                 &m.uv0[0].x, sizeof(cyskalyr::Vec2), meshopt_TangentCompatible);
-        for (std::size_t c = 0; c < indexCount; ++c) {
-            const u32 v = m.indices[c];
-            accumT[v].x += corner[c * 4u + 0u];
-            accumT[v].y += corner[c * 4u + 1u];
-            accumT[v].z += corner[c * 4u + 2u];
-            accumSign[v] += corner[c * 4u + 3u];
-        }
+                                 &m.uv0[0].x, sizeof(cyskalyr::Vec2), kOptions);
     };
     constexpr std::size_t kMinParallelTriangles = 32768u;
     if (workers <= 1u || triCount < kMinParallelTriangles) {
@@ -295,7 +289,7 @@ void accumulateVertexTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
         }
     }
 
-    // 4. Each batch: tangents in its local space, accumulated into its own vertices.
+    // 4. Each batch: tangents in its local space, written to its own corners.
     cookdetail::parallelFor(jobs, batchCount, workers, [&](std::size_t bt, u32) {
         const auto& tris = batchTris[bt];
         const auto& verts = batchVerts[bt];
@@ -313,18 +307,167 @@ void accumulateVertexTangents(const RawMesh& m, ICookJobs* jobs, u32 workers,
                 idx[i * 3u + k] = localIndex[m.indices[tris[i] * 3u + k]];
             }
         }
-        std::vector<float> out(idx.size() * 4u);
-        meshopt_generateTangents(out.data(), idx.data(), idx.size(), &pos[0].x, lv, sizeof(cyskalyr::Vec3),
-                                 &nrm[0].x, sizeof(cyskalyr::Vec3), &uv[0].x, sizeof(cyskalyr::Vec2),
-                                 meshopt_TangentCompatible);
-        for (std::size_t c = 0; c < idx.size(); ++c) {
-            const u32 v = verts[idx[c]];
-            accumT[v].x += out[c * 4u + 0u];
-            accumT[v].y += out[c * 4u + 1u];
-            accumT[v].z += out[c * 4u + 2u];
-            accumSign[v] += out[c * 4u + 3u];
+        std::vector<cyskalyr::Vec4> out(idx.size());
+        meshopt_generateTangents(&out[0].x, idx.data(), idx.size(), &pos[0].x, lv, sizeof(cyskalyr::Vec3),
+                                 &nrm[0].x, sizeof(cyskalyr::Vec3), &uv[0].x, sizeof(cyskalyr::Vec2), kOptions);
+        for (std::size_t i = 0; i < tris.size(); ++i) {
+            for (u32 k = 0; k < 3u; ++k) {
+                corners[tris[i] * 3u + k] = out[i * 3u + k];
+            }
         }
     });
+}
+
+/// Appends a copy of vertex `sources[i]` for every `i`: every stream, and the morph deltas.
+void duplicateVertices(RawMesh& m, const std::vector<u32>& sources) {
+    if (sources.empty()) {
+        return;
+    }
+    const std::size_t first = m.positions.size();
+    const auto extend = [&](auto& stream) {
+        if (stream.empty()) {
+            return;
+        }
+        stream.reserve(first + sources.size());
+        for (const u32 v : sources) {
+            const auto value = stream[v];
+            stream.push_back(value);
+        }
+    };
+    extend(m.positions);
+    extend(m.normals);
+    extend(m.tangents);
+    extend(m.uv0);
+    extend(m.uv1);
+    extend(m.colors);
+    extend(m.skinBoneIndices);
+    extend(m.skinBoneWeights);
+
+    std::vector<u32> deltaOf;
+    for (auto& morph : m.morphTargets) {
+        deltaOf.assign(first, kInvalidId);
+        for (std::size_t d = morph.deltas.size(); d-- > 0u;) {
+            if (morph.deltas[d].vertexIndex < first) {
+                deltaOf[morph.deltas[d].vertexIndex] = static_cast<u32>(d); // the first of a vertex
+            }
+        }
+        for (std::size_t i = 0; i < sources.size(); ++i) {
+            if (const u32 d = deltaOf[sources[i]]; d != kInvalidId) {
+                MorphTargetDelta delta = morph.deltas[d];
+                delta.vertexIndex = static_cast<u32>(first + i);
+                morph.deltas.push_back(delta);
+            }
+        }
+    }
+}
+
+/// Generates `m.tangents` from the corner tangents. The corners of a vertex that agree share its
+/// tangent (their sum); when they do not (UV mapping of the other sign, or tangent on the other
+/// side: a mirrored seam), the vertex is duplicated, one copy for each tangent.
+/// The corners are taken in index order: same result for any number of workers.
+void generateVertexTangents(RawMesh& m, ICookJobs* jobs, u32 workers) {
+    std::vector<cyskalyr::Vec4> corners;
+    generateCornerTangents(m, jobs, workers, corners);
+
+    // Corners of each vertex, ascending.
+    const std::size_t inputVertices = m.positions.size();
+    std::vector<u32> cornerStart(inputVertices + 1u, 0u);
+    for (const u32 v : m.indices) {
+        ++cornerStart[v + 1u];
+    }
+    for (std::size_t v = 0; v < inputVertices; ++v) {
+        cornerStart[v + 1u] += cornerStart[v];
+    }
+    std::vector<u32> cornerList(m.indices.size());
+    {
+        std::vector<u32> cursor(cornerStart.begin(), cornerStart.end() - 1);
+        for (u32 c = 0; c < static_cast<u32>(m.indices.size()); ++c) {
+            cornerList[cursor[m.indices[c]]++] = c;
+        }
+    }
+
+    // The tangents of a vertex: the first in `tangents`, the others in the list of its chunk.
+    struct Side {
+        sk::Vec3 sum{0.0f, 0.0f, 0.0f};
+        float sign = 1.0f;
+    };
+    struct Extra {
+        u32 vertex = 0;
+        Side side{};
+        std::vector<u32> corners;
+    };
+    const auto finalize = [&m](std::size_t v, const Side& side) {
+        const sk::Vec3 n = m.normals[v];
+        // Gram-Schmidt orthogonalize against normal
+        const sk::Vec3 tOrtho = side.sum - n * sk::dot(n, side.sum);
+        const sk::Vec3 helper = (sk::abs(n.x) < 0.9f) ? sk::Vec3{1.0f, 0.0f, 0.0f}
+                                                      : sk::Vec3{0.0f, 1.0f, 0.0f};
+        const sk::Vec3 fallback = sk::normalizeOr(sk::cross(n, helper), sk::Vec3{1.0f, 0.0f, 0.0f},
+                                                  kMinDirectionLength);
+        const cyskalyr::Vec3 tUnit = sk::normalizeOr(tOrtho, fallback, kMinDirectionLength);
+        return cyskalyr::Vec4{tUnit.x, tUnit.y, tUnit.z, side.sign};
+    };
+    m.tangents.resize(inputVertices);
+    constexpr std::size_t kChunk = 16384u;
+    const std::size_t chunks = (inputVertices + kChunk - 1u) / kChunk;
+    std::vector<std::vector<Extra>> extras(chunks);
+    cookdetail::parallelFor(jobs, chunks, workers, [&](std::size_t chunk, u32) {
+        const std::size_t vEnd = std::min(inputVertices, (chunk + 1u) * kChunk);
+        for (std::size_t v = chunk * kChunk; v < vEnd; ++v) {
+            Side main{};
+            bool hasMain = false;
+            const std::size_t firstExtra = extras[chunk].size();
+            for (u32 i = cornerStart[v]; i < cornerStart[v + 1u]; ++i) {
+                const u32 c = cornerList[i];
+                const sk::Vec3 t{corners[c].x, corners[c].y, corners[c].z};
+                const float sign = corners[c].w < 0.0f ? -1.0f : 1.0f;
+                if (sk::lengthSquared(t) == 0.0f) {
+                    continue; // no UV area around this corner: it follows the others
+                }
+                if (!hasMain) {
+                    main = {t, sign};
+                    hasMain = true;
+                    continue;
+                }
+                const auto agrees = [&](const Side& side) {
+                    return side.sign == sign && sk::dot(side.sum, t) >= 0.0f;
+                };
+                if (agrees(main)) {
+                    main.sum = main.sum + t;
+                    continue;
+                }
+                auto it = std::find_if(extras[chunk].begin() + static_cast<std::ptrdiff_t>(firstExtra),
+                                       extras[chunk].end(), [&](const Extra& e) { return agrees(e.side); });
+                if (it == extras[chunk].end()) {
+                    extras[chunk].push_back({static_cast<u32>(v), {t, sign}, {c}});
+                } else {
+                    it->side.sum = it->side.sum + t;
+                    it->corners.push_back(c);
+                }
+            }
+            if (!hasMain) { // no UV area at all: any direction, the same everywhere
+                main = {sk::Vec3{cornerStart[v + 1u] > cornerStart[v] ? 1.0f : 0.0f, 0.0f, 0.0f},
+                        cornerStart[v + 1u] > cornerStart[v] ? -1.0f : 1.0f};
+            }
+            m.tangents[v] = finalize(v, main);
+        }
+    });
+
+    std::vector<u32> sources;
+    std::vector<cyskalyr::Vec4> sourceTangents;
+    for (const auto& list : extras) {
+        for (const Extra& e : list) {
+            const u32 copy = static_cast<u32>(inputVertices + sources.size());
+            sources.push_back(e.vertex);
+            sourceTangents.push_back(finalize(e.vertex, e.side));
+            for (const u32 c : e.corners) {
+                m.indices[c] = copy;
+            }
+        }
+    }
+    duplicateVertices(m, sources);
+    std::copy(sourceTangents.begin(), sourceTangents.end(),
+              m.tangents.begin() + static_cast<std::ptrdiff_t>(inputVertices));
 }
 
 } // namespace
@@ -501,32 +644,11 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
         }
     }
 
-    // Generate MikkTSpace-compatible tangents if missing and UV0 + normals are present
+    // Generate MikkTSpace-compatible tangents if missing and UV0 + normals are present (this adds a
+    // vertex on each mirrored UV seam)
     if (work.tangents.empty() && settings.generateMissingTangents && !work.normals.empty() &&
         !work.uv0.empty()) {
-        std::vector<cyskalyr::Vec3> accumT(work.positions.size(), cyskalyr::Vec3{0.0f, 0.0f, 0.0f});
-        std::vector<float> accumSign(work.positions.size(), 0.0f);
-        accumulateVertexTangents(work, cookPool.jobs(), cookPool.workers(), accumT, accumSign);
-        work.tangents.resize(work.positions.size());
-        constexpr std::size_t kFinalizeChunk = 16384u;
-        const std::size_t finalizeChunks = (work.positions.size() + kFinalizeChunk - 1u) / kFinalizeChunk;
-        cookdetail::parallelFor(cookPool.jobs(), finalizeChunks, cookPool.workers(),
-                                [&](std::size_t chunk, u32) {
-        const std::size_t vEnd = std::min(work.positions.size(), (chunk + 1u) * kFinalizeChunk);
-        for (std::size_t v = chunk * kFinalizeChunk; v < vEnd; ++v) {
-            const sk::Vec3 n = work.normals[v];
-            const sk::Vec3 t = accumT[v];
-            // Gram-Schmidt orthogonalize against normal
-            const sk::Vec3 tOrtho = t - n * sk::dot(n, t);
-            const sk::Vec3 helper = (sk::abs(n.x) < 0.9f) ? sk::Vec3{1.0f, 0.0f, 0.0f}
-                                                          : sk::Vec3{0.0f, 1.0f, 0.0f};
-            const sk::Vec3 fallback = sk::normalizeOr(sk::cross(n, helper), sk::Vec3{1.0f, 0.0f, 0.0f},
-                                                      kMinDirectionLength);
-            const cyskalyr::Vec3 tUnit = sk::normalizeOr(tOrtho, fallback, kMinDirectionLength);
-            const float sign = (accumSign[v] < 0.0f) ? -1.0f : 1.0f;
-            work.tangents[v] = {tUnit.x, tUnit.y, tUnit.z, sign};
-        }
-        });
+        generateVertexTangents(work, cookPool.jobs(), cookPool.workers());
         stats.generatedTangents = true;
     }
 

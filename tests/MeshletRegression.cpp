@@ -141,6 +141,102 @@ void testSmallTrianglesAreKept() {
     CYPRISME_CHECK(!cyprisme::cleanMesh(cyprisme::testutil::makeUvSphere(48, 96, 0.5f), coarse).hasValue());
 }
 
+/// Direction in which `u` grows over a triangle, and the sign of its UV mapping.
+cyskalyr::Vec4 faceTangent(const cyprisme::RawMesh& m, std::size_t tri) {
+    const cyprisme::u32 a = m.indices[tri * 3u], b = m.indices[tri * 3u + 1u], c = m.indices[tri * 3u + 2u];
+    const cyskalyr::Vec3 p1 = m.positions[b] - m.positions[a];
+    const cyskalyr::Vec3 p2 = m.positions[c] - m.positions[a];
+    const cyskalyr::Vec2 t1{m.uv0[b].x - m.uv0[a].x, m.uv0[b].y - m.uv0[a].y};
+    const cyskalyr::Vec2 t2{m.uv0[c].x - m.uv0[a].x, m.uv0[c].y - m.uv0[a].y};
+    const float det = t1.x * t2.y - t1.y * t2.x;
+    const cyskalyr::Vec3 t = cyskalyr::normalize((p1 * t2.y - p2 * t1.y) * (det < 0.0f ? -1.0f : 1.0f));
+    return {t.x, t.y, t.z, det < 0.0f ? -1.0f : 1.0f};
+}
+
+/// Corners whose vertex has a tangent that disagrees with their triangle's (sign or direction).
+std::size_t wrongTangentCorners(const cyprisme::RawMesh& m) {
+    std::size_t wrong = 0;
+    for (std::size_t c = 0; c < m.indices.size(); ++c) {
+        const cyskalyr::Vec4 face = faceTangent(m, c / 3u);
+        const cyskalyr::Vec4 t = m.tangents[m.indices[c]];
+        wrong += t.w != face.w || t.x * face.x + t.y * face.y + t.z * face.z < 0.5f ? 1u : 0u;
+    }
+    return wrong;
+}
+
+// B5 (audit of 2026-12-22): the tangents of the corners were summed per vertex, and a vertex on a
+// mirrored UV seam kept one of the two sides'. It takes two vertices.
+void testMirroredUvSeamTangents() {
+    // A strip of quads along X, `u` going up to the seam at x = 0 then down again: the symmetry of a
+    // face or of an armour. Indexed: the vertices of the seam are shared.
+    for (const cyprisme::u32 cells : {1u, 40u}) {
+        cyprisme::RawMesh mesh{};
+        const cyprisme::u32 columns = 2u * cells + 1u;
+        for (cyprisme::u32 y = 0; y <= cells; ++y) {
+            for (cyprisme::u32 x = 0; x < columns; ++x) {
+                const float px = static_cast<float>(x) - static_cast<float>(cells);
+                mesh.positions.push_back({px * 100.0f, static_cast<float>(y) * 100.0f, 0.0f});
+                mesh.uv0.push_back({1.0f - std::fabs(px) / static_cast<float>(cells),
+                                    static_cast<float>(y) / static_cast<float>(cells)});
+                mesh.uv1.push_back({static_cast<float>(x), static_cast<float>(y)});
+            }
+        }
+        for (cyprisme::u32 y = 0; y < cells; ++y) {
+            for (cyprisme::u32 x = 0; x + 1u < columns; ++x) {
+                const cyprisme::u32 a = y * columns + x, b = a + 1u, c = a + columns, d = c + 1u;
+                mesh.indices.insert(mesh.indices.end(), {a, b, d, a, d, c});
+            }
+        }
+        const std::size_t inputVertices = mesh.positions.size();
+        const auto cleaned = cyprisme::cleanMesh(mesh);
+        CYPRISME_CHECK(cleaned.hasValue());
+        if (!cleaned) {
+            continue;
+        }
+        const auto& m = cleaned.value().mesh;
+        CYPRISME_CHECK(m.positions.size() == inputVertices + cells + 1u); // the seam, twice
+        CYPRISME_CHECK(m.uv0.size() == m.positions.size() && m.uv1.size() == m.positions.size() &&
+                       m.normals.size() == m.positions.size() && m.tangents.size() == m.positions.size());
+        CYPRISME_CHECK(wrongTangentCorners(m) == 0u);
+
+        // A morph target moves both copies of a vertex.
+        cyprisme::MorphTargetData morph{};
+        morph.name = "lift";
+        for (cyprisme::u32 v = 0; v < inputVertices; ++v) {
+            morph.deltas.push_back({v, {0.0f, 0.0f, 10.0f + mesh.positions[v].y}, {0.0f, 0.0f, 0.0f}});
+        }
+        mesh.morphTargets.push_back(morph);
+        const auto morphed = cyprisme::cleanMesh(mesh);
+        CYPRISME_CHECK(morphed.hasValue());
+        if (!morphed) {
+            continue;
+        }
+        const auto& mm = morphed.value().mesh;
+        CYPRISME_CHECK(wrongTangentCorners(mm) == 0u);
+        CYPRISME_CHECK(mm.morphTargets.size() == 1u);
+        CYPRISME_CHECK(mm.morphTargets[0].deltas.size() == mm.positions.size());
+        for (std::size_t i = 0; i < mm.morphTargets[0].deltas.size(); ++i) {
+            const auto& d = mm.morphTargets[0].deltas[i];
+            CYPRISME_CHECK(d.vertexIndex == i);
+            CYPRISME_CHECK(d.positionDelta.z == 10.0f + mm.positions[d.vertexIndex].y);
+        }
+    }
+
+    // No mirror, no split; a triangle without UV area at a vertex does not split it either.
+    auto grid = cyprisme::testutil::makeGrid(16, 16);
+    const auto plain = cyprisme::cleanMesh(grid);
+    CYPRISME_CHECK(plain && plain.value().mesh.positions.size() == grid.positions.size());
+    const auto corner = static_cast<cyprisme::u32>(grid.positions.size());
+    grid.positions.push_back(grid.positions[0] + cyskalyr::Vec3{-10.0f, 0.0f, 0.0f});
+    grid.positions.push_back(grid.positions[0] + cyskalyr::Vec3{0.0f, -10.0f, 0.0f});
+    grid.uv0.push_back(grid.uv0[0]);
+    grid.uv0.push_back(grid.uv0[0]);
+    grid.indices.insert(grid.indices.end(), {0u, corner, corner + 1u});
+    grid.submeshes.clear();
+    const auto touching = cyprisme::cleanMesh(grid);
+    CYPRISME_CHECK(touching && touching.value().mesh.positions.size() == grid.positions.size());
+}
+
 void testCookSerializeReadRoundTripAndDeterminism() {
     auto torus = cyprisme::testutil::makeTorus(32, 16, 300.0f, 80.0f);
     // Attach an opaque custom UserChunk (e.g. Cyphys metadata)
@@ -371,6 +467,7 @@ int main() {
     testTestMeshesFaceOutward();
     testCleanerHandlesBadGeometry();
     testSmallTrianglesAreKept();
+    testMirroredUvSeamTangents();
     testCookSerializeReadRoundTripAndDeterminism();
     testAllPositionQuantizationModes();
     testReaderRefusesHostileCounts();

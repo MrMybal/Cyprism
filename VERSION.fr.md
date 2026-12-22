@@ -37,6 +37,12 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   comptait tous ceux de leurs pages) et le filtre de niveau du GLB de débogage garde des clusters,
   pas des pages entières. **Les résultats changent** ; les micromaps cuites dans l’ordre du BLAS pour
   un niveau au-dessus de 0 (`buildOpacityMicromapsForBlas`) sont à recuire.
+- **B5, tangentes sur les coutures d’UV en miroir** (`cleanMesh`) : les tangentes générées des coins
+  étaient additionnées par sommet ; un sommet de couture en miroir ne gardait donc la tangente et le
+  signe que d’un seul côté (une ligne dans l’éclairage d’un visage ou d’une armure symétrique). Ce
+  sommet est maintenant dédoublé, une copie par côté, avec tous ses flux et ses déplacements de
+  morphing. **Les résultats changent** pour les maillages cuits sans tangentes fournies et aux UV en
+  miroir (quelques sommets de plus) : à recuire. Les autres gardent les mêmes octets.
 
 ## 0.8.1 (pas encore publiée)
 
