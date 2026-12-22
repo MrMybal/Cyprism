@@ -236,11 +236,41 @@ struct EncodedPage {
     return out;
 }
 
+/// The page table is made again from the pages, and the sections from what the asset holds: an asset read
+/// in part would lose the rest of its file.
+[[nodiscard]] Status checkIsWhole(const CyprismeAsset& asset) {
+    if (asset.hasSkippedSections) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "The asset was read without some sections of its file (ReadOptions): writing it would "
+                             "lose them. Read it whole, or clear hasSkippedSections to drop them");
+    }
+    std::vector<const MeshletPageData*> resident;
+    buildResidentPageLookup(asset, resident);
+    const auto isMissing = [&](const StreamingPageDesc& desc) {
+        return (desc.pageIndex < resident.size() ? resident[desc.pageIndex]
+                                                 : asset.findResidentPage(desc.pageIndex)) == nullptr;
+    };
+    if (std::any_of(asset.pageTable.begin(), asset.pageTable.end(), isMissing)) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "Some pages of the asset are not loaded: writing it would lose them. Load every page, "
+                             "or clear pageTable to drop them");
+    }
+    if (std::any_of(asset.pages.begin(), asset.pages.end(),
+                    [](const MeshletPageData& page) { return page.skippedAttributes; })) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "Some pages were read without their shading attributes: writing the asset would lose them");
+    }
+    return Status::ok();
+}
+
 } // namespace
 
 Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                               const WriteOptions& options) {
     CYI_SCOPE("Cyprisme.Cook.WriteMemory");
+    if (Status st = checkIsWhole(asset); !st) {
+        return st;
+    }
     std::vector<EncodedSection> sections;
     std::vector<EncodedPage> encodedPages;
     std::vector<std::vector<u8>> blobPieces;

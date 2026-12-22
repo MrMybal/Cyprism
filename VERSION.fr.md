@@ -76,6 +76,14 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   étaient `IoError`). Une table de pages qui pointe hors des pages est refusée au chargement de
   l’objet, quelles que soient les pages demandées : le chargeur asynchrone allouait jusqu’à 4 Go pour
   une telle page.
+- **B11, enregistrement d’un objet lu en partie** (`writeCyprismeToMemory`, `writeCyprismeToFile`) : la
+  table des pages était refaite à partir des pages en mémoire ; un objet ouvert avec
+  `loadRootPageOnly` puis enregistré perdait donc toutes ses autres pages ; de même pour son squelette,
+  ses morphs, ses données de lancer de rayons, ses données utilisateur ou ses attributs d’ombrage quand
+  `ReadOptions` les laissait de côté. L’écriture est maintenant refusée (`InvalidArgument`) et le fichier
+  n’est pas touché. **Nouveaux champs publics** : `CyprismeAsset::hasSkippedSections` (à remettre à faux
+  pour abandonner volontairement ces sections) et `MeshletPageData::skippedAttributes`, remplis par le
+  lecteur.
 
 ## 0.8.1 (pas encore publiée)
 

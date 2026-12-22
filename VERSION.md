@@ -68,6 +68,12 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   (`CorruptData`, `UnsupportedVersion`; some were `IoError`). A page table that points outside the
   pages is refused when the asset is loaded, whichever pages are asked for: the asynchronous loader
   allocated up to 4 GB for such a page.
+- **B11, saving an asset read in part** (`writeCyprismeToMemory`, `writeCyprismeToFile`): the page table
+  was made again from the pages in memory, so an asset opened with `loadRootPageOnly` and saved lost all
+  its other pages; the same for its skeleton, morph targets, ray tracing data, user chunks or shading
+  attributes when `ReadOptions` left them out. The write is now refused (`InvalidArgument`) and the file
+  is not touched. **New public fields**: `CyprismeAsset::hasSkippedSections` (clear it to drop these
+  sections on purpose) and `MeshletPageData::skippedAttributes`, set by the reader.
 
 ## 0.8.1 (not yet released)
 

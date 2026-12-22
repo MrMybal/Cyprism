@@ -123,6 +123,33 @@ inline constexpr std::size_t kDirectoryEntrySize = 24;
     return Status::ok();
 }
 
+/// Whether `options` ask for the sections of this type. The pages are a matter of their own (always true).
+[[nodiscard]] constexpr bool isSectionRead(SectionType type, const ReadOptions& options) noexcept {
+    switch (type) {
+    case SectionType::MeshHeader:
+    case SectionType::MaterialsAndSurfaceFlags:
+    case SectionType::StreamingPageTable:
+    case SectionType::StreamingPagesBlob:
+    case SectionType::CollisionProxy:
+    case SectionType::VisibilityProxy:
+        return true;
+    case SectionType::DagHierarchy:
+    case SectionType::DagTraversal:
+        return !options.loadProxiesOnly;
+    case SectionType::SkeletalData:
+        return !options.loadProxiesOnly && options.loadSkeletal;
+    case SectionType::MorphTargets:
+    case SectionType::MorphTargetPageRanges:
+        return !options.loadProxiesOnly && options.loadMorphTargets;
+    case SectionType::RtMetadata:
+    case SectionType::OpacityMicromaps:
+        return !options.loadProxiesOnly && options.loadRtMetadata;
+    case SectionType::UserChunks:
+        return options.loadUserChunks;
+    }
+    return false; // of a later 2.x format
+}
+
 [[nodiscard]] const SectionDirectoryEntry* findSection(
     const std::vector<SectionDirectoryEntry>& sections, SectionType type) noexcept {
     for (const auto& s : sections) {
@@ -453,6 +480,7 @@ template <typename T>
     page.hasAttributes = L.hasAttributes && !skipShadingAttributes;
     page.hasExtraAttributes = L.hasExtraAttributes && !skipShadingAttributes;
     page.hasSkinning = L.hasSkinning;
+    page.skippedAttributes = skipShadingAttributes && (L.hasAttributes || L.hasExtraAttributes);
 
     PageDecodeTargets targets{};
     page.meshlets.resize(L.meshletCount);
@@ -656,6 +684,10 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     asset.meshFlags = hdr.meshFlags;
     asset.contentHash64 = hdr.contentHash64;
 
+    for (const auto& s : hdr.sections) {
+        asset.hasSkippedSections = asset.hasSkippedSections || !isSectionRead(s.type, options);
+    }
+
     // 1. MeshHeader (required)
     const auto* meshHdrSec = findSection(hdr.sections, SectionType::MeshHeader);
     if (!meshHdrSec) {
@@ -754,7 +786,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 4. DagHierarchy (skipped if loadProxiesOnly)
-    if (!options.loadProxiesOnly) {
+    if (isSectionRead(SectionType::DagHierarchy, options)) {
         if (const auto* dagSec = findSection(hdr.sections, SectionType::DagHierarchy)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(dagSec->offset),
                                                static_cast<std::size_t>(dagSec->size)));
@@ -821,7 +853,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 6. SkeletalData
-    if (!options.loadProxiesOnly && options.loadSkeletal) {
+    if (isSectionRead(SectionType::SkeletalData, options)) {
         if (const auto* skelSec = findSection(hdr.sections, SectionType::SkeletalData)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(skelSec->offset),
                                                static_cast<std::size_t>(skelSec->size)));
@@ -871,7 +903,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 7. MorphTargets
-    if (!options.loadProxiesOnly && options.loadMorphTargets) {
+    if (isSectionRead(SectionType::MorphTargets, options)) {
         if (const auto* morphSec = findSection(hdr.sections, SectionType::MorphTargets)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(morphSec->offset),
                                                static_cast<std::size_t>(morphSec->size)));
@@ -918,7 +950,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 8. RtMetadata
-    if (!options.loadProxiesOnly && options.loadRtMetadata) {
+    if (isSectionRead(SectionType::RtMetadata, options)) {
         if (const auto* rtSec = findSection(hdr.sections, SectionType::RtMetadata)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(rtSec->offset),
                                                static_cast<std::size_t>(rtSec->size)));
@@ -969,7 +1001,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 11. UserChunks
-    if (options.loadUserChunks) {
+    if (isSectionRead(SectionType::UserChunks, options)) {
         if (const auto* userSec = findSection(hdr.sections, SectionType::UserChunks)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(userSec->offset),
                                                static_cast<std::size_t>(userSec->size)));
@@ -996,7 +1028,7 @@ Result<CyprismeAsset> readCyprismeFromMemory(ByteSpan bytes, const ReadOptions& 
     }
 
     // 12. OpacityMicromaps (optional)
-    if (!options.loadProxiesOnly && options.loadRtMetadata) {
+    if (isSectionRead(SectionType::OpacityMicromaps, options)) {
         if (const auto* ommSec = findSection(hdr.sections, SectionType::OpacityMicromaps)) {
             detail::ByteReader r(bytes.subspan(static_cast<std::size_t>(ommSec->offset),
                                                static_cast<std::size_t>(ommSec->size)));

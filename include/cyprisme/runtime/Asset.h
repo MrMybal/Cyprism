@@ -74,6 +74,8 @@ struct MeshletPageData {
     bool hasAttributes = false;
     bool hasExtraAttributes = false;
     bool hasSkinning = false;
+    /// The file has shading attributes for this page, and they were left out (`skipShadingAttributes`).
+    bool skippedAttributes = false;
 
     std::vector<gpu::GpuMeshlet> meshlets;
     std::vector<u32> meshletVertices;
@@ -251,6 +253,11 @@ struct CyprismeAsset {
     ProxyMeshData collisionProxy;
     ProxyMeshData visibilityProxy;
     std::vector<UserChunk> userChunks;
+
+    /// Set by the reader when `ReadOptions` left out a section of the file (pages are not counted: see
+    /// `pageTable` and `pages`). The writer refuses such an asset, whose file would lose the section; clear
+    /// it to drop the section on purpose.
+    bool hasSkippedSections = false;
 
     [[nodiscard]] cyskalyr::Vec3 decodePosition(const MeshletPageData& page, u32 vertexIndex) const noexcept;
     /// Batch version of `decodePosition` for vertices [0, out.size()) of `page` (bit-identical

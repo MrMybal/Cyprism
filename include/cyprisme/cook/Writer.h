@@ -21,11 +21,13 @@ struct WriteOptions {
     ICookJobs* jobs = nullptr;
 };
 
-/// Deterministically serializes a `CyprismeAsset` into the binary `.cyprisme` v1 format.
+/// Deterministically serializes a `CyprismeAsset` into the binary `.cyprisme` format.
+/// The asset must be whole: `InvalidArgument` when it was read in part (`ReadOptions`) and what is
+/// missing would be lost (pages of its table, skipped sections, skipped shading attributes).
 [[nodiscard]] Result<std::vector<u8>> writeCyprismeToMemory(const CyprismeAsset& asset,
                                                             const WriteOptions& options = {});
 
-/// Deterministically writes a `CyprismeAsset` to a `.cyprisme` file on disk.
+/// Deterministically writes a `CyprismeAsset` to a `.cyprisme` file on disk (see `writeCyprismeToMemory`).
 [[nodiscard]] Status writeCyprismeToFile(const CyprismeAsset& asset, std::string_view filePath,
                                          const WriteOptions& options = {});
 

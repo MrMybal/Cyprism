@@ -2,6 +2,7 @@
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/BatchCooker.h"
 #include "cyprisme/cook/MeshCleaner.h"
+#include "cyprisme/cook/OmmBuilder.h"
 #include "cyprisme/cook/Writer.h"
 
 #include <atomic>
@@ -529,6 +530,86 @@ void testDamagedFilesAreRefused() {
     std::filesystem::remove(name, ec);
 }
 
+// B11 (audit of 2026-12-22): the writer made the page table again from the pages in memory. An asset opened
+// in part, then saved, lost the rest of its file without a word: 54 pages became 1.
+void testPartialAssetIsNotWritten() {
+    auto mesh = cyprisme::testutil::makeTorus(48, 24, 300.0f, 80.0f);
+    mesh.materials[0].flags = cyprisme::SurfaceFlags::AlphaTested;
+    mesh.skeleton.push_back({"root"});
+    mesh.skinBoneIndices.assign(mesh.positions.size(), {0, 0, 0, 0});
+    mesh.skinBoneWeights.assign(mesh.positions.size(), {1.0f, 0.0f, 0.0f, 0.0f});
+    mesh.morphTargets.push_back({"open", 0.0f, {{3u, {0.0f, 0.0f, 5.0f}, {}}}, {}});
+    mesh.userChunks.push_back({0x41424344u, {1u, 2u, 3u}});
+    const std::vector<cyprisme::u8> alpha(16u * 16u, 200u);
+    const cyprisme::AlphaTextureView textures[1] = {{alpha.data(), 16u, 16u, 1u, 16u}};
+    cyprisme::CookSettings settings{};
+    settings.buildClusterDag = true;
+    settings.targetPageSizeBytes = 10u * 1024u;
+    auto cooked = cyprisme::cookMesh(mesh, settings);
+    CYPRISME_CHECK(cooked.hasValue());
+    if (!cooked) return;
+    auto omm = cyprisme::buildOpacityMicromapsForBlas(cooked.value().asset, 0u, textures);
+    CYPRISME_CHECK(omm.hasValue());
+    if (!omm) return;
+    cooked.value().asset.ommData = omm.takeValue();
+    const auto written = cyprisme::writeCyprismeToMemory(cooked.value().asset);
+    CYPRISME_CHECK(written.hasValue());
+    if (!written) return;
+    const auto& bytes = written.value();
+
+    // Whole: the same bytes.
+    const auto whole = cyprisme::readCyprismeFromMemory(bytes);
+    CYPRISME_CHECK(whole.hasValue() && whole.value().pages.size() >= 3u);
+    const auto again = cyprisme::writeCyprismeToMemory(whole.value());
+    CYPRISME_CHECK(again.hasValue() && again.value() == bytes);
+
+    const auto refuses = [&](auto&& change, const char* what) {
+        cyprisme::ReadOptions options{};
+        change(options);
+        const auto part = cyprisme::readCyprismeFromMemory(bytes, options);
+        const bool refused = part.hasValue() && cyprisme::writeCyprismeToMemory(part.value()).code() ==
+                                                    cyprisme::StatusCode::InvalidArgument;
+        if (!refused) {
+            std::fprintf(stderr, "written without %s\n", what);
+        }
+        return refused;
+    };
+    using Options = cyprisme::ReadOptions;
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadAllPages = false; o.loadRootPageOnly = true; }, "its other pages"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadAllPages = false; }, "any page"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadProxiesOnly = true; }, "anything but its proxies"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadSkeletal = false; }, "its skeleton"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadMorphTargets = false; }, "its morph targets"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadRtMetadata = false; }, "its ray tracing data"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.loadUserChunks = false; }, "its user chunks"));
+    CYPRISME_CHECK(refuses([](Options& o) { o.skipShadingAttributes = true; }, "its normals"));
+
+    // The file it was read from is not touched by a refused save.
+    const std::string name = writeTemporaryFile("cyprisme_partial.cyprisme", bytes);
+    Options rootOnly{};
+    rootOnly.loadAllPages = false;
+    rootOnly.loadRootPageOnly = true;
+    auto part = cyprisme::readCyprismeFromFile(name, rootOnly);
+    CYPRISME_CHECK(part.hasValue());
+    CYPRISME_CHECK(!cyprisme::writeCyprismeToFile(part.value(), name));
+    CYPRISME_CHECK(std::filesystem::file_size(name) == bytes.size());
+    std::error_code ec;
+    std::filesystem::remove(name, ec);
+
+    // Once every page is there, it is whole again.
+    auto& asset = part.value();
+    for (const auto& desc : asset.pageTable) {
+        if (asset.findResidentPage(desc.pageIndex) == nullptr) {
+            CYPRISME_CHECK(!cyprisme::writeCyprismeToMemory(asset));
+            auto page = cyprisme::readCyprismePageFromMemory(bytes, asset, desc.pageIndex);
+            CYPRISME_CHECK(page.hasValue());
+            if (page) asset.pages.push_back(page.takeValue());
+        }
+    }
+    const auto completed = cyprisme::writeCyprismeToMemory(asset);
+    CYPRISME_CHECK(completed.hasValue() && completed.value() == bytes);
+}
+
 int main() {
     testParallelTangentsAreBitIdentical();
     testMappedFilePageIoBackend();
@@ -536,6 +617,7 @@ int main() {
     testZeroCopyPageDecodeAndStreaming();
     testFileNamesAreUtf8();
     testDamagedFilesAreRefused();
+    testPartialAssetIsNotWritten();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "V03FeaturesRegression FAILED (%d failures)\n", gFailures);
