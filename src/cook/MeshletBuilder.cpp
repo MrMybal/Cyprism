@@ -428,6 +428,31 @@ Result<MeshletPageData> packClustersIntoPage(
             sw.weights23 = packU16Pair(qw[2], qw[3]);
             page.skinWeights[l] = sw;
         }
+        // The bones after the fourth, for a page one of whose vertices has some.
+        bool more = false;
+        for (u32 l = 0; l < page.vertexCount && !sourceMesh.skinBoneWeightsMore.empty() && !more; ++l) {
+            for (const float w : sourceMesh.skinBoneWeightsMore[localToGlobal[l]]) {
+                more |= w > 0.0f;
+            }
+        }
+        if (more) {
+            page.skinWeightsMore.resize(page.vertexCount);
+            for (u32 l = 0; l < page.vertexCount; ++l) {
+                const u32 g = localToGlobal[l];
+                const auto& w = sourceMesh.skinBoneWeights[g];
+                const auto& wm = sourceMesh.skinBoneWeightsMore[g];
+                const auto& bm = sourceMesh.skinBoneIndicesMore[g];
+                const auto q = quantizeSkinWeights16(
+                    std::array<float, 8>{w[0], w[1], w[2], w[3], wm[0], wm[1], wm[2], wm[3]});
+                page.skinWeights[l].weights01 = packU16Pair(q[0], q[1]);
+                page.skinWeights[l].weights23 = packU16Pair(q[2], q[3]);
+                gpu::GpuSkinWeights& sw = page.skinWeightsMore[l];
+                sw.boneIndices01 = packU16Pair(bm[0], bm[1]);
+                sw.boneIndices23 = packU16Pair(bm[2], bm[3]);
+                sw.weights01 = packU16Pair(q[4], q[5]);
+                sw.weights23 = packU16Pair(q[6], q[7]);
+            }
+        }
     }
 
     (void)meshFlags;

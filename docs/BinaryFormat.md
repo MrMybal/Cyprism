@@ -72,6 +72,13 @@ with `n == pageCount + 1` (or 0 for a target without page ranges). The deltas of
 `deltas[offsets[p], offsets[p + 1])`, sorted by page-local vertex index; a source vertex present in
 several pages has one delta per page. Apply them with `applyPageMorphTargets`.
 
+### Bones of a page
+
+A page says which optional streams it has in a mask. Value 4: four bones a vertex (`GpuSkinWeights`).
+Value 8, only with 4: the fifth to eighth bones, one more `GpuSkinWeights` a vertex, as the last stream
+of the page (`u32` encoded size, then the bytes). It is written only when a vertex of the page follows
+more than 4 bones. The 8 weights of a vertex sum to 65535.
+
 ## Partial & Streaming Reads
 
 `Reader.h` supports:

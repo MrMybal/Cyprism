@@ -76,9 +76,9 @@ struct DagGroupRecord {
 
 [[nodiscard]] std::size_t estimateClusterBytes(const BuiltCluster& c,
                                                PositionQuantizationMode posMode,
-                                               bool hasAttr, bool hasExtra, bool hasSkin) noexcept {
+                                               bool hasAttr, bool hasExtra, std::size_t skinStride) noexcept {
     const std::size_t posStride = (posMode == PositionQuantizationMode::Float32) ? 16u : 8u;
-    const std::size_t attrStride = (hasAttr ? 16u : 0u) + (hasExtra ? 8u : 0u) + (hasSkin ? 16u : 0u);
+    const std::size_t attrStride = (hasAttr ? 16u : 0u) + (hasExtra ? 8u : 0u) + skinStride;
     return sizeof(gpu::GpuMeshlet) + c.meshletVertices.size() * (posStride + attrStride + 4u) +
            c.meshletTriangles.size();
 }
@@ -561,6 +561,8 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
                          !mesh.colors.empty();
     const bool hasExtra = !mesh.uv1.empty() || !mesh.tangents.empty();
     const bool hasSkin = !mesh.skinBoneIndices.empty() && !mesh.skinBoneWeights.empty();
+    // 16 bytes for four bones, as much for those after them.
+    const std::size_t skinStride = !hasSkin ? 0u : mesh.skinBoneIndicesMore.empty() ? 16u : 32u;
 
     std::vector<u32> rootClusterIds;
     std::vector<u32> streamClusterIds;
@@ -599,7 +601,7 @@ Result<BuiltDagResult> buildClusterDagImpl(const CleanedMesh& cleaned,
     std::size_t curBytes = 0;
     for (u32 cid : streamClusterIds) {
         const std::size_t est = estimateClusterBytes(clusterData[cid], quantization.positionMode,
-                                                     hasAttr, hasExtra, hasSkin);
+                                                     hasAttr, hasExtra, skinStride);
         if (!curBucket.empty() && curBytes + est > targetPageBytes) {
             pageBuckets.push_back(std::move(curBucket));
             curBucket.clear();

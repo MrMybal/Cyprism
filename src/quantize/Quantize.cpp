@@ -42,12 +42,12 @@ constexpr float kMinQuantizationExtent = 1.0e-10f;
     return static_cast<float>(static_cast<double>(origin) + t * static_cast<double>(scale));
 }
 
-template <typename UInt, std::uint32_t MaxSum>
-[[nodiscard]] std::array<UInt, 4> quantizeWeightsLargestRemainder(
-    const std::array<float, 4>& weights) noexcept {
-    std::array<double, 4> clean{};
+template <typename UInt, std::uint32_t MaxSum, std::size_t N>
+[[nodiscard]] std::array<UInt, N> quantizeWeightsLargestRemainder(
+    const std::array<float, N>& weights) noexcept {
+    std::array<double, N> clean{};
     double sum = 0.0;
-    for (std::size_t i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < N; ++i) {
         const double w = (sk::isFinite(weights[i]) && weights[i] > 0.0f)
                              ? static_cast<double>(weights[i])
                              : 0.0;
@@ -55,15 +55,15 @@ template <typename UInt, std::uint32_t MaxSum>
         sum += w;
     }
 
-    std::array<UInt, 4> result{};
+    std::array<UInt, N> result{};
     if (sum <= 0.0) {
         result[0] = static_cast<UInt>(MaxSum);
         return result;
     }
 
-    std::array<double, 4> remainders{};
+    std::array<double, N> remainders{};
     std::uint32_t intSum = 0;
-    for (std::size_t i = 0; i < 4; ++i) {
+    for (std::size_t i = 0; i < N; ++i) {
         const double scaled = (clean[i] / sum) * static_cast<double>(MaxSum);
         const auto floored = static_cast<std::uint32_t>(sk::floor(scaled));
         result[i] = static_cast<UInt>(floored);
@@ -71,14 +71,17 @@ template <typename UInt, std::uint32_t MaxSum>
         intSum += floored;
     }
 
-    std::array<std::size_t, 4> order{0, 1, 2, 3};
+    std::array<std::size_t, N> order{};
+    for (std::size_t i = 0; i < N; ++i) {
+        order[i] = i;
+    }
     std::stable_sort(order.begin(), order.end(), [&remainders](std::size_t a, std::size_t b) {
         return remainders[a] > remainders[b];
     });
 
     std::uint32_t remaining = (MaxSum > intSum) ? (MaxSum - intSum) : 0u;
     for (std::size_t k = 0; k < remaining; ++k) {
-        result[order[k % 4]] = static_cast<UInt>(result[order[k % 4]] + 1u);
+        result[order[k % N]] = static_cast<UInt>(result[order[k % N]] + 1u);
     }
     return result;
 }
@@ -205,6 +208,10 @@ std::array<std::uint8_t, 4> quantizeSkinWeights8(const std::array<float, 4>& wei
 }
 
 std::array<std::uint16_t, 4> quantizeSkinWeights16(const std::array<float, 4>& weights) noexcept {
+    return quantizeWeightsLargestRemainder<std::uint16_t, 65535u>(weights);
+}
+
+std::array<std::uint16_t, 8> quantizeSkinWeights16(const std::array<float, 8>& weights) noexcept {
     return quantizeWeightsLargestRemainder<std::uint16_t, 65535u>(weights);
 }
 

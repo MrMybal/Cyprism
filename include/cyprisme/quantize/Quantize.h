@@ -84,5 +84,8 @@ struct OctahedralNormal16 {
 /// Quantizes 4 bone weights to uint16_t such that their sum is EXACTLY 65535 (largest-remainder method).
 [[nodiscard]] std::array<std::uint16_t, 4> quantizeSkinWeights16(
     const std::array<float, 4>& weights) noexcept;
+/// The same for 8 bones. With the last four at 0, the first four are those of the call above.
+[[nodiscard]] std::array<std::uint16_t, 8> quantizeSkinWeights16(
+    const std::array<float, 8>& weights) noexcept;
 
 } // namespace cyprisme

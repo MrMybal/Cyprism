@@ -90,6 +90,9 @@ struct MeshletPageData {
     std::vector<gpu::GpuVertexAttribQuantized> attributes;
     std::vector<gpu::GpuVertexAttribExtra> attributesExtra;
     std::vector<gpu::GpuSkinWeights> skinWeights;
+    /// The fifth to eighth bones of each vertex, their weights part of the same sum of 65535.
+    /// Empty when no vertex of the page follows more than 4.
+    std::vector<gpu::GpuSkinWeights> skinWeightsMore;
 };
 
 struct SkeletonBone {

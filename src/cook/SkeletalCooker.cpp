@@ -118,8 +118,12 @@ Status cookSkeletalAndMorphs(const CleanedMesh& cleaned, CyprismeAsset& asset,
                     const u32 pv = page.meshletVertices[m.vertexOffset + v];
                     box.expand(asset.decodePosition(page, pv));
 
-                    if (pv < page.skinWeights.size()) {
-                        const auto& sw = page.skinWeights[pv];
+                    // The first four bones, then those after them.
+                    for (const auto* stream : {&page.skinWeights, &page.skinWeightsMore}) {
+                        if (pv >= stream->size()) {
+                            continue;
+                        }
+                        const auto& sw = (*stream)[pv];
                         const u16 bi[4] = {
                             static_cast<u16>(sw.boneIndices01 & 0xFFFFu),
                             static_cast<u16>((sw.boneIndices01 >> 16u) & 0xFFFFu),

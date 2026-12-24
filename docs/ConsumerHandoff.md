@@ -123,7 +123,7 @@ All symbols live in `namespace cyprisme` (and `namespace cyprisme::gpu` for GPU 
   - `struct alignas(16) GpuClusterGroup { Float4 boundingSphere; float groupError, parentError; uint32_t lodLevel, clusterStart, clusterCount, parentGroupIndex, pageIndex, flags; Float4 aabbMinPad; };` *(64 B)*. `[clusterStart, clusterStart + clusterCount)` is the contiguous range of the group's child nodes in `dagNodes`; with `CyprismeAsset::dagTraversal` (per-node creating group, per-group subtree cull sphere) a GPU or CPU traversal can walk the DAG top-down (see `docs/BinaryFormat.md`, section 13).
   - `struct alignas(16) GpuDagNode { Float4 boundingSphere, parentBoundingSphere; float error, parentError; uint32_t childOffset, childCount, groupIndex, pageIndex, lodLevel, flags; };` *(64 B)*
 - `<cyprisme/shared/GpuSkinning.h>`:
-  - `struct alignas(16) GpuSkinWeights { uint32_t boneIndices01, boneIndices23, weights01, weights23; };` *(16 B)*
+  - `struct alignas(16) GpuSkinWeights { uint32_t boneIndices01, boneIndices23, weights01, weights23; };` *(16 B)*. One a vertex in `MeshletPageData::skinWeights`; the fifth to eighth bones in `skinWeightsMore`, empty when no vertex of the page has any.
   - `struct alignas(16) GpuSkinWeights8 { GpuSkinWeights low4, high4; };` *(32 B)*
   - `struct alignas(16) GpuMeshletSkinInfo { uint32_t boneListOffset, boneCount, firstBoneIndex, lastBoneIndex; Float4 envelopeSphere; };` *(32 B)*
 

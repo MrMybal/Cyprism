@@ -93,6 +93,7 @@ struct PageBlobLayout {
     bool hasAttributes = false;
     bool hasExtraAttributes = false;
     bool hasSkinning = false;
+    bool hasMoreBones = false; ///< a stream of the bones after the fourth.
 };
 
 /// Caller-owned decode destinations, e.g. persistently mapped GPU upload memory, so a streamed
@@ -108,6 +109,7 @@ struct PageDecodeTargets {
     std::span<gpu::GpuVertexAttribQuantized> attributes;
     std::span<gpu::GpuVertexAttribExtra> attributesExtra;
     std::span<gpu::GpuSkinWeights> skinWeights;
+    std::span<gpu::GpuSkinWeights> skinWeightsMore; ///< MeshletPageData::skinWeightsMore.
 };
 
 /// Reads a page blob header to size `PageDecodeTargets` (no hash check, no decoding).

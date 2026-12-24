@@ -157,6 +157,20 @@ struct EncodedPage {
         }
     }
 
+    // The bones after the fourth, a stream of its own at the end of the page.
+    const bool hasMoreBones = hasSkin && !page->skinWeightsMore.empty();
+    Result<std::vector<u8>> moreEnc = std::vector<u8>{};
+    if (hasMoreBones) {
+        moreEnc = encodeVertexStream(page->skinWeightsMore.data(), page->vertexCount,
+                                     sizeof(gpu::GpuSkinWeights),
+                                     options.vertexCompressionLevel);
+        if (!moreEnc) {
+            EncodedPage failed{};
+            failed.status = moreEnc.status();
+            return failed;
+        }
+    }
+
     std::vector<u8> mVertEnc;
     if (!page->meshletVertices.empty()) {
         const std::size_t bound = meshopt_encodeIndexSequenceBound(
@@ -187,7 +201,7 @@ struct EncodedPage {
     pw.writeU32(static_cast<u32>(page->meshletVertices.size()));
     pw.writeU32(static_cast<u32>(page->meshletTriangles.size()));
     const u8 streamMask = static_cast<u8>((hasAttr ? 1u : 0u) | (hasExtra ? 2u : 0u) |
-                                          (hasSkin ? 4u : 0u));
+                                          (hasSkin ? 4u : 0u) | (hasMoreBones ? 8u : 0u));
     pw.writeU8(streamMask);
     pw.writeU8(static_cast<u8>(asset.quantization.positionMode));
     pw.writeU16(0u);
@@ -207,6 +221,10 @@ struct EncodedPage {
     pw.writeBytes(skinEnc.value().data(), skinEnc.value().size());
     pw.writeBytes(mVertEnc.data(), mVertEnc.size());
     pw.writeBytes(page->meshletTriangles.data(), page->meshletTriangles.size());
+    if (hasMoreBones) {
+        pw.writeU32(static_cast<u32>(moreEnc.value().size()));
+        pw.writeBytes(moreEnc.value().data(), moreEnc.value().size());
+    }
 
     const u64 pageHash = hash64(pw.buffer());
     const std::size_t uncompressedSize =
@@ -214,6 +232,7 @@ struct EncodedPage {
         (hasAttr ? page->attributes.size() * sizeof(gpu::GpuVertexAttribQuantized) : 0u) +
         (hasExtra ? page->attributesExtra.size() * sizeof(gpu::GpuVertexAttribExtra) : 0u) +
         (hasSkin ? page->skinWeights.size() * sizeof(gpu::GpuSkinWeights) : 0u) +
+        (hasMoreBones ? page->skinWeightsMore.size() * sizeof(gpu::GpuSkinWeights) : 0u) +
         page->meshletVertices.size() * sizeof(u32) + page->meshletTriangles.size();
 
     StreamingPageDesc desc{};

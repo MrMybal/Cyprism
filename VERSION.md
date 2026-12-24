@@ -124,6 +124,14 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   `markPageFailed` or `markPageLoadCancelled` (new), or for `PageStreamerConfig::loadTimeoutFrames`
   (new, 600). `StreamPlan::pagesToCancel` (new) lists the pages on their way that the view no longer
   needs.
+- **Up to 8 bones a vertex** (`RawMesh::skinBoneIndicesMore`, `skinBoneWeightsMore`,
+  `MeshletPageData::skinWeightsMore`, new): the glTF importer read the first set only (`JOINTS_0`), and
+  a vertex lost its other bones without a word, even the heaviest. Every set is now read; the 8 largest
+  weights are kept and take the weight of the others. `GltfImportResult::verticesOfMoreBones` and
+  `largestWeightLeftOut` (new) say what is left out. The bones after the fourth are a stream of their
+  own, written only in the pages that need it: other files keep their bytes. **A page that has it cannot
+  be read by an earlier build.** A host that skins on the GPU adds the second stream; the 16-byte
+  `GpuSkinWeights` does not change. Import and cook such meshes again.
 - **CMake**: `find_package(Cyprisme 0.9)`; CySkalyr 0.12.1 and CySokl 0.4.0, as before. The format stays
   2.0. **Meshes to cook again** for B1, B4 (opacity micromaps above LOD 0), B5 to B9 and B15: files that
   exist keep these defects. Sources compiled by hand: `src/cook/VertexFrames.cpp` is new.

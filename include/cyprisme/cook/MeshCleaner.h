@@ -36,6 +36,10 @@ struct RawMesh {
 
     std::vector<std::array<u16, 4>> skinBoneIndices;
     std::vector<std::array<float, 4>> skinBoneWeights;
+    /// The fifth to eighth bones of each vertex, the 8 weights summing to 1. Both empty when no
+    /// vertex follows more than 4.
+    std::vector<std::array<u16, 4>> skinBoneIndicesMore;
+    std::vector<std::array<float, 4>> skinBoneWeightsMore;
     std::vector<SkeletonBone> skeleton;
     std::vector<MorphTargetData> morphTargets;
 

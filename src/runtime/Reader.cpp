@@ -235,6 +235,7 @@ struct ParsedPageBlob {
     ByteSpan attributes;
     ByteSpan extraAttributes;
     ByteSpan skinWeights;
+    ByteSpan skinWeightsMore;
     ByteSpan meshletVertices;
     ByteSpan meshletTriangles;
 };
@@ -264,6 +265,7 @@ struct ParsedPageBlob {
     L.hasAttributes = (streamMask & 1u) != 0u;
     L.hasExtraAttributes = (streamMask & 2u) != 0u;
     L.hasSkinning = (streamMask & 4u) != 0u;
+    L.hasMoreBones = L.hasSkinning && (streamMask & 8u) != 0u;
 
     const u64 meshletBytes = static_cast<u64>(L.meshletCount) * sizeof(gpu::GpuMeshlet);
     if (meshletBytes > r.remaining() ||
@@ -295,6 +297,10 @@ struct ParsedPageBlob {
     }
     if (!r.readSpan(mTriSize, out.meshletTriangles) || mTriSize != L.meshletTriangleByteCount) {
         return Status::error(StatusCode::CorruptData, "Truncated meshlet triangles");
+    }
+    u32 moreEncSize = 0;
+    if (L.hasMoreBones && (!r.readU32(moreEncSize) || !r.readSpan(moreEncSize, out.skinWeightsMore))) {
+        return Status::error(StatusCode::CorruptData, "Truncated stream of the bones after the fourth");
     }
     return Status::ok();
 }
@@ -410,6 +416,11 @@ template <typename Elem>
         !st) {
         return st;
     }
+    if (Status st = decodeVertexStream(t.skinWeightsMore, parsed.skinWeightsMore, L.hasMoreBones,
+                                       L.vertexCount, "Failed to decode the bones after the fourth");
+        !st) {
+        return st;
+    }
 
     if (!t.meshletVertices.empty() && L.meshletVertexCount > 0u) {
         if (t.meshletVertices.size() < L.meshletVertexCount) {
@@ -511,6 +522,10 @@ template <typename T>
         if (page.hasSkinning) {
             page.skinWeights.resize(L.vertexCount);
             targets.skinWeights = page.skinWeights;
+            if (L.hasMoreBones) {
+                page.skinWeightsMore.resize(L.vertexCount);
+                targets.skinWeightsMore = page.skinWeightsMore;
+            }
         }
     }
     page.meshletVertices.resize(L.meshletVertexCount);

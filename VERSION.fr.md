@@ -138,6 +138,15 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   jusqu’à son arrivée ; elle compte jusqu’à `markPageLoaded`, `markPageFailed` ou
   `markPageLoadCancelled` (nouveau), ou pendant `PageStreamerConfig::loadTimeoutFrames` (nouveau, 600).
   `StreamPlan::pagesToCancel` (nouveau) donne les pages en route dont la vue n’a plus besoin.
+- **Jusqu’à 8 os par sommet** (`RawMesh::skinBoneIndicesMore`, `skinBoneWeightsMore`,
+  `MeshletPageData::skinWeightsMore`, nouveaux) : l’importeur glTF ne lisait que le premier jeu
+  (`JOINTS_0`) ; un sommet perdait ses autres os sans que rien ne le dise, même le plus lourd. Tous les
+  jeux sont lus ; les 8 poids les plus grands sont gardés et prennent le poids des autres.
+  `GltfImportResult::verticesOfMoreBones` et `largestWeightLeftOut` (nouveaux) disent ce qui est laissé.
+  Les os après le quatrième ont leur propre flux, écrit seulement dans les pages qui en ont besoin : les
+  autres fichiers gardent leurs octets. **Une page qui l’a ne peut pas être lue par une construction
+  d’avant.** Un hôte qui anime sur le GPU ajoute ce second flux ; `GpuSkinWeights` (16 octets) ne change
+  pas. Maillages concernés à réimporter et à recuire.
 - **CMake :** `find_package(Cyprisme 0.9)` ; CySkalyr 0.12.1 et CySokl 0.4.0, comme avant. Le format
   reste 2.0. **Maillages à recuire** pour B1, B4 (micromaps d’opacité au-dessus du LOD 0), B5 à B9 et
   B15 : les fichiers existants gardent ces défauts. Sources compilées à la main :

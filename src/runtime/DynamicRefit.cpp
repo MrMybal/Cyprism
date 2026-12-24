@@ -52,6 +52,21 @@ void evaluatePageSkinning(const CyprismeAsset& asset, const MeshletPageData& pag
             skinned += tp * w;
             totalW += w;
         }
+        if (v < page.skinWeightsMore.size()) { // the bones after the fourth
+            const auto& more = page.skinWeightsMore[v];
+            const u32 bones2[2] = {more.boneIndices01, more.boneIndices23};
+            const u32 weights2[2] = {more.weights01, more.weights23};
+            for (u32 k = 0; k < 4u; ++k) {
+                const u32 wm = (weights2[k / 2u] >> (16u * (k % 2u))) & 0xFFFFu;
+                if (wm == 0u) {
+                    continue;
+                }
+                const float w = static_cast<float>(wm) / 65535.0f;
+                const u32 boneIdx = (bones2[k / 2u] >> (16u * (k % 2u))) & 0xFFFFu;
+                skinned += ((boneIdx < boneCount) ? sk::transformPoint(bones[boneIdx], basePos) : basePos) * w;
+                totalW += w;
+            }
+        }
         outPositions[v] = (totalW > 0.0f) ? skinned : basePos;
     }
 }

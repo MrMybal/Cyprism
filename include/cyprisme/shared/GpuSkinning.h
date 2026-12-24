@@ -18,6 +18,8 @@ struct CYPRISME_ALIGN16 GpuSkinWeights {
 };
 
 /// 8-influence skinning record (32 bytes, 16-byte aligned).
+/// The two halves are kept in two streams, MeshletPageData::skinWeights and
+/// skinWeightsMore, the second only where a vertex follows more than 4 bones.
 struct CYPRISME_ALIGN16 GpuSkinWeights8 {
     GpuSkinWeights low4;
     GpuSkinWeights high4;

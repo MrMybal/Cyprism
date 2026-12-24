@@ -264,7 +264,11 @@ struct DecodedPrimitive {
     std::vector<float> colors;    // 4 per vertex
     std::vector<cgltf_uint> joints;
     std::vector<float> weights; // 4 per vertex
+    std::vector<cgltf_uint> jointsMore; // the bones 5 to 8, 4 per vertex; empty when none weighs
+    std::vector<float> weightsMore;
     bool hasSkin = false;
+    u32 verticesOfMoreBones = 0;       // GltfImportResult
+    float largestWeightLeftOut = 0.0f; // GltfImportResult
 
     struct MorphDeltas {
         std::size_t count = 0; // min(vCount, positionDelta accessor count); 0 if no position deltas
@@ -280,6 +284,88 @@ struct DecodedPrimitive {
     /// importer then fails with StatusCode::CorruptData and this message.
     const char* error = nullptr;
 };
+
+/// The attribute of `prim` of that type and set (JOINTS_1: joints, 1); null: none.
+[[nodiscard]] const cgltf_accessor* attributeOf(const cgltf_primitive& prim, cgltf_attribute_type type, int set) noexcept {
+    for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
+        if (prim.attributes[a].type == type && prim.attributes[a].index == set) {
+            return prim.attributes[a].data;
+        }
+    }
+    return nullptr;
+}
+
+/// The sets of bones after the first (JOINTS_1 and WEIGHTS_1...) brought into it. A vertex
+/// keeps its 8 largest weights (the last 4 in jointsMore and weightsMore), scaled to the sum of all of them; one whose later sets weigh nothing
+/// keeps its first set as it is. False when an accessor cannot be decoded.
+[[nodiscard]] bool keepStrongestBones(const cgltf_primitive& prim, DecodedPrimitive& d, std::vector<float>& scratch) {
+    static constexpr float kNothing[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    struct Bone {
+        cgltf_uint joint;
+        float weight;
+    };
+    std::vector<std::vector<float>> joints;
+    std::vector<std::vector<float>> weights;
+    for (int set = 1;; ++set) {
+        const cgltf_accessor* j = attributeOf(prim, cgltf_attribute_type_joints, set);
+        const cgltf_accessor* w = attributeOf(prim, cgltf_attribute_type_weights, set);
+        if (j == nullptr || w == nullptr) {
+            break;
+        }
+        if (!readFloatElements(j, d.vCount, 4u, kNothing, joints.emplace_back(), scratch) ||
+            !readFloatElements(w, d.vCount, 4u, kNothing, weights.emplace_back(), scratch)) {
+            return false;
+        }
+    }
+    std::vector<Bone> bones;
+    for (std::size_t v = 0; v < d.vCount && !joints.empty(); ++v) {
+        bones.clear();
+        for (std::size_t k = v * 4u; k < v * 4u + 4u; ++k) {
+            bones.push_back({d.joints[k], d.weights[k]});
+        }
+        bool more = false;
+        for (std::size_t set = 0; set < joints.size(); ++set) {
+            for (std::size_t k = v * 4u; k < v * 4u + 4u; ++k) {
+                if (weights[set][k] > 0.0f) { // false for NaN too
+                    bones.push_back({joints[set][k] > 0.0f ? static_cast<cgltf_uint>(joints[set][k]) : 0u, weights[set][k]});
+                    more = true;
+                }
+            }
+        }
+        if (!more) {
+            continue;
+        }
+        // The heaviest first, those of the same weight in the order of the file.
+        std::stable_sort(bones.begin(), bones.end(), [](const Bone& a, const Bone& b) {
+            return (a.weight > 0.0f ? a.weight : 0.0f) > (b.weight > 0.0f ? b.weight : 0.0f);
+        });
+        float all = 0.0f;
+        float kept = 0.0f;
+        for (std::size_t i = 0; i < bones.size(); ++i) {
+            const float weight = bones[i].weight > 0.0f ? bones[i].weight : 0.0f;
+            all += weight;
+            kept += i < 8u ? weight : 0.0f;
+        }
+        for (std::size_t i = 0; i < 4u; ++i) {
+            const bool weighs = bones[i].weight > 0.0f;
+            d.joints[v * 4u + i] = weighs ? bones[i].joint : 0u;
+            d.weights[v * 4u + i] = weighs ? bones[i].weight * (all / kept) : 0.0f;
+        }
+        if (bones.size() > 4u && bones[4].weight > 0.0f) {
+            d.jointsMore.resize(d.vCount * 4u, 0u);
+            d.weightsMore.resize(d.vCount * 4u, 0.0f);
+            for (std::size_t i = 4u; i < bones.size() && i < 8u && bones[i].weight > 0.0f; ++i) {
+                d.jointsMore[v * 4u + i - 4u] = bones[i].joint;
+                d.weightsMore[v * 4u + i - 4u] = bones[i].weight * (all / kept);
+            }
+        }
+        if (bones.size() > 8u && bones[8].weight > 0.0f) {
+            ++d.verticesOfMoreBones;
+            d.largestWeightLeftOut = std::max(d.largestWeightLeftOut, 1.0f - kept / all);
+        }
+    }
+    return true;
+}
 
 [[nodiscard]] DecodedPrimitive decodePrimitive(const cgltf_data* data,
                                                const cgltf_primitive& prim) {
@@ -374,6 +460,7 @@ struct DecodedPrimitive {
                 const float j = jointsF[i];
                 d.joints[i] = j > 0.0f ? static_cast<cgltf_uint>(j) : 0u;
             }
+            ok = keepStrongestBones(prim, d, scratch);
         }
     }
     if (!ok) {
@@ -503,6 +590,9 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
     ensureStream(dst.skinBoneIndices,
                  std::array<u16, 4>{isRigid ? static_cast<u16>(rigidBone) : u16{0}, 0, 0, 0}, hasSkin || isRigid);
     ensureStream(dst.skinBoneWeights, std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}, hasSkin || isRigid);
+    const bool hasMoreBones = hasSkin && !d.jointsMore.empty();
+    ensureStream(dst.skinBoneIndicesMore, std::array<u16, 4>{0, 0, 0, 0}, hasMoreBones);
+    ensureStream(dst.skinBoneWeightsMore, std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}, hasMoreBones);
 
     for (std::size_t i = 0; i < vCount; ++i) {
         const float* p = d.positions.data() + i * 3u;
@@ -548,6 +638,11 @@ void appendDecodedPrimitive(const DecodedPrimitive& d, const BakedTransform* xf,
                 dst.skinBoneIndices[baseVertex + i][k] = static_cast<u16>(bones ? (*bones)[j[k]] : j[k]);
             }
             dst.skinBoneWeights[baseVertex + i] = {w[0], w[1], w[2], w[3]};
+            for (std::size_t k = 0; hasMoreBones && k < 4u; ++k) {
+                const cgltf_uint joint = d.jointsMore[i * 4u + k];
+                dst.skinBoneIndicesMore[baseVertex + i][k] = static_cast<u16>(bones ? (*bones)[joint] : joint);
+                dst.skinBoneWeightsMore[baseVertex + i][k] = d.weightsMore[i * 4u + k];
+            }
         }
     }
 
@@ -675,6 +770,11 @@ void extractSkin(const cgltf_skin* skin, std::vector<SkeletonBone>& outBones) {
                 return false;
             }
             d.joints[i] = 0u;
+        }
+    }
+    for (const cgltf_uint joint : d.jointsMore) { // 0 where nothing weighs
+        if (joint >= count) {
+            return false;
         }
     }
     return true;
@@ -836,6 +936,8 @@ private:
                 return Result<GltfImportResult>::error(StatusCode::CorruptData,
                                                        "glTF vertex bound to a joint its skin does not have");
             }
+            result.verticesOfMoreBones += decoded.verticesOfMoreBones;
+            result.largestWeightLeftOut = std::max(result.largestWeightLeftOut, decoded.largestWeightLeftOut);
             appendDecodedPrimitive(decoded, &toCyngine, entry.mesh, parts);
             if (options.mergeMeshes) {
                 u32 bone = rigid.bone;

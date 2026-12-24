@@ -39,6 +39,11 @@ struct GltfImportResult {
     RawMesh mergedMesh;
     /// Per-node mesh instances with double-precision hierarchy transforms.
     std::vector<GltfImportedMesh> meshes;
+    /// A vertex follows 8 bones at most. The vertices the file binds to more (JOINTS_2 and
+    /// after) keep the 8 of the largest weights, which take the weight of the others: how many
+    /// vertices, and the largest share of its weight one of them had on the bones left out (0 to 1).
+    u32 verticesOfMoreBones = 0;
+    float largestWeightLeftOut = 0.0f;
 };
 
 /// Imports a glTF 2.0 (.gltf or .glb) asset from disk.

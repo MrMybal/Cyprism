@@ -127,6 +127,13 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             StatusCode::InvalidArgument,
             "skinBoneIndices and skinBoneWeights must both be present or both empty");
     }
+    // The bones after the fourth.
+    if (auto st = checkAttrSize(work.skinBoneIndicesMore.size(), "skinBoneIndicesMore"); !st) return st;
+    if (work.skinBoneIndicesMore.size() != work.skinBoneWeightsMore.size() ||
+        (work.skinBoneIndices.empty() && !work.skinBoneIndicesMore.empty())) {
+        return Result<CleanedMesh>::error(StatusCode::InvalidArgument,
+                                          "skinBoneIndicesMore and skinBoneWeightsMore go together, after the first four bones");
+    }
 
     // Ensure at least one material and submesh
     if (work.materials.empty()) {
@@ -270,6 +277,8 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
         addStream(work.colors);
         addStream(work.skinBoneIndices);
         addStream(work.skinBoneWeights);
+        addStream(work.skinBoneIndicesMore);
+        addStream(work.skinBoneWeightsMore);
         jobs.emplace_back([&]() {
             meshopt_remapIndexBuffer(work.indices.data(), work.indices.data(), work.indices.size(),
                                      remap.data());
@@ -301,6 +310,12 @@ Result<CleanedMesh> cleanMesh(const RawMesh& input, const CleanSettings& setting
             streams.push_back(
                 {work.skinBoneIndices.data(), sizeof(std::array<u16, 4>), sizeof(std::array<u16, 4>)});
             streams.push_back({work.skinBoneWeights.data(), sizeof(std::array<float, 4>),
+                               sizeof(std::array<float, 4>)});
+        }
+        if (!work.skinBoneIndicesMore.empty()) {
+            streams.push_back(
+                {work.skinBoneIndicesMore.data(), sizeof(std::array<u16, 4>), sizeof(std::array<u16, 4>)});
+            streams.push_back({work.skinBoneWeightsMore.data(), sizeof(std::array<float, 4>),
                                sizeof(std::array<float, 4>)});
         }
 

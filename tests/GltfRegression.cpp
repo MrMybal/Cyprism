@@ -981,6 +981,93 @@ void testGltfFileNamesAreUtf8() {
     CYPRISME_CHECK(!cyprisme::readCyprismeFromFile("mod\xE8les\xFF.cyprisme"));
 }
 
+// Bones past the fourth (JOINTS_1, WEIGHTS_1). The 4 that weigh the most are kept, wherever the
+// file puts them, and take the weight of the others; a vertex of 4 bones or less keeps its weights as written.
+void testMoreThanFourBones() {
+    GlbData d;
+    const std::string attributes =
+        attribute("POSITION", d.floats({0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", 3)) + "," +
+        attribute("JOINTS_0", d.shorts({0, 1, 2, 3, 0, 1, 2, 3, 5, 4, 0, 0}, "VEC4", 4)) + "," +
+        attribute("WEIGHTS_0", d.floats({0.1f, 0.2f, 0.1f, 0.2f, 0.4f, 0.3f, 0.2f, 0.1f, 0.6f, 0, 0, 0}, "VEC4", 4)) + "," +
+        attribute("JOINTS_1", d.shorts({4, 5, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0}, "VEC4", 4)) + "," +
+        attribute("WEIGHTS_1", d.floats({0.3f, 0.1f, 0, 0, 0, 0, 0, 0, 0.4f, 0, 0, 0}, "VEC4", 4));
+    const auto res = cyprisme::importGltfFromMemory(
+        d.glb("\"nodes\":[{\"mesh\":0,\"skin\":0},{},{},{},{},{},{}],\"skins\":[{\"joints\":[1,2,3,4,5,6]}],"
+              "\"meshes\":[{\"primitives\":[{\"attributes\":{" + attributes + "}}]}]"));
+    CYPRISME_CHECK(res.hasValue());
+    if (!res) {
+        return;
+    }
+    const auto& mesh = res.value().mergedMesh;
+    CYPRISME_CHECK(res.value().verticesOfMoreBones == 0u);
+    CYPRISME_CHECK(res.value().largestWeightLeftOut == 0.0f);
+    CYPRISME_CHECK(mesh.skinBoneIndicesMore.size() == 3u && mesh.skinBoneWeightsMore.size() == 3u);
+    CYPRISME_CHECK(mesh.skinBoneIndices.size() == 3u && mesh.skinBoneWeights.size() == 3u);
+    if (mesh.skinBoneIndices.size() != 3u || mesh.skinBoneWeights.size() != 3u || mesh.skinBoneIndicesMore.size() != 3u ||
+        mesh.skinBoneWeightsMore.size() != 3u) {
+        return;
+    }
+    // 4 (0.3), 1 and 3 (0.2 each), then those at 0.1 in the order of the file: 0, then 2 and 5 after
+    // the fourth.
+    CYPRISME_CHECK((mesh.skinBoneIndices[0] == std::array<u16, 4>{4, 1, 3, 0}));
+    const float expected[4] = {0.3f, 0.2f, 0.2f, 0.1f};
+    for (std::size_t k = 0; k < 4u; ++k) {
+        CYPRISME_CHECK(std::fabs(mesh.skinBoneWeights[0][k] - expected[k]) < 1e-5f);
+    }
+    CYPRISME_CHECK((mesh.skinBoneIndicesMore[0] == std::array<u16, 4>{2, 5, 0, 0}));
+    CYPRISME_CHECK(std::fabs(mesh.skinBoneWeightsMore[0][0] - 0.1f) < 1e-5f && std::fabs(mesh.skinBoneWeightsMore[0][1] - 0.1f) < 1e-5f);
+    CYPRISME_CHECK(mesh.skinBoneWeightsMore[0][2] == 0.0f && mesh.skinBoneWeightsMore[0][3] == 0.0f);
+    for (std::size_t v = 1; v < 3u; ++v) {
+        CYPRISME_CHECK((mesh.skinBoneWeightsMore[v] == std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}));
+    }
+    // Nothing on its second set: as written, to the bit.
+    CYPRISME_CHECK((mesh.skinBoneIndices[1] == std::array<u16, 4>{0, 1, 2, 3}));
+    CYPRISME_CHECK((mesh.skinBoneWeights[1] == std::array<float, 4>{0.4f, 0.3f, 0.2f, 0.1f}));
+    // Two bones, one in each set: both kept, nothing left out.
+    CYPRISME_CHECK(mesh.skinBoneIndices[2][0] == 5u && mesh.skinBoneIndices[2][1] == 3u);
+    CYPRISME_CHECK(std::fabs(mesh.skinBoneWeights[2][0] - 0.6f) < 1e-6f && std::fabs(mesh.skinBoneWeights[2][1] - 0.4f) < 1e-6f);
+}
+
+// Ten bones on a vertex: the eight that weigh the most, which take the weight of the two others.
+void testMoreThanEightBones() {
+    GlbData d;
+    const std::vector<float> same = {0.15f, 0.15f, 0.15f, 0.15f};
+    const auto thrice = [](const std::vector<float>& v) {
+        std::vector<float> out;
+        for (int i = 0; i < 3; ++i) {
+            out.insert(out.end(), v.begin(), v.end());
+        }
+        return out;
+    };
+    const std::string attributes =
+        attribute("POSITION", d.floats({0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", 3)) + "," +
+        attribute("JOINTS_0", d.shorts({0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3}, "VEC4", 4)) + "," +
+        attribute("WEIGHTS_0", d.floats(thrice(same), "VEC4", 4)) + "," +
+        attribute("JOINTS_1", d.shorts({4, 5, 6, 7, 4, 5, 6, 7, 4, 5, 6, 7}, "VEC4", 4)) + "," +
+        attribute("WEIGHTS_1", d.floats(thrice({0.08f, 0.08f, 0.08f, 0.08f}), "VEC4", 4)) + "," +
+        attribute("JOINTS_2", d.shorts({8, 9, 0, 0, 8, 9, 0, 0, 8, 9, 0, 0}, "VEC4", 4)) + "," +
+        attribute("WEIGHTS_2", d.floats(thrice({0.05f, 0.03f, 0, 0}), "VEC4", 4));
+    const auto res = cyprisme::importGltfFromMemory(
+        d.glb("\"nodes\":[{\"mesh\":0,\"skin\":0},{},{},{},{},{},{},{},{},{},{}],\"skins\":[{\"joints\":[1,2,3,4,5,6,7,8,9,10]}],"
+              "\"meshes\":[{\"primitives\":[{\"attributes\":{" + attributes + "}}]}]"));
+    CYPRISME_CHECK(res.hasValue());
+    if (!res) {
+        return;
+    }
+    CYPRISME_CHECK(res.value().verticesOfMoreBones == 3u);
+    CYPRISME_CHECK(std::fabs(res.value().largestWeightLeftOut - 0.08f) < 1e-4f);
+    const auto& mesh = res.value().mergedMesh;
+    CYPRISME_CHECK(mesh.skinBoneWeightsMore.size() == 3u);
+    for (std::size_t v = 0; v < mesh.skinBoneWeightsMore.size(); ++v) {
+        CYPRISME_CHECK((mesh.skinBoneIndicesMore[v] == std::array<u16, 4>{4, 5, 6, 7}));
+        float sum = 0.0f;
+        for (std::size_t k = 0; k < 4u; ++k) {
+            sum += mesh.skinBoneWeights[v][k] + mesh.skinBoneWeightsMore[v][k];
+        }
+        CYPRISME_CHECK(std::fabs(sum - 1.0f) < 1e-5f);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -998,6 +1085,8 @@ int main() {
     testStaticPartsOfAnAnimatedScene();
     testSeveralSkeletons();
     testJointOutOfTheSkin();
+    testMoreThanFourBones();
+    testMoreThanEightBones();
     testGltfFileNamesAreUtf8();
 
     if (gFailures != 0) {

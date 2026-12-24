@@ -309,6 +309,8 @@ void duplicateVertices(RawMesh& m, const std::vector<u32>& sources) {
     extend(m.colors);
     extend(m.skinBoneIndices);
     extend(m.skinBoneWeights);
+    extend(m.skinBoneIndicesMore);
+    extend(m.skinBoneWeightsMore);
 
     std::vector<u32> deltaOf;
     for (auto& morph : m.morphTargets) {
