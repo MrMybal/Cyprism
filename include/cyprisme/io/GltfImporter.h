@@ -23,6 +23,10 @@ struct GltfImportOptions {
     /// For a part without normals in a mesh where others have some: they are generated here, as `cleanMesh`
     /// does for a whole mesh. Give both the same angle (see `CleanSettings::normalCreaseAngleRadians`).
     float normalCreaseAngleRadians = CleanSettings{}.normalCreaseAngleRadians;
+    /// `meshes` holds each mesh of the file once, in the file's order, where it is made (no transform, no
+    /// skin), whatever the number of nodes that place it; `mergedMesh` is their sum. For a scene that places
+    /// a mesh a thousand times and reads the nodes itself.
+    bool eachMeshOnce = false;
 };
 
 struct GltfImportedMesh {

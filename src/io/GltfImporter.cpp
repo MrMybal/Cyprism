@@ -880,7 +880,7 @@ private:
     // The whole skeleton first: the parts that are not skinned are bound to it.
     MergedSkeleton skeleton;
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
-        if (const cgltf_node& node = data->nodes[n]; node.mesh && node.skin) {
+        if (const cgltf_node& node = data->nodes[n]; node.mesh && node.skin && !options.eachMeshOnce) {
             std::vector<SkeletonBone> bones;
             extractSkin(node.skin, bones);
             skeleton.addSkin(node.skin, bones);
@@ -897,7 +897,7 @@ private:
     bool foundMeshNode = false;
     for (cgltf_size n = 0; n < data->nodes_count; ++n) {
         const cgltf_node& node = data->nodes[n];
-        if (!node.mesh) {
+        if (!node.mesh || options.eachMeshOnce) {
             continue;
         }
         foundMeshNode = true;
@@ -952,7 +952,7 @@ private:
         result.meshes.push_back(std::move(entry));
     }
 
-    // Fallback: glTF files with meshes not referenced by any node
+    // Each mesh once; also for the glTF files whose meshes no node places
     if (!foundMeshNode) {
         for (cgltf_size m = 0; m < data->meshes_count; ++m) {
             const cgltf_mesh& mesh = data->meshes[m];

@@ -1068,6 +1068,40 @@ void testMoreThanEightBones() {
     }
 }
 
+/// A mesh three nodes place is given once, where it is made; a skinned one comes without its skeleton.
+void testEachMeshOnce() {
+    TriangleGlbParams prm{};
+    prm.nodes = R"({"mesh":0},{"translation":[5,-3,2],"mesh":0},{"scale":[2,3,4],"mesh":0})";
+    prm.sceneRoots = "0,1,2";
+    const auto glb = makeTriangleGlb(prm);
+    const auto placed = cyprisme::importGltfFromMemory(glb);
+    CYPRISME_CHECK(placed.hasValue() && placed.value().meshes.size() == 3u);
+    CYPRISME_CHECK(placed.hasValue() && placed.value().mergedMesh.positions.size() == 9u);
+
+    cyprisme::GltfImportOptions options{};
+    options.eachMeshOnce = true;
+    const auto once = cyprisme::importGltfFromMemory(glb, options);
+    CYPRISME_CHECK(once.hasValue());
+    if (!once) return;
+    CYPRISME_CHECK(once.value().meshes.size() == 1u);
+    CYPRISME_CHECK(once.value().mergedMesh.positions.size() == 3u);
+    CYPRISME_CHECK(sameAsGltfMatrix(once.value().meshes[0].worldTransform, cyskalyr::DMat4::identity()));
+    for (const auto* mesh : {&once.value().meshes[0].mesh, &once.value().mergedMesh}) {
+        CYPRISME_CHECK(mesh->positions.size() == 3u && nearGltfPoint(mesh->positions[0], 1.0f, 0.0f, 0.0f));
+    }
+
+    const AnimatedScene scene(true);
+    const auto still = cyprisme::importGltfFromMemory(scene.glb(), options);
+    CYPRISME_CHECK(still.hasValue());
+    if (!still) return;
+    CYPRISME_CHECK(still.value().mergedMesh.skeleton.empty());
+    for (const auto& entry : still.value().meshes) {
+        CYPRISME_CHECK(entry.mesh.skeleton.empty());
+        const auto cooked = cyprisme::cookMesh(entry.mesh);
+        CYPRISME_CHECK(cooked.hasValue() && cooked.value().asset.skeletal.bones.empty());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1087,6 +1121,7 @@ int main() {
     testJointOutOfTheSkin();
     testMoreThanFourBones();
     testMoreThanEightBones();
+    testEachMeshOnce();
     testGltfFileNamesAreUtf8();
 
     if (gFailures != 0) {

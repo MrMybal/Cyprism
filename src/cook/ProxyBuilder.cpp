@@ -153,7 +153,9 @@ namespace {
 
         // Simplify toward targetTriangleRatio & targetError
         const std::size_t inTris = localIdx.size() / 3u;
-        const float ratio = cyskalyr::clamp(settings.targetTriangleRatio, 0.05f, 1.0f);
+        // Down to one triangle in a hundred thousand: a scan of millions of triangles needs it.
+        // targetError still bounds what the shape loses.
+        const float ratio = cyskalyr::clamp(settings.targetTriangleRatio, 1.0e-5f, 1.0f);
         const std::size_t targetTris = std::max<std::size_t>(
             1u, static_cast<std::size_t>(cyskalyr::floor(static_cast<float>(inTris) * ratio)));
         std::size_t simpCount = localIdx.size();

@@ -132,6 +132,13 @@ Corrections of the audit of 2026-12-22 (B1 to B16, O1, A1, A2).
   own, written only in the pages that need it: other files keep their bytes. **A page that has it cannot
   be read by an earlier build.** A host that skins on the GPU adds the second stream; the 16-byte
   `GpuSkinWeights` does not change. Import and cook such meshes again.
+- **Each mesh once** (`GltfImportOptions::eachMeshOnce`, new, off by default): `meshes` holds each mesh of
+  the glTF file once, without the transform of the nodes and without a skeleton, even if a thousand nodes
+  place it. For a host that reads the nodes itself.
+- **Proxies of very dense meshes** (`buildCollisionProxy`, `buildVisibilityProxy`): the target ratio stopped
+  at one triangle in twenty, whatever was asked; it now goes down to one in a hundred thousand, and
+  `targetError` still bounds what the shape loses. **Results change** for meshes cooked with a ratio under
+  0.05. Open borders are kept as they are, as before.
 - **CMake**: `find_package(Cyprisme 0.9)`; CySkalyr 0.12.1 and CySokl 0.4.0, as before. The format stays
   2.0. **Meshes to cook again** for B1, B4 (opacity micromaps above LOD 0), B5 to B9 and B15: files that
   exist keep these defects. Sources compiled by hand: `src/cook/VertexFrames.cpp` is new.

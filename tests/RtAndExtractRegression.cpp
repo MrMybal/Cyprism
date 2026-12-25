@@ -1,6 +1,7 @@
 #include "TestMeshes.h"
 #include "cyprisme/Cyprisme.h"
 #include "cyprisme/cook/Cooker.h"
+#include "cyprisme/cook/ProxyBuilder.h"
 #include "cyprisme/cook/Writer.h"
 
 #include <cmath>
@@ -329,9 +330,35 @@ void testEveryLodHasTheWholeSurface() {
     CYPRISME_CHECK(coarsest < scene.indices.size() / 3u / 4u);
 }
 
+/// A proxy may keep one triangle in a thousand: the ratio used to stop at one in twenty. The torus is
+/// closed: the simplifier keeps open borders as they are.
+void testProxyOfAVeryDenseMesh() {
+    const auto torus = cyprisme::testutil::makeTorus(400, 200);
+    const auto cleaned = cyprisme::cleanMesh(torus);
+    CYPRISME_CHECK(cleaned.hasValue());
+    if (!cleaned) return;
+    const std::size_t triangles = torus.indices.size() / 3u;
+    cyprisme::ProxyBuildSettings settings{};
+    settings.targetTriangleRatio = 0.001f;
+    settings.targetError = 0.1f;
+    const auto proxy = cyprisme::buildCollisionProxy(cleaned.value(), settings);
+    CYPRISME_CHECK(proxy.hasValue());
+    if (!proxy) return;
+    const std::size_t kept = proxy.value().indices.size() / 3u;
+    std::printf("[proxy] %zu triangles of %zu\n", kept, triangles);
+    CYPRISME_CHECK(kept >= 20u && kept <= triangles / 500u);
+
+    // The error still bounds what the shape loses, whatever the ratio
+    settings.targetTriangleRatio = 0.0f;
+    settings.targetError = 0.001f;
+    const auto fine = cyprisme::buildCollisionProxy(cleaned.value(), settings);
+    CYPRISME_CHECK(fine.hasValue() && fine.value().indices.size() / 3u > 2u * kept);
+}
+
 int main() {
     testRtDescriptorsAndExtraction();
     testEveryLodHasTheWholeSurface();
+    testProxyOfAVeryDenseMesh();
 
     if (gFailures != 0) {
         std::fprintf(stderr, "RtAndExtractRegression FAILED (%d failures)\n", gFailures);

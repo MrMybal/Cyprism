@@ -147,6 +147,13 @@ Corrections de l’audit du 22 décembre 2026 (B1 à B16, O1, A1, A2).
   autres fichiers gardent leurs octets. **Une page qui l’a ne peut pas être lue par une construction
   d’avant.** Un hôte qui anime sur le GPU ajoute ce second flux ; `GpuSkinWeights` (16 octets) ne change
   pas. Maillages concernés à réimporter et à recuire.
+- **Chaque maillage une fois** (`GltfImportOptions::eachMeshOnce`, nouveau, éteint par défaut) : `meshes`
+  contient chaque maillage du fichier glTF une seule fois, sans la transformation des nœuds et sans
+  squelette, même si mille nœuds le placent. Pour un hôte qui lit les nœuds lui-même.
+- **Formes simplifiées des maillages très denses** (`buildCollisionProxy`, `buildVisibilityProxy`) : la
+  proportion demandée s’arrêtait à un triangle sur vingt ; elle descend maintenant à un sur cent mille, et
+  `targetError` borne toujours ce que la forme perd. **Les résultats changent** pour les maillages cuits
+  avec une proportion sous 0,05. Les bords ouverts restent tels quels, comme avant.
 - **CMake :** `find_package(Cyprisme 0.9)` ; CySkalyr 0.12.1 et CySokl 0.4.0, comme avant. Le format
   reste 2.0. **Maillages à recuire** pour B1, B4 (micromaps d’opacité au-dessus du LOD 0), B5 à B9 et
   B15 : les fichiers existants gardent ces défauts. Sources compilées à la main :
