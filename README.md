@@ -59,6 +59,10 @@ layouts; the host application owns GPU resources and physics simulation.
 - **Geometry consumers:** collision/visibility extraction, triangle visitation,
   BLAS/CLAS descriptors, opacity micromaps and animated bounds refit.
 - **Optional glTF:** glTF 2.0/GLB import and colorized GLB debug export.
+  Set `GltfImportOptions::eachMeshOnce` when your application places instances itself.
+- **Dense meshes:** collision and visibility proxies accept target ratios down
+  to `0.00001`. The error limit can keep more triangles than requested.
+  See [proxy settings](Documentation/Documentation.html#/en/cooking/proxies).
 
 ---
 

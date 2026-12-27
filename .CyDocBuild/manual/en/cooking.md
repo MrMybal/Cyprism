@@ -5,7 +5,7 @@ description: Turn RawMesh inputs into deterministic compressed assets.
 section: Manual
 parent: overview
 order: 30
-revision: 4
+revision: 5
 ---
 
 ## Prepare input {#input}
@@ -24,6 +24,17 @@ defaults to UNORM16; choose UNORM21 for greater precision or Float32 when needed
 A mesh without normals gets some: an edge sharper than
 `CleanSettings::normalCreaseAngleRadians` (60 degrees by default) stays sharp, and
 its vertices are split. Pi keeps every edge smooth.
+
+## Import shared glTF meshes {#instances}
+
+If 500 nodes place the same tree, set `GltfImportOptions::eachMeshOnce = true`
+and read the node transforms in your application. The importer returns one
+entry in `meshes` per mesh in file order, including unreferenced meshes.
+Coordinates still use Cyngine’s frame and centimetres. No node transform or
+skeleton is applied. With `mergeMeshes` enabled, `mergedMesh` combines these
+local meshes once each.
+
+Keep the default `eachMeshOnce = false` for node-based import or skinning.
 
 ## Cook and write {#write}
 
@@ -61,6 +72,18 @@ dynamic positions and page size. The target page size defaults to 128 KiB.
 false; enable them for the corresponding workflows. Ray tracing metadata is
 enabled by default. Skeletal cooking and opacity micromaps have dedicated
 public builders; the CLI does not expose every builder setting.
+
+## Simplify dense proxies {#proxies}
+
+For a collision proxy, enable `buildCollisionProxy` and set
+`collisionProxyTargetRatio` in `CookSettings`. For visibility, use
+`buildVisibilityProxy` and `visibilityProxyTargetRatio`. A ratio of `0.001`
+targets 1,000 triangles per million eligible triangles.
+
+The builder clamps the ratio to `[0.00001, 1]`. It may retain more triangles
+to respect `collisionProxyTargetError` or `visibilityProxyTargetError`, both
+relative to mesh size. Rebuild proxies previously requested below `0.05`
+to benefit from the lower limit.
 
 ## Process independent assets {#batches}
 

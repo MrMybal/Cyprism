@@ -5,7 +5,7 @@ description: Transformer les entrées RawMesh en fichiers compressés détermini
 section: Manuel
 parent: overview
 order: 30
-sourceRevision: 4
+sourceRevision: 5
 ---
 
 ## Préparer les entrées {#input}
@@ -25,6 +25,19 @@ pour davantage de précision ou Float32 si nécessaire.
 Un maillage sans normales en reçoit : une arête plus vive que
 `CleanSettings::normalCreaseAngleRadians` (60 degrés par défaut) reste vive, et ses
 sommets sont séparés. Pi garde toutes les arêtes lisses.
+
+## Importer les maillages glTF partagés {#instances}
+
+Si 500 nœuds placent le même arbre, régler `GltfImportOptions::eachMeshOnce` sur
+`true` et lire les transformations des nœuds dans l’application. L’importeur
+renvoie une entrée dans `meshes` par maillage, dans l’ordre du fichier, y
+compris les maillages sans référence. Les coordonnées restent en centimètres
+dans le repère de Cyngine. L’importeur n’applique ni transformation de nœud
+ni squelette. Si `mergeMeshes` est actif, `mergedMesh` réunit ces maillages
+locaux une seule fois chacun.
+
+Conserver la valeur par défaut `eachMeshOnce = false` pour l’import par nœud
+ou pour l’animation par squelette.
 
 ## Préparer et écrire {#write}
 
@@ -64,6 +77,19 @@ est de 128 Kio par défaut. `buildClusterDag`, `buildCollisionProxy` et
 visé. Les métadonnées de ray tracing sont activées par défaut. La préparation
 squelettique et les micromaps d’opacité disposent de constructeurs publics
 dédiés ; la CLI n’expose pas tous leurs réglages.
+
+## Simplifier les proxies denses {#proxies}
+
+Pour la collision, activer `buildCollisionProxy` et définir
+`collisionProxyTargetRatio` dans `CookSettings`. Pour la visibilité, utiliser
+`buildVisibilityProxy` et `visibilityProxyTargetRatio`. Un ratio de `0.001`
+vise 1 000 triangles par million de triangles admissibles.
+
+Le générateur borne le ratio à `[0.00001, 1]`. Il peut conserver davantage
+de triangles pour respecter `collisionProxyTargetError` ou
+`visibilityProxyTargetError`, deux limites relatives à la taille du maillage.
+Régénérer les proxies pour lesquels le ratio demandé était inférieur à
+`0.05` pour profiter de la nouvelle limite.
 
 ## Traiter des fichiers indépendants {#batches}
 

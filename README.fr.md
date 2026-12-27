@@ -64,6 +64,10 @@ simulation physique.
 - **Consommateurs de géométrie :** extraction collision/visibilité, parcours de
   triangles, descripteurs BLAS/CLAS, micromaps d’opacité et recalcul des volumes animés.
 - **glTF optionnel :** import glTF 2.0/GLB et export GLB de diagnostic colorisé.
+  Activez `GltfImportOptions::eachMeshOnce` si votre application place les instances elle-même.
+- **Maillages denses** — Les proxies de collision et de visibilité acceptent
+  des ratios cibles jusqu’à `0.00001`. La limite d’erreur peut conserver davantage
+  de triangles que prévu. Voir les [réglages des proxies](Documentation/Documentation.html#/fr/cooking/proxies).
 
 ---
 
